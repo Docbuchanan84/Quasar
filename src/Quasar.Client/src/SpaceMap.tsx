@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Engine } from '@babylonjs/core/Engines/engine'
 import { Scene } from '@babylonjs/core/scene'
-import { Vector3, Color3, Color4, Matrix } from '@babylonjs/core/Maths/math'
+import { Vector2, Vector3, Color3, Color4, Matrix } from '@babylonjs/core/Maths/math'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
+import { GreasedLineMesh } from '@babylonjs/core/Meshes/GreasedLine/greasedLineMesh'
+import { GreasedLineSimpleMaterial } from '@babylonjs/core/Materials/GreasedLine/greasedLineSimpleMaterial'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh'
@@ -22,6 +24,7 @@ import {
 } from './lab'
 import { focusRadius, mapScale, orbitPath, showObject, toMapPosition } from './mapCoordinates'
 import MapScaleBar from './MapScaleBar'
+import { committedHighlight, committedPattern, courseStrokeKind, previewPattern } from './courseStrokes'
 
 export default function SpaceMap(props: MapProps) {
   const host = useRef<HTMLDivElement>(null),
@@ -46,7 +49,8 @@ export default function SpaceMap(props: MapProps) {
         preserveDrawingBuffer: false,
         stencil: true,
       })
-      engine.setHardwareScalingLevel(Math.max(1, devicePixelRatio / 2))
+      // Keep one backing pixel per CSS pixel on phones as well as desktop.
+      engine.setHardwareScalingLevel(1)
       const scene = new Scene(engine)
       scene.useRightHandedSystem = true
       scene.clearColor = new Color4(0.035, 0.075, 0.11, 1)
@@ -184,6 +188,14 @@ export default function SpaceMap(props: MapProps) {
         }
       }
       let routes: Mesh[] = []
+      // Reuse material/shader instances as moving forecasts replace their sampled points.
+      const routeMaterials = new Map<string, GreasedLineSimpleMaterial>()
+      let routePatterns: { mesh: Mesh; material: GreasedLineSimpleMaterial; length: number; preview: boolean }[] = []
+      let routeResolution = new Vector2()
+      let visibleOnPage = true
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+      const intersection = new IntersectionObserver(([entry]) => { visibleOnPage = entry.isIntersecting })
+      intersection.observe(element)
       let lastCourses: CourseLayer[] | null = null
       let lastLabelObjects: MapProps['objects'] | null = null
       let lastView = -1,
@@ -268,31 +280,60 @@ export default function SpaceMap(props: MapProps) {
         if (courses !== lastCourses || !lastRouteOrigin.equals(origin)) {
           lastRouteOrigin = origin.clone()
           for (const mesh of routes) {
-            mesh.material?.dispose()
+            if (!(mesh.material instanceof GreasedLineSimpleMaterial)) mesh.material?.dispose()
             mesh.dispose()
           }
           routes = []
+          routePatterns = []
           lastCourses = courses
-          for (const course of courses) {
+          for (const [courseIndex, course] of courses.entries()) {
             const points = course.trajectory.points.map((sample) =>
               point(sample.positionKm),
             )
             if (points.length < 2) continue
-            const line =
-              course.kind === 'preview'
-                ? MeshBuilder.CreateDashedLines(
-                    'preview-trajectory',
-                    { points, dashSize: 3, gapSize: 2, dashNb: 64 },
-                    scene,
-                  )
-                : MeshBuilder.CreateLines(
-                    `${course.kind}-trajectory`,
-                    { points },
-                    scene,
-                  )
-            line.color = Color3.FromHexString(courseColor(course.kind))
-            line.isPickable = false
-            routes.push(line)
+            const kind = courseStrokeKind(course)
+            const color = Color3.FromHexString(courseColor(kind))
+            if (kind === 'preview' || kind === 'committed') {
+              const preview = kind === 'preview'
+              const distinct = points.filter((p, i) => !i || !p.equals(points[i - 1]))
+              const length = distinct.slice(1).reduce((sum, p, i) => sum + Vector3.Distance(distinct[i], p), 0)
+              if (length > 0) {
+                const pattern = preview ? previewPattern : committedPattern
+                const widths = new Array<number>(distinct.length * 2).fill(1)
+                addStroke(preview ? '#594322' : '#245b4c', preview ? 4 : 4.5, 0, preview)
+                addStroke(courseColor(kind), preview ? 2.2 : 2.5, -1, preview)
+                if (!preview) addStroke(committedHighlight, 1.6, -2, true)
+
+                function addStroke(hex: string, width: number, zOffset: number, dashed: boolean) {
+                  const key = `${kind}-${courseIndex}-${zOffset}`
+                  let material = routeMaterials.get(key)
+                  if (!material) {
+                    // Use Babylon's simple line material directly to keep PBR out of the map bundle.
+                    material = new GreasedLineSimpleMaterial(key, scene, {
+                      cameraFacing: true,
+                      sizeAttenuation: true,
+                      // The shader expands each side in half-screen units.
+                      width: width * 2,
+                      color: Color3.FromHexString(hex),
+                      useDash: dashed,
+                      dashRatio: pattern.gap / (pattern.length + pattern.gap),
+                    })
+                    material.zOffset = zOffset
+                    routeMaterials.set(key, material)
+                  }
+                  const mesh = new GreasedLineMesh(`${kind}-trajectory`, scene, { points: distinct, widths })
+                  mesh.material = material
+                  mesh.isPickable = false
+                  routes.push(mesh)
+                  if (dashed) routePatterns.push({ mesh, material, length, preview })
+                }
+              }
+            } else {
+              const line = MeshBuilder.CreateLines(`${kind}-trajectory`, { points }, scene)
+              line.color = color
+              line.isPickable = false
+              routes.push(line)
+            }
             if (course.kind === 'forecast') {
               for (const [index, sample] of course.trajectory.points.entries()) {
                 if (!course.transitionTicks?.has(sample.atTicks)) continue
@@ -302,7 +343,7 @@ export default function SpaceMap(props: MapProps) {
                     new Vector3(0, -radius, 0), new Vector3(-radius, 0, 0)],
                 }, scene)
                 mark.position.copyFrom(points[index])
-                mark.color = line.color
+                mark.color = color
                 mark.isPickable = false
                 routes.push(mark)
               }
@@ -342,7 +383,7 @@ export default function SpaceMap(props: MapProps) {
               marker.isPickable = false
               if (phase === 'arrival') {
                 const arrivalMarker = marker as LinesMesh
-                arrivalMarker.color = line.color
+                arrivalMarker.color = color
                 routes.push(marker)
                 continue
               }
@@ -350,13 +391,29 @@ export default function SpaceMap(props: MapProps) {
                 `${course.kind}-${phase}-material`,
                 scene,
               )
-              material.emissiveColor = line.color
+              material.emissiveColor = color
               material.disableLighting = true
               material.wireframe = true
               marker.material = material
               routes.push(marker)
             }
           }
+        }
+        const renderWidth = engine.getRenderWidth(), renderHeight = engine.getRenderHeight()
+        if (routeResolution.x !== renderWidth || routeResolution.y !== renderHeight) {
+          routeResolution = new Vector2(renderWidth, renderHeight)
+          for (const material of routeMaterials.values()) material.resolution = routeResolution
+        }
+        const routePixelsPerUnit = renderHeight / (2 * camera.radius * Math.tan(camera.fov / 2))
+        const animatePaths = !reducedMotion.matches && visibleOnPage
+        const seconds = performance.now() / 1000
+        for (const { mesh, material, length, preview } of routePatterns) {
+          if (!preview) mesh.setEnabled(animatePaths)
+          const pattern = preview ? previewPattern : committedPattern
+          const period = pattern.length + pattern.gap
+          const count = Math.max(1, Math.min(512, Math.round(length * routePixelsPerUnit / period)))
+          if (material.dashCount !== count) material.dashCount = count
+          material.dashOffset = animatePaths ? -(seconds * pattern.speed % period) / (period * count) : 0
         }
         scene.render()
         const viewport = camera.viewport.toGlobal(
@@ -429,6 +486,7 @@ export default function SpaceMap(props: MapProps) {
       document.addEventListener('visibilitychange', visibility)
       engine.runRenderLoop(render)
       cleanup = () => {
+        intersection.disconnect()
         canvas.removeEventListener('pointerdown', down, true)
         canvas.removeEventListener('pointermove', move, true)
         canvas.removeEventListener('pointerup', up, true)

@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { Application, Container, Graphics, Text } from 'pixi.js'
+import { Application, Container, Graphics, GraphicsPath, Text } from 'pixi.js'
 import { MapGesture, wheelPixels } from './mapGestures'
 import { courseColor, objectColor, type MapProps } from './lab'
 import { focusRadius, mapScale, orbitPath, showObject } from './mapCoordinates'
 import MapScaleBar from './MapScaleBar'
+import { committedHighlight, committedPattern, courseDashPaths, courseStrokeKind, previewPattern, visibleCourseSegments } from './courseStrokes'
+
+function coursePath(paths: { x: number; y: number }[][]) {
+  const path = new GraphicsPath()
+  for (const points of paths) {
+    path.moveTo(points[0].x, points[0].y)
+    for (const { x, y } of points.slice(1)) path.lineTo(x, y)
+  }
+  return path
+}
 
 export default function SystemMap(props: MapProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -51,7 +61,9 @@ export default function SystemMap(props: MapProps) {
       let focusedId: string | null = null
       let origin = { x: 0, y: 0, z: 0 }
       const lines = new Graphics()
-      scene.addChild(lines)
+      const motionLines = new Graphics()
+      const courseMarkers = new Graphics()
+      scene.addChild(lines, motionLines, courseMarkers)
       const symbols = new Map<string, { marker: Graphics; label: Text }>()
       const gesture = new MapGesture()
       const pointers = gesture.pointers
@@ -70,6 +82,51 @@ export default function SystemMap(props: MapProps) {
         x: app.screen.width / 2 + panX + (x - origin.x) * mapScale * zoom,
         y: app.screen.height / 2 + panY - (y - origin.y) * mapScale * zoom,
       })
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+      let visibleOnPage = true
+      let contextLost = false
+      let animationFrame = 0
+      let lastPaint = -Infinity
+      let animatedCourses: { preview: boolean; segments: ReturnType<typeof visibleCourseSegments> }[] = []
+      const canAnimate = () => !reducedMotion.matches && !document.hidden && visibleOnPage
+        && !contextLost && animatedCourses.length > 0
+      function paintMotion(now: number) {
+        motionLines.clear()
+        for (const { preview, segments } of animatedCourses) {
+          if (!preview && reducedMotion.matches) continue
+          const pattern = preview ? previewPattern : committedPattern
+          const offset = reducedMotion.matches ? 0 : (now / 1000 * pattern.speed) % (pattern.length + pattern.gap)
+          const dashes = courseDashPaths(segments, pattern.length, pattern.gap, offset)
+          if (!dashes.length) continue
+          const path = coursePath(dashes)
+          if (preview) motionLines.path(path).stroke({ color: '#624922', alpha: .65, width: 4.5, cap: 'round', join: 'round' })
+          motionLines.path(path).stroke({
+            color: preview ? courseColor('preview') : committedHighlight,
+            alpha: preview ? 1 : .8,
+            width: preview ? 2.2 : 1.7,
+            cap: 'round',
+            join: 'round',
+          })
+        }
+      }
+      function animate(now: number) {
+        animationFrame = 0
+        if (!canAnimate()) return
+        if (now - lastPaint >= 38) {
+          lastPaint = now
+          paintMotion(now)
+          app.render()
+        }
+        syncAnimation()
+      }
+      function syncAnimation() {
+        if (canAnimate()) {
+          if (!animationFrame) animationFrame = requestAnimationFrame(animate)
+        } else if (animationFrame) {
+          cancelAnimationFrame(animationFrame)
+          animationFrame = 0
+        }
+      }
       let catalogueRoot: string | undefined
       function draw() {
         const { objects, selectedId, courses, references } = current.current
@@ -88,6 +145,8 @@ export default function SystemMap(props: MapProps) {
         const span = Math.min(app.screen.width, app.screen.height) / (mapScale * zoom)
         const visible = (object: MapProps['objects'][number]) => showObject(object, selectedId, focusedId, span)
         lines.clear()
+        courseMarkers.clear()
+        animatedCourses = []
         if (references) {
           if (!objects.some((o) => o.orbit)) for (let n = -6; n <= 6; n++) {
             const a = screen(n * 1e6, -6e6),
@@ -116,35 +175,41 @@ export default function SystemMap(props: MapProps) {
           lines.circle(origin.x, origin.y, 3).stroke({ color: '#526778' })
         }
         for (const course of courses) {
-          const color = courseColor(course.kind)
+          const kind = courseStrokeKind(course)
+          const color = courseColor(kind)
           const points = course.trajectory.points
-          for (const [i, sample] of points.entries()) {
-            const p = screen(sample.positionKm.x, sample.positionKm.y)
-            if (i === 0 || (course.kind === 'preview' && i % 2 === 0))
-              lines.moveTo(p.x, p.y)
-            else lines.lineTo(p.x, p.y)
+          if (points.length >= 2) {
+            const projected = points.map(({ positionKm }) => screen(positionKm.x, positionKm.y))
+            if (kind === 'preview' || kind === 'committed') {
+              const segments = visibleCourseSegments(projected, app.screen.width, app.screen.height)
+              if (segments.length) animatedCourses.push({ preview: kind === 'preview', segments })
+            }
+            if (kind !== 'preview') {
+              const path = coursePath([projected])
+              if (kind === 'committed') lines.path(path).stroke({ color: '#245b4c', alpha: .7, width: 5, cap: 'round', join: 'round' })
+              lines.path(path).stroke({ color, width: kind === 'committed' || kind === 'forecast' ? 2.5 : 1.5, cap: 'round', join: 'round' })
+            }
           }
-          lines.stroke({ color, width: course.kind === 'forecast' || course.kind === 'preview' ? 2.5 : 1.5 })
           if (course.kind === 'forecast') {
             for (const sample of points) {
               if (!course.transitionTicks?.has(sample.atTicks)) continue
               const p = screen(sample.positionKm.x, sample.positionKm.y)
-              lines.circle(p.x, p.y, 6).stroke({ color, width: 2 })
+              courseMarkers.circle(p.x, p.y, 6).stroke({ color, width: 2 })
             }
             continue
           }
           const encounter = points.find((sample) => sample.atTicks === course.trajectory.flyby?.atTicks)
           if (encounter) {
             const p = screen(encounter.positionKm.x, encounter.positionKm.y)
-            lines.circle(p.x, p.y, 9).stroke({ color, width: 2 })
+            courseMarkers.circle(p.x, p.y, 9).stroke({ color, width: 2 })
           }
           const departure = points[0]?.positionKm,
             arrival = points.at(-1)?.positionKm
           if (departure && arrival) {
             const d = screen(departure.x, departure.y),
               a = screen(arrival.x, arrival.y)
-            lines.rect(d.x - 5, d.y - 5, 10, 10).stroke({ color, width: 2 })
-            lines
+            courseMarkers.rect(d.x - 5, d.y - 5, 10, 10).stroke({ color, width: 2 })
+            courseMarkers
               .poly([
                 a.x,
                 a.y - 12,
@@ -156,7 +221,7 @@ export default function SystemMap(props: MapProps) {
                 a.y,
               ])
               .stroke({ color, width: 2 })
-            lines.circle(a.x, a.y, 18).stroke({ color, width: 1 })
+            courseMarkers.circle(a.x, a.y, 18).stroke({ color, width: 1 })
           }
         }
         const ids = new Set(objects.map((o) => o.id))
@@ -221,6 +286,8 @@ export default function SystemMap(props: MapProps) {
             object.kind === 'planet' ? p.y - 40 : p.y + 16,
           )
         }
+        paintMotion(performance.now())
+        syncAnimation()
         app.render()
       }
       controls.current = (action) => {
@@ -313,6 +380,8 @@ export default function SystemMap(props: MapProps) {
       }
       const lost = (e: Event) => {
         e.preventDefault()
+        contextLost = true
+        syncAnimation()
         setError('Map graphics context lost. Switch views to reload.')
       }
       app.canvas.addEventListener('pointerdown', down)
@@ -323,19 +392,31 @@ export default function SystemMap(props: MapProps) {
       window.addEventListener('blur', cancel)
       app.canvas.addEventListener('wheel', wheel, { passive: false })
       app.canvas.addEventListener('webglcontextlost', lost)
-      // State and camera events redraw; ordinary idle time performs no object serialization or rebuilds.
+      // The route animation only repaints its own graphics between map redraws.
       redraw.current = () => {
-        if (!document.hidden) draw()
+        if (!document.hidden && !contextLost) draw()
       }
       const resize = new ResizeObserver(() => {
         app.resize()
         redraw.current()
       })
       resize.observe(element)
-      document.addEventListener('visibilitychange', redraw.current)
-      const visibility = redraw.current
+      const visibility = () => {
+        syncAnimation()
+        redraw.current()
+      }
+      const intersection = new IntersectionObserver(([entry]) => {
+        visibleOnPage = entry.isIntersecting
+        syncAnimation()
+      })
+      intersection.observe(element)
+      document.addEventListener('visibilitychange', visibility)
+      reducedMotion.addEventListener('change', visibility)
       cleanup = () => {
         redraw.current = () => {}
+        cancelAnimationFrame(animationFrame)
+        intersection.disconnect()
+        reducedMotion.removeEventListener('change', visibility)
         resize.disconnect()
         document.removeEventListener('visibilitychange', visibility)
         app.canvas.removeEventListener('pointerdown', down)

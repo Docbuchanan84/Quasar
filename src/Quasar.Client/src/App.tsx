@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
-import { formatTime, isCourseDestination, sailcraftId, surveyorId, type Snapshot, type SailPreview } from './lab'
+import { courseColor, formatTime, isCourseDestination, sailcraftId, surveyorId, type Snapshot, type SailPreview } from './lab'
 import CampaignPanel from './CampaignPanel'
 import ArrivalNotifications from './ArrivalNotifications'
 import SiteNav from './SiteNav'
@@ -271,7 +271,7 @@ function App() {
           {showFlightPath && selectedShip && !sailPreview && (
             <p className="map-note" data-testid="flight-path-status">
               {flightPath.endTicks ? (
-                <><span style={{ color: '#69e2f4' }}>━━ {selectedShip.name} flight forecast</span>
+                <><span style={{ color: courseColor(flightPath.layer?.followsOrder ? 'committed' : 'forecast') }}>━━ {selectedShip.name} flight forecast</span>
                   {' · Through '}{formatTime(flightPath.endTicks)}{' · ○ Gravity handoff'}</>
               ) : flightPath.unavailable ? 'Flight forecast unavailable'
                 : flightPath.loading ? 'Updating flight forecast…' : null}

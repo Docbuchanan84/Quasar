@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-01 — Smooth map course strokes
+
+- Gave preview paths regular gold dashes and committed paths a solid mint
+  stroke on both maps. A slow directional dash or highlight flows along the
+  displayed trajectory. The paths stay still when reduced motion is enabled.
+- The 3D map uses camera-facing strokes on the original samples. The 2D
+  renderer clips dash work to the viewport and retains static map graphics
+  between animation frames. Forecasts along a committed order use its mint
+  color while keeping their gravity-handoff marks.
+
 ## 2026-12-01 — Compare fast and efficient solar approaches
 
 - After verifying a solar approach, the automatic preview also probes shorter

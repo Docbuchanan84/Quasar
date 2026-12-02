@@ -144,8 +144,10 @@ Both use Agent 2's system XYZ kilometres and the existing shared map scale.
 Pixi projects XY; Babylon preserves XYZ. Neither integrates gravity, extrapolates
 ship motion, advances time or sends a command from its camera/render loop.
 
-- Preview: gold dashed path; committed: green solid path. A replacement preview
-  can coexist with the committed course until explicit confirmation.
+- Gold preview dashes and a mint highlight on the solid committed path drift
+  toward the destination. The strokes stay readable as the map zoom changes.
+  Reduced motion keeps both paths static. A replacement preview can coexist
+  with the committed course until explicit confirmation.
 - Departure markers use squares/boxes. Arrival/future-destination markers use
   outlined diamonds at the final authoritative trajectory sample, rather than
   the destination's present position. Markers are unpickable in 3D, preserving
@@ -156,8 +158,9 @@ ship motion, advances time or sends a command from its camera/render loop.
 - Solving/sampling is server work on meaningful requests/commit, never redraw.
   Polling preserves an unchanged committed path reference after one comparison
   per new snapshot; Babylon rebuilds course meshes only when shared layers change.
-- Pixi retains symbols/text, redraws on state/input/resize/resume and performs no
-  periodic serialization or idle redraw. Hit testing scans once without sorting.
+- Pixi retains symbols and labels between state, input and viewport changes.
+  Visible route animation only repaints its own graphics. Hit testing scans
+  once without sorting.
 - Babylon reconciles object meshes on snapshot changes, caches unchanged label
   projections, and reads viewport layout before writing label styles. Camera
   operations remain local. Existing lazy loading, hidden-tab pause and disposal
