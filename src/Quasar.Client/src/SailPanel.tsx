@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { formatTime, sailcraftId, type SailFlyby, type SailPreview, type SailStatus } from './lab'
+import { type SailFlyby, type SailPreview, type SailStatus } from './lab'
 
 function Encounters({ label, flybys }: { label: string; flybys: SailFlyby[] }) {
   return (
@@ -20,10 +20,10 @@ function Encounters({ label, flybys }: { label: string; flybys: SailFlyby[] }) {
   )
 }
 
-export default function SailPanel({ ship, primary, disabled, preview, onPreview, onCommand }: {
+export default function SailPanel({ ship, shipId, disabledReason, preview, onPreview, onCommand }: {
   ship: SailStatus
-  primary?: string
-  disabled: boolean
+  shipId: string
+  disabledReason: string
   preview: SailPreview | null
   onPreview: (preview: SailPreview | null) => void
   onCommand: (operation: string, fields: Record<string, unknown>) => Promise<boolean>
@@ -33,6 +33,12 @@ export default function SailPanel({ ship, primary, disabled, preview, onPreview,
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const request = useRef<AbortController | null>(null)
+  const section = useRef<HTMLDetailsElement>(null)
+  const active = !!ship.trimEndTicks
+  const disabled = !!disabledReason
+  useEffect(() => {
+    if (active && section.current) section.current.open = true
+  }, [active])
   useEffect(() => () => request.current?.abort(), [])
 
   function clearPreview() {
@@ -41,6 +47,7 @@ export default function SailPanel({ ship, primary, disabled, preview, onPreview,
   }
 
   async function calculate(withTrim: boolean) {
+    if (disabled || loading) return
     clearPreview()
     const controller = new AbortController()
     request.current?.abort()
@@ -53,7 +60,7 @@ export default function SailPanel({ ship, primary, disabled, preview, onPreview,
         cache: 'no-store',
       })
       const result = await response.json()
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !section.current?.open) return
       if (response.ok) onPreview(result)
       else setError(result.error ?? 'Could not preview sail flight.')
     } catch {
@@ -64,67 +71,62 @@ export default function SailPanel({ ship, primary, disabled, preview, onPreview,
   }
 
   return (
-    <>
-      <div className="ship-state">
-        <strong>{ship.status === 'Sailing' ? 'Sailing' : 'Coasting · sail feathered'}</strong>
-        <p>{ship.speedKmPerSecond.toFixed(3)} km/s · Gravity primary {primary ?? ship.primaryBodyId}</p>
-        <p>{ship.solarDistanceAu.toFixed(3)} AU from the Sun</p>
-      </div>
-      <h3>Solar sail</h3>
-      <dl>
-        <div><dt>Ship mass</dt><dd>{ship.massKg} kg</dd></div>
-        <div><dt>Sail area</dt><dd>{ship.areaSquareMeters.toLocaleString()} m²</dd></div>
-        <div><dt>Sunlight acceleration, face-on</dt><dd>{(ship.faceOnAccelerationMPerSecond2 * 1000).toFixed(3)} mm/s²</dd></div>
-      </dl>
-      <p className="muted">Sunlight supplies thrust without propellant. Positive tilt adds orbital speed. Negative tilt sheds it. Thrust falls with distance from the Sun.</p>
-      {ship.trimEndTicks ? (
-        <>
-          <p>Sail at {ship.angleDegrees}°. Automatic feather at {formatTime(ship.trimEndTicks)}.</p>
-          <button disabled={disabled} onClick={() => void onCommand('feather-sail', { shipId: sailcraftId })}>
+    <details ref={section} className="spacecraft-section" onToggle={(event) => {
+      if (!event.currentTarget.open) {
+        request.current?.abort()
+        setLoading(false)
+        clearPreview()
+      }
+    }}>
+      <summary>Manual sail controls</summary>
+      <div className="spacecraft-section-body">
+        {active ? (
+          <button disabled={disabled} onClick={() => void onCommand('feather-sail', { shipId })}>
             Feather sail now
           </button>
-        </>
-      ) : (
-        <form className="burn-form" onSubmit={(event) => { event.preventDefault(); void calculate(true) }}>
-          <label>
-            Sail angle (°)
-            <input type="number" min="-80" max="80" step="any" required value={angle}
-              disabled={disabled || loading} onChange={(event) => { setAngle(event.target.value); clearPreview() }} />
-          </label>
-          <label>
-            Sail trim duration
-            <select value={duration} disabled={disabled || loading}
-              onChange={(event) => { setDuration(event.target.value); clearPreview() }}>
-              <option value="3600">1 hour</option>
-              <option value="21600">6 hours</option>
-              <option value="86400">1 day</option>
-              <option value="172800">2 days</option>
-              <option value="432000">5 days</option>
-              <option value="1296000">15 days</option>
-              <option value="2592000">30 days</option>
-            </select>
-          </label>
-          <button type="submit" disabled={disabled || loading}>Compare trim with coast</button>
-          <button type="button" disabled={disabled || loading} onClick={() => void calculate(false)}>Preview coast</button>
-          <p className="muted">Feather before a gravity handoff. Previews follow the coast for seven days after the trim.</p>
-        </form>
-      )}
-      {loading && <p role="status">Predicting sail flight…</p>}
-      {error && <p role="alert">{error}</p>}
-      {preview && (
-        <div className="ship-state">
-          {preview.coastWarning
-            ? <p role="status">{preview.coastWarning}</p>
-            : <Encounters label="Coast (blue)" flybys={preview.coastFlybys} />}
-          {preview.trim && <Encounters label="Trim then coast (pink)" flybys={preview.trimFlybys} />}
-          {preview.previewId && (
-            <button className="primary" disabled={disabled} onClick={() => {
-              void onCommand('start-sail-trim', { shipId: sailcraftId, previewId: preview.previewId })
-              onPreview(null)
-            }}>Confirm sail trim</button>
-          )}
-        </div>
-      )}
-    </>
+        ) : (
+          <form className="burn-form" onSubmit={(event) => { event.preventDefault(); void calculate(true) }}>
+            <label>
+              Sail angle (°)
+              <input type="number" min="-80" max="80" step="any" required value={angle}
+                disabled={disabled || loading} onChange={(event) => { setAngle(event.target.value); clearPreview() }} />
+            </label>
+            <label>
+              Sail trim duration
+              <select value={duration} disabled={disabled || loading}
+                onChange={(event) => { setDuration(event.target.value); clearPreview() }}>
+                <option value="3600">1 hour</option>
+                <option value="21600">6 hours</option>
+                <option value="86400">1 day</option>
+                <option value="172800">2 days</option>
+                <option value="432000">5 days</option>
+                <option value="1296000">15 days</option>
+                <option value="2592000">30 days</option>
+              </select>
+            </label>
+            <button type="submit" disabled={disabled || loading}>Compare trim with coast</button>
+            <button type="button" disabled={disabled || loading} onClick={() => void calculate(false)}>Preview coast</button>
+            <p className="muted">Feather before a gravity handoff. Previews follow the coast for seven days after the trim.</p>
+          </form>
+        )}
+        {disabledReason && <p className="spacecraft-guard">{disabledReason}</p>}
+        {loading && <p role="status">Predicting sail flight…</p>}
+        {error && <p role="alert">{error}</p>}
+        {preview && (
+          <div className="ship-state">
+            {preview.coastWarning
+              ? <p role="status">{preview.coastWarning}</p>
+              : <Encounters label="Coast (blue)" flybys={preview.coastFlybys} />}
+            {preview.trim && <Encounters label="Trim then coast (pink)" flybys={preview.trimFlybys} />}
+            {preview.previewId && (
+              <button className="primary" disabled={disabled} onClick={() => {
+                void onCommand('start-sail-trim', { shipId, previewId: preview.previewId })
+                onPreview(null)
+              }}>Confirm sail trim</button>
+            )}
+          </div>
+        )}
+      </div>
+    </details>
   )
 }

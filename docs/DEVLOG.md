@@ -1,5 +1,16 @@
 # Development log
 
+## 2026-12-02 — Spacecraft Inspector V2
+
+- Moved mission, orders and live telemetry to the top of the existing spacecraft
+  inspector. Engineering, coordinates, manual controls and developer tools open
+  on demand. The same layout handles rockets and sails.
+- Sundiver keeps live telemetry visible while following a flyby course. Closing
+  its trim controls clears the preview and aborts any pending preview request.
+- Rocket mass bars show current dry mass and remaining propellant. Pathfinder's
+  finite committed course can show its existing burn schedule and arrival
+  reserve. Surveyor and Sundiver use the committed mission summary.
+
 ## 2026-12-02 — Real-time advancement
 
 - Added **Real time** to the interval dropdown. Once advances one second.

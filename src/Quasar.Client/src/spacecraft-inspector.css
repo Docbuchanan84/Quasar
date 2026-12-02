@@ -1,0 +1,360 @@
+.spacecraft-inspector {
+  --inspector-surface: #15232e;
+  --inspector-border: #293e4d;
+  --inspector-muted: #9eb5c4;
+  --inspector-mint: #87e4bd;
+  --inspector-amber: #efc46b;
+  --inspector-brake: #9abafa;
+  --inspector-track: #315267;
+  --inspector-mono: ui-monospace, monospace;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.inspector .spacecraft-inspector :is(.spacecraft-heading, .spacecraft-section > summary) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  min-width: 0;
+  min-height: 44px;
+  background: var(--inspector-surface);
+  overflow-wrap: anywhere;
+}
+
+.spacecraft-inspector summary::-webkit-details-marker {
+  display: none;
+}
+
+.spacecraft-inspector summary::before {
+  content: '';
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  color: var(--inspector-muted);
+  transform: rotate(-45deg);
+}
+
+.spacecraft-inspector[open] > summary::before,
+.spacecraft-inspector .spacecraft-section[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.spacecraft-inspector summary:focus-visible {
+  outline-offset: -3px;
+}
+
+.inspector .spacecraft-heading {
+  padding: 10px 12px;
+}
+
+.spacecraft-identity {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.spacecraft-name {
+  color: #eff7fb;
+  font-size: 1.2rem;
+  font-weight: 720;
+  line-height: 1.15;
+}
+
+.spacecraft-kind {
+  color: var(--inspector-muted);
+  font-size: .75rem;
+  font-weight: 500;
+}
+
+.spacecraft-status {
+  flex: 0 1 auto;
+  max-width: 45%;
+  margin-inline-start: auto;
+  color: var(--inspector-muted);
+  font-size: .75rem;
+  text-align: end;
+}
+
+.spacecraft-status.is-committed {
+  color: var(--inspector-mint);
+}
+
+.spacecraft-status.is-warning,
+.spacecraft-inspector [role='alert'] {
+  color: var(--inspector-amber);
+}
+
+.spacecraft-body {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--inspector-border);
+}
+
+.spacecraft-body > *,
+.spacecraft-section-body > * {
+  min-width: 0;
+}
+
+.spacecraft-inspector :is(.spacecraft-mission, .spacecraft-mass, .spacecraft-timeline) {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.spacecraft-mission > p {
+  color: var(--inspector-muted);
+  font-size: .75rem;
+}
+
+.spacecraft-mission strong {
+  color: #eff7fb;
+  font-size: .875rem;
+}
+
+.spacecraft-mass > p {
+  font-size: .8125rem;
+}
+
+.spacecraft-orders {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+}
+
+.spacecraft-orders button {
+  min-width: 0;
+  padding-inline: 8px;
+  font-size: .8125rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.spacecraft-inspector :is(.spacecraft-guard, .muted) {
+  margin: 0;
+  color: var(--inspector-muted);
+  font-size: .75rem;
+}
+
+.spacecraft-telemetry {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--inspector-border);
+}
+
+.spacecraft-inspector :is(.spacecraft-telemetry, .spacecraft-readouts) > div {
+  min-width: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--inspector-border);
+}
+
+.spacecraft-telemetry > div {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+}
+
+.spacecraft-telemetry > div:nth-child(odd) {
+  padding-inline-end: 8px;
+}
+
+.spacecraft-telemetry > div:nth-child(even) {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--inspector-border);
+}
+
+.spacecraft-inspector :is(.spacecraft-telemetry, .spacecraft-readouts) dt {
+  color: var(--inspector-muted);
+  font: .75rem / 1.25 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.spacecraft-inspector :is(.spacecraft-telemetry, .spacecraft-readouts) dd {
+  min-width: 0;
+  color: #eff7fb;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.spacecraft-telemetry dd {
+  font: 600 .95rem / 1.25 var(--inspector-mono);
+}
+
+.spacecraft-readouts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+
+.spacecraft-readouts dd {
+  font: .75rem / 1.35 var(--inspector-mono);
+  text-align: end;
+}
+
+.spacecraft-inspector .spacecraft-section:not([open]) {
+  min-height: 0;
+}
+
+.spacecraft-section {
+  min-width: 0;
+  border: 1px solid var(--inspector-border);
+  border-radius: 4px;
+}
+
+.inspector .spacecraft-section > summary {
+  padding: 7px 8px;
+  border-radius: 3px;
+}
+
+.spacecraft-section[open] > summary {
+  border-bottom: 1px solid var(--inspector-border);
+}
+
+.spacecraft-section-body {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.spacecraft-section-body :is(.order-buttons, .burn-form, label) {
+  display: grid;
+  gap: 6px;
+}
+
+.spacecraft-section-body :is(input, select, button) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.spacecraft-section-body :is(input[type='number'], select) {
+  width: 100%;
+  font-size: 1rem;
+}
+
+.spacecraft-section-body .ship-state {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+.spacecraft-section-body .ship-state p {
+  margin-top: 2px;
+}
+
+.spacecraft-mass-bar,
+.spacecraft-timeline-track {
+  display: flex;
+  min-width: 0;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.spacecraft-mass-bar {
+  overflow: hidden;
+}
+
+.spacecraft-mass-bar > span {
+  flex: 0 0 auto;
+  background: var(--inspector-track);
+}
+
+.spacecraft-mass-bar > span + span {
+  background: var(--inspector-mint);
+}
+
+.spacecraft-mass-labels,
+.spacecraft-timeline-labels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 8px;
+  margin: 0;
+  padding: 0;
+  color: var(--inspector-muted);
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.spacecraft-timeline {
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 8px;
+  border: 1px solid var(--inspector-border);
+  border-radius: 4px;
+}
+
+.spacecraft-timeline-labels > li::marker {
+  content: '';
+}
+
+.spacecraft-mass-labels > span::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 5px;
+  border-radius: 1px;
+  background: var(--inspector-track);
+}
+
+.spacecraft-mass-labels > span + span::before {
+  background: var(--inspector-mint);
+}
+
+.spacecraft-timeline-track {
+  position: relative;
+  margin-block: 3px;
+  background: var(--inspector-track);
+}
+
+.spacecraft-timeline-segment {
+  flex: 0 0 auto;
+  min-width: 0;
+  background: var(--inspector-track);
+}
+
+.spacecraft-timeline-segment:first-child {
+  border-start-start-radius: inherit;
+  border-end-start-radius: inherit;
+}
+
+.spacecraft-timeline-segment:nth-last-child(1 of .spacecraft-timeline-segment) {
+  border-start-end-radius: inherit;
+  border-end-end-radius: inherit;
+}
+
+.spacecraft-timeline-segment.powered {
+  background: var(--inspector-mint);
+}
+
+.spacecraft-timeline-segment.brake {
+  background: var(--inspector-brake);
+}
+
+.spacecraft-timeline-burn-tick {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  background: var(--inspector-mint);
+}
+
+.spacecraft-timeline-burn-tick.brake {
+  background: var(--inspector-brake);
+}
+
+.spacecraft-timeline-marker {
+  position: absolute;
+  inset-block: -3px;
+  width: 2px;
+  background: #eff7fb;
+  box-shadow: 0 0 0 1px #0e1923;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
