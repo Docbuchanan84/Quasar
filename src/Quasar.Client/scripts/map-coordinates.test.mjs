@@ -65,6 +65,26 @@ test('map motion skips the chord when an interval could hide a fast orbit', () =
   assert.equal(motion.moving, false)
 })
 
+test('a snapped local orbit follows its moving parent between samples', () => {
+  const motion = new MapMotion()
+  const planet = mapObject('planet', 0)
+  const newPlanet = mapObject('planet', 5000)
+  const station = { ...mapObject('station', 100), parentId: planet.id, kind: 'station' }
+  const newStation = { ...station, position: { x: 4900, y: 0, z: 0 } }
+  const moon = { ...mapObject('moon', 1000), parentId: planet.id, kind: 'moon' }
+  const newMoon = { ...moon, position: { x: 6000, y: 100, z: 0 } }
+  // The catalogue need not list parents before children.
+  motion.sync([station, moon, planet], '0', true, 0)
+  motion.sync([newStation, newMoon, newPlanet], '600000000', true, 250)
+  assert.deepEqual(motion.position(newStation), { x: -100, y: 0, z: 0 })
+  assert.equal(motion.step(375), true)
+  assert.deepEqual(motion.position(newPlanet), { x: 2500, y: 0, z: 0 })
+  assert.deepEqual(motion.position(newStation), { x: 2400, y: 0, z: 0 })
+  assert.deepEqual(motion.position(newMoon), { x: 3500, y: 50, z: 0 })
+  assert.equal(motion.step(500), true)
+  assert.equal(motion.position(newStation), newStation.position)
+})
+
 test('3D course dashes keep their spacing when zoom projects a long route across the viewport', () => {
   assert.equal(projectedDashCount(60, 15), 4)
   assert.equal(projectedDashCount(7680, 15), 512)

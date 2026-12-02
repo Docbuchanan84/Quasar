@@ -3,10 +3,11 @@ import type { LabObject, Position } from './lab'
 const maxSampleGapMs = 750
 const maxOrbitSweepRadians = 0.5
 
-type MotionTrack = { from: Position; to: Position; displayed: Position }
+type MotionTrack = { from: Position; to: Position; displayed: Position; parent: Position }
 const zero = { x: 0, y: 0, z: 0 }
 
 const distance = (a: Position, b: Position) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+const offset = (a: Position, b: Position): Position => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z })
 
 function motionReference(object: LabObject, objects: Map<string, LabObject>) {
   if (object.parentId) return objects.get(object.parentId)
@@ -43,11 +44,7 @@ function canInterpolate(
     distance(from.position, oldParent.position),
     distance(to.position, newParent.position),
   )
-  const chord = Math.hypot(
-    to.position.x - newParent.position.x - (from.position.x - oldParent.position.x),
-    to.position.y - newParent.position.y - (from.position.y - oldParent.position.y),
-    to.position.z - newParent.position.z - (from.position.z - oldParent.position.z),
-  )
+  const chord = distance(offset(to.position, newParent.position), offset(from.position, oldParent.position))
   const speed = (object: LabObject, parent: LabObject) =>
     object.velocityKmPerSecond
       ? distance(object.velocityKmPerSecond, parent.velocityKmPerSecond ?? zero)
@@ -97,15 +94,32 @@ export class MapMotion {
     const oldObjects = new Map(previous.map((object) => [object.id, object]))
     const newObjects = new Map(objects.map((object) => [object.id, object]))
     const tracks = new Map<string, MotionTrack>()
-    for (const object of objects) {
+    const visited = new Set<string>()
+    const addTrack = (object: LabObject): MotionTrack | undefined => {
+      if (visited.has(object.id)) return tracks.get(object.id)
+      visited.add(object.id)
+      const parent = object.parentId ? newObjects.get(object.parentId) : undefined
+      const parentTrack = parent && addTrack(parent)
+      const parentPosition = parentTrack?.displayed ?? parent?.position ?? zero
       const old = oldObjects.get(object.id)
-      if (!old) continue
-      const from = this.position(old)
-      const to = object.position
-      if (from.x === to.x && from.y === to.y && from.z === to.z) continue
-      if (canInterpolate(old, object, oldObjects, newObjects, seconds))
-        tracks.set(object.id, { from, to, displayed: { ...from } })
+      const to = parent ? offset(object.position, parent.position) : object.position
+      let from = to
+      if (old && canInterpolate(old, object, oldObjects, newObjects, seconds)) {
+        const oldParent = parent && oldObjects.get(parent.id)
+        from = oldParent ? offset(this.position(old), this.position(oldParent)) : this.position(old)
+      }
+      // A snapped local orbit still moves with its displayed parent.
+      if (!parentTrack && from.x === to.x && from.y === to.y && from.z === to.z) return
+      const displayed = {
+        x: parentPosition.x + from.x,
+        y: parentPosition.y + from.y,
+        z: parentPosition.z + from.z,
+      }
+      const track = { from, to, displayed, parent: parentPosition }
+      tracks.set(object.id, track)
+      return track
     }
+    for (const object of objects) addTrack(object)
     this.tracks = tracks
     this.duration = Math.min(500, Math.max(125, gap))
   }
@@ -127,10 +141,10 @@ export class MapMotion {
       return
     }
     const fraction = Math.max(0, elapsedMs / this.duration)
-    for (const { from, to, displayed } of this.tracks.values()) {
-      displayed.x = from.x + (to.x - from.x) * fraction
-      displayed.y = from.y + (to.y - from.y) * fraction
-      displayed.z = from.z + (to.z - from.z) * fraction
+    for (const { from, to, displayed, parent } of this.tracks.values()) {
+      displayed.x = parent.x + from.x + (to.x - from.x) * fraction
+      displayed.y = parent.y + from.y + (to.y - from.y) * fraction
+      displayed.z = parent.z + from.z + (to.z - from.z) * fraction
     }
   }
 }
