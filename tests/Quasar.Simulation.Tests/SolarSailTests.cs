@@ -41,6 +41,9 @@ public sealed class SolarSailTests
         Assert.True(Math.Abs(trim.ClosestAltitudeKm - coast.ClosestAltitudeKm) > 50, $"{coast} vs {trim}");
         var endpoint = comparison.Trim!.Points[^1];
         lab.StartSailTrim(SystemLab.SailcraftId, 35, 86400);
+        var marker = SailObject(lab);
+        Assert.False(marker.MapThrusting);
+        Assert.Equal(1, Assert.IsType<Position3>(marker.MapHeading).DistanceTo(default), 12);
         AdvanceTo(lab, long.Parse(endpoint.AtTicks));
         var actual = SailObject(lab);
         Assert.InRange(actual.Position.DistanceTo(endpoint.PositionKm), 0, 1e-4);

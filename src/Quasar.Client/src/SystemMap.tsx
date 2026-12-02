@@ -5,6 +5,7 @@ import { courseColor, objectColor, type LabObject, type MapProps } from './lab'
 import { MapMotion } from './mapMotion'
 import { focusRadius, mapScale, orbitPath, showObject } from './mapCoordinates'
 import MapScaleBar from './MapScaleBar'
+import { shipPlumeBlue, tacticalHeadingAngle } from './shipMapMarker'
 import { committedHighlight, committedPattern, courseDashPaths, courseStrokeKind, previewPattern, visibleCourseSegments } from './courseStrokes'
 
 function coursePath(paths: { x: number; y: number }[][]) {
@@ -71,6 +72,7 @@ export default function SystemMap(props: MapProps) {
       scene.addChild(guides, lines, motionLines, courseMarkers)
       const symbols = new Map<string, {
         marker: Graphics; label: Text; kind: string; selected: boolean; shown: boolean
+        hasHeading: boolean; thrusting: boolean
       }>()
       const motion = new MapMotion()
       let courseOrigin = origin
@@ -345,21 +347,40 @@ export default function SystemMap(props: MapProps) {
               kind: '',
               selected: false,
               shown: false,
+              hasHeading: false,
+              thrusting: false,
             }
             symbols.set(object.id, symbol)
             scene.addChild(symbol.marker, symbol.label)
           }
           const selected = object.id === selectedId
+          const spacecraft = object.kind === 'spacecraft'
+          const angle = spacecraft ? tacticalHeadingAngle(object.mapHeading) : null
+          const hasHeading = angle !== null
+          const thrusting = spacecraft && object.mapThrusting === true
+          const { marker, label } = symbol
           symbol.shown = visible(object)
-          if (symbol.kind === object.kind && symbol.selected === selected) continue
+          marker.rotation = angle ?? 0
+          if (symbol.kind === object.kind && symbol.selected === selected
+              && symbol.hasHeading === hasHeading && symbol.thrusting === thrusting) continue
           symbol.kind = object.kind
           symbol.selected = selected
-          const { marker, label } = symbol
+          symbol.hasHeading = hasHeading
+          symbol.thrusting = thrusting
           label.style.fill = color
           marker.clear()
-          if (object.kind === 'spacecraft')
-            marker.poly([0, -9, 8, 7, 0, 3, -8, 7]).fill(color)
-          else if (object.kind === 'station')
+          if (spacecraft) {
+            if (hasHeading) {
+              if (thrusting) {
+                marker.poly([-4, 4, 4, 4, 0, 17]).fill(shipPlumeBlue)
+                marker.poly([-1.8, 4, 1.8, 4, 0, 11]).fill('#9ee8ff')
+              }
+              marker.poly([0, -9, 8, 7, 0, 3, -8, 7]).fill(color)
+            } else {
+              if (thrusting) marker.circle(0, 0, 8).stroke({ color: shipPlumeBlue, width: 2 })
+              marker.circle(0, 0, 4).fill(color)
+            }
+          } else if (object.kind === 'station')
             marker.rect(-5, -5, 10, 10).stroke({ color, width: 2 })
           else
             marker.circle(0, 0, object.kind === 'star' ? 10 : 7)

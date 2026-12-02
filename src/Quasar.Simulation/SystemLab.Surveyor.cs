@@ -28,9 +28,7 @@ public sealed partial class SystemLab
     {
         if (!movement.ContainsSpacecraft(SurveyorId)) yield break;
         var view = movement.View(SurveyorId);
-        yield return new LabObject(view.SpacecraftId, "Surveyor", "spacecraft", view.State.PositionKm, null,
-            view.State.VelocityKmPerSecond)
-        { Navigation = movement.NavigationOf(SurveyorId), ShipStatus = PoweredShipStatus(view) };
+        yield return SpacecraftObject(view.SpacecraftId, "Surveyor", view.State, PoweredShipStatus(view));
     }
 
     private ShipStatus PoweredShipStatus(MovementView view)

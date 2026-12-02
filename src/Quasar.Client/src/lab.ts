@@ -36,6 +36,8 @@ export type LabObject = {
   velocityKmPerSecond: Position | null
   parentId: string | null
   radiusKm?: number
+  mapHeading?: Position | null
+  mapThrusting?: boolean
   shipStatus?: ShipStatus
   navigation?: {
     arrivalKinds: ArrivalKind[]

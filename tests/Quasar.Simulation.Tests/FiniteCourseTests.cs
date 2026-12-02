@@ -41,17 +41,21 @@ public class FiniteCourseTests
 
         AdvanceTo(lab, finite.Departure.StartTicks + finite.State.DepartureDurationTicks / 2);
         Assert.InRange(lab.Snapshot().Ship.Propulsion!.AvailablePropellantKg, 0, 9999);
+        AssertBurnHeading(lab, finite.State.DepartureDirection);
         var restored = RoundTrip(lab);
+        AssertBurnHeading(restored, finite.State.DepartureDirection);
         var cutoff = finite.Departure.EndTicks;
         Assert.True(lab.Advance(TimeSpan.FromDays(30)));
         AdvanceTo(restored, cutoff);
         Assert.Equal("course-departure-cutoff", lab.LastEventKind);
+        Assert.False(lab.Snapshot().Objects.Single(body => body.Id == SystemLab.ShipId).MapThrusting);
         Assert.Equal(lab.LastEvent, restored.LastEvent);
         restored = RoundTrip(restored);
 
         AdvanceTo(lab, finite.Braking.StartTicks);
         AdvanceTo(restored, finite.Braking.StartTicks);
         Assert.Equal("course-braking-start", restored.LastEventKind);
+        AssertBurnHeading(restored, finite.State.BrakingDirection);
         AdvanceTo(restored, finite.Braking.StartTicks + finite.State.BrakingDurationTicks / 2);
         restored = RoundTrip(restored);
 
@@ -59,6 +63,7 @@ public class FiniteCourseTests
         Assert.True(restored.Advance(TimeSpan.FromDays(30)));
         Assert.Equal(course.ArrivalTicks, restored.ElapsedTicks);
         Assert.Equal("course-approach-complete", restored.LastEventKind);
+        Assert.False(restored.Snapshot().Objects.Single(body => body.Id == SystemLab.ShipId).MapThrusting);
         Assert.Equal(course.StateAt(course.ArrivalTicks), restored.ShipStateAt(restored.ElapsedTicks));
         Assert.Equal(lab.ShipStateAt(lab.ElapsedTicks), restored.ShipStateAt(restored.ElapsedTicks));
         Assert.Equal(finite.RemainingPropellantKg, restored.Snapshot().Ship.Propulsion!.AvailablePropellantKg);
@@ -177,6 +182,14 @@ public class FiniteCourseTests
         Assert.Equal(lab.LastEventKind, restored.LastEventKind);
         Assert.Equal(lab.LastEvent.ArrivalLabel, restored.LastEvent.ArrivalLabel);
         Assert.Equal(lab.Snapshot().Ship.ArrivalKind, restored.Snapshot().Ship.ArrivalKind);
+    }
+
+    private static void AssertBurnHeading(SystemLab lab, CartesianState direction)
+    {
+        var marker = lab.Snapshot().Objects.Single(body => body.Id == SystemLab.ShipId);
+        Assert.True(marker.MapThrusting);
+        var heading = Assert.IsType<Position3>(marker.MapHeading);
+        Assert.InRange(heading.DistanceTo(new(direction.X, direction.Y, direction.Z)), 0, 1e-9);
     }
 
     private static CourseSearchResult Find(SystemLab lab) => lab.CaptureCourseSearch(SolarSystem.Earth)(CancellationToken.None);

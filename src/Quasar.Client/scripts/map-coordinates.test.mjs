@@ -4,6 +4,7 @@ import { referenceCircle, toMapPosition, toTacticalPosition } from '../src/mapCo
 import { mapRuler } from '../src/mapRuler.ts'
 import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
 import { MapMotion } from '../src/mapMotion.ts'
+import { tacticalHeadingAngle } from '../src/shipMapMarker.ts'
 
 const mapObject = (id, x, y = 0) => ({
   id, name: id, kind: 'planet', parentId: null, velocityKmPerSecond: null,
@@ -123,6 +124,29 @@ test('XY projection agrees with XYZ map units and never changes server coordinat
     assert.notEqual(xyz, position)
   }
   assert.deepEqual(toMapPosition({ x: 1_000_000, y: -2_000_000, z: 3_000_000 }), { x: 1, y: -2, z: 3 })
+})
+
+test('the tactical arrow points along the projected heading with world Y up', () => {
+  const directions = [
+    [{ x: 0, y: 1, z: 0 }, [0, -1]],
+    [{ x: 1, y: 0, z: 0 }, [1, 0]],
+    [{ x: 0, y: -1, z: 0 }, [0, 1]],
+    [{ x: -1, y: 0, z: 0 }, [-1, 0]],
+    [{ x: 3, y: -4, z: 5 }, [0.6, 0.8]],
+  ]
+  for (const [heading, [x, y]] of directions) {
+    const angle = tacticalHeadingAngle(heading)
+    assert.notEqual(angle, null)
+    assert.ok(Math.abs(Math.sin(angle) - x) < 1e-12)
+    assert.ok(Math.abs(-Math.cos(angle) - y) < 1e-12)
+  }
+})
+
+test('the tactical marker avoids inventing a heading for end-on or unavailable directions', () => {
+  for (const heading of [undefined, null, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 },
+    { x: 1e-7, y: -1e-7, z: 1 }, { x: NaN, y: 1, z: 0 }]) {
+    assert.equal(tacticalHeadingAngle(heading), null)
+  }
 })
 
 test('both maps use identical inclined reference geometry, including polar and zero cases', () => {

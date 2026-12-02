@@ -117,9 +117,7 @@ public sealed partial class SystemLab
     private IEnumerable<LabObject> SailObjects()
     {
         if (!movement.ContainsSpacecraft(SailcraftId)) yield break;
-        var state = movement.StateAt(SailcraftId, ElapsedTicks);
-        yield return new LabObject(SailcraftId, SailcraftName, "spacecraft", state.PositionKm, null, state.VelocityKmPerSecond)
-        { Navigation = movement.NavigationOf(SailcraftId) };
+        yield return SpacecraftObject(SailcraftId, SailcraftName, movement.StateAt(SailcraftId, ElapsedTicks));
     }
 
     private void RecordSailEvent(MovementEvent consequence)

@@ -1,5 +1,14 @@
 # Development log
 
+## 2026-12-02 — Spacecraft facing and rocket exhaust
+
+- Both system maps use the commanded thrust direction for the ship marker during
+  a manual or scheduled rocket burn. At other times the marker follows
+  system-relative velocity.
+- Active rocket thrust shows a blue plume behind the ship, including while time
+  is paused mid-burn. The plume clears at cutoff. Sail trim and legacy impulse
+  orders have no rocket exhaust.
+
 ## 2026-12-02 — Spacecraft Inspector V2
 
 - Moved mission, orders and live telemetry to the top of the existing spacecraft
