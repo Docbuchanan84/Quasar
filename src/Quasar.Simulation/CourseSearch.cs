@@ -84,14 +84,7 @@ internal static class CourseSearch
             Evaluate(cheapest + (int)((long)(upperNeighbor - cheapest) * sample / 5));
         }
 
-        var ranked = candidates.Values.OfType<TrajectoryPlan>();
-        return new(
-            ranked.OrderBy(plan => plan.ArrivalTicks).ThenBy(plan => plan.RequiredDeltaVKmPerSecond).First(),
-            ranked.OrderBy(plan => plan.RequiredDeltaVKmPerSecond).ThenBy(plan => plan.ArrivalTicks).First(),
-            preferredSeconds is { } requested ? candidates.Where(pair => pair.Value is not null)
-                .OrderBy(pair => Math.Abs((long)pair.Key - requested)).ThenBy(pair => pair.Value!.RequiredDeltaVKmPerSecond)
-                .First().Value : null,
-            ranked.MinBy(plan => (plan.Flyby is null ? 0 : 1, SampledDistance(plan))));
+        return Rank(candidates.Values.OfType<TrajectoryPlan>(), preferredSeconds);
 
         TrajectoryPlan? Evaluate(int duration)
         {
@@ -105,6 +98,20 @@ internal static class CourseSearch
             }
             return plan;
         }
+    }
+
+    internal static CourseChoices? Rank(IEnumerable<TrajectoryPlan> candidates, int? preferredSeconds)
+    {
+        var routes = candidates.Distinct().ToArray();
+        if (routes.Length == 0) return null;
+        return new(routes.MinBy(plan => (plan.ArrivalTicks, Cost(plan)))!,
+            routes.MinBy(plan => (Cost(plan), plan.ArrivalTicks))!,
+            preferredSeconds is { } target
+                ? routes.MinBy(plan => (Math.Abs(plan.TravelSeconds - target), Cost(plan)))
+                : null,
+            routes.MinBy(plan => (plan.Flyby is null ? 0 : 1, SampledDistance(plan), plan.ArrivalTicks)));
+
+        static double Cost(TrajectoryPlan plan) => plan.Fuel.PropellantMassKg ?? plan.RequiredDeltaVKmPerSecond;
     }
 
     internal static double SampledDistance(TrajectoryPlan plan)

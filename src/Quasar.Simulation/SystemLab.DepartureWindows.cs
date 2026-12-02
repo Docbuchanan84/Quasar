@@ -82,11 +82,7 @@ public sealed partial class SystemLab
             // No usable coast to a later ignition epoch from this departure state.
         }
         requestToken.ThrowIfCancellationRequested();
-        if (verified.Count == 0) return null;
-        return new(verified.MinBy(plan => (plan.ArrivalTicks, plan.RequiredDeltaVKmPerSecond))!,
-            verified.MinBy(plan => (plan.RequiredDeltaVKmPerSecond, plan.ArrivalTicks))!,
-            preferredSeconds is { } goal ? verified.MinBy(plan => Math.Abs(plan.TravelSeconds - goal)) : null,
-            verified.MinBy(CourseSearch.SampledDistance));
+        return CourseSearch.Rank(verified, preferredSeconds);
 
         double? EstimateCost(CelestialState local, CelestialState end, long ignition, long arrival, bool longWay)
         {

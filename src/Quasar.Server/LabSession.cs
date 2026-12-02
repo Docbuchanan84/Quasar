@@ -146,8 +146,8 @@ public sealed partial class LabSession(bool startWithWorld = true)
 
     public CourseAvailability CheckDestination(DestinationOrder order, string expectedInstance, long expectedRevision,
         CancellationToken cancellationToken) =>
-        SearchDestination(order, cancellationToken, choices => new CourseAvailability(instanceId, revision, choices.Fastest is not null),
-            (expectedInstance, expectedRevision));
+        SearchDestination(order with { CompareRoutes = false }, cancellationToken,
+            choices => new CourseAvailability(instanceId, revision, choices.Fastest is not null), (expectedInstance, expectedRevision));
 
     public AutomaticCoursePreview PreviewDestination(DestinationOrder order, CancellationToken cancellationToken) =>
         SearchDestination<AutomaticCoursePreview>(order, cancellationToken, choices =>

@@ -1,7 +1,10 @@
 namespace Quasar.Simulation;
 
 public sealed record DestinationOrder(string ShipId, string DestinationId, string ArrivalKind,
-    double? ManeuverBudget = null, int? PreferredFlightSeconds = null, double? ReservePercent = null, bool LockFlightTime = false);
+    double? ManeuverBudget = null, int? PreferredFlightSeconds = null, double? ReservePercent = null, bool LockFlightTime = false)
+{
+    public bool CompareRoutes { get; init; } = true;
+}
 public sealed record NavigationOptions(IReadOnlyList<string> ArrivalKinds, string EfficiencyMetric, bool AdvancedConstraints,
     bool CanPlot = true, bool HasCourse = false);
 
@@ -43,7 +46,7 @@ public sealed partial class SystemLab
     internal Func<CancellationToken, DestinationRoutes> CaptureRocketDestination(DestinationOrder order)
     {
         var search = CaptureCourseSearchForSpacecraft(order.ShipId, order.DestinationId, order.ManeuverBudget,
-            order.ArrivalKind, order.PreferredFlightSeconds, order.ReservePercent, order.LockFlightTime);
+            order.ArrivalKind, order.PreferredFlightSeconds, order.ReservePercent, order.LockFlightTime, order.CompareRoutes);
         return token =>
         {
             var result = search(token);

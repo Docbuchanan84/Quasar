@@ -18,9 +18,9 @@ the local view. See the [Solar System guide](docs/SOLAR_SYSTEM.md).
    Every new Pathfinder starts with an exploration torch and 20,000 kg of
    reaction mass for interplanetary flight.
 2. Choose **Plot Course**, select any modeled body or station, and choose an arrival
-   condition. Quasar searches for the fastest and lowest-maneuver-cost routes
-   the installed engine and remaining fuel can execute. Start with an Earth
-   approach in a fresh campaign.
+   condition. Quasar compares **Fastest**, **Most efficient**, and **Most direct**
+   among verified routes the ship can execute. Start with an Earth approach in
+   a fresh campaign.
 3. Use the linked travel-time and propellant-reserve controls to adjust the
    course. Lock either to hold it while Quasar searches the other choices.
    Review the burn schedule, ETA, propellant, and braking reserve. Select **Issue Order** to

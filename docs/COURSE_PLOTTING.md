@@ -47,6 +47,13 @@ The search can miss narrow windows and does not optimize gravity assists. See
 Each search has a four-second cancellation deadline and returns the best
 verified candidates found before that deadline. Already completed candidates
 survive timeout. Cross-primary searches probe geometry-based flight times first.
+When an immediate solar approach yields a verified route, the comparison can
+also check shorter times with the solver that handles planetary gravity
+transitions. The extra probes use the ship's available delta-v and requested
+reserve. The three priorities rank the verified results, including any longer
+coasting routes. The destination picker only needs to establish reachability
+and skips these extra comparisons once it has a route.
+
 For same-primary solar transfers, a missed initial sweep triggers a denser
 search around the nominal half-orbit travel time. This helps find windows
 where a slower drive can complete both burns with the available propellant.
