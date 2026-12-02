@@ -11,6 +11,12 @@ export function courseStrokeKind(course: CourseLayer) {
   return course.followsOrder ? 'committed' : course.kind
 }
 
+export function projectedDashCount(pathPixels: number, period: number) {
+  const count = Math.max(1, Math.round(pathPixels / period))
+  // A dash needs room to resolve in the shader's single-precision, normalized path coordinate.
+  return count <= 2 ** 20 ? count : null
+}
+
 export function visibleCourseSegments(points: Point[], width: number, height: number): VisibleSegment[] {
   const segments: VisibleSegment[] = []
   const margin = 6

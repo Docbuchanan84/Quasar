@@ -2,7 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { referenceCircle, toMapPosition, toTacticalPosition } from '../src/mapCoordinates.ts'
 import { mapRuler } from '../src/mapRuler.ts'
-import { courseDashPaths, visibleCourseSegments } from '../src/courseStrokes.ts'
+import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
+
+test('3D course dashes keep their spacing when zoom projects a long route across the viewport', () => {
+  assert.equal(projectedDashCount(60, 15), 4)
+  assert.equal(projectedDashCount(7680, 15), 512)
+  assert.equal(projectedDashCount(24_000, 15), 1600)
+  assert.equal(projectedDashCount(300_000_000, 15), null)
+})
 
 test('course dashes cross unequal sample lengths without resetting at each sample', () => {
   const segments = visibleCourseSegments([{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 18 }], 100, 100)

@@ -24,7 +24,7 @@ import {
 } from './lab'
 import { focusRadius, mapScale, orbitPath, showObject, toMapPosition } from './mapCoordinates'
 import MapScaleBar from './MapScaleBar'
-import { committedHighlight, committedPattern, courseStrokeKind, previewPattern } from './courseStrokes'
+import { committedHighlight, committedPattern, courseStrokeKind, previewPattern, projectedDashCount } from './courseStrokes'
 
 export default function SpaceMap(props: MapProps) {
   const host = useRef<HTMLDivElement>(null),
@@ -408,10 +408,13 @@ export default function SpaceMap(props: MapProps) {
         const animatePaths = !reducedMotion.matches && visibleOnPage
         const seconds = performance.now() / 1000
         for (const { mesh, material, length, preview } of routePatterns) {
-          if (!preview) mesh.setEnabled(animatePaths)
           const pattern = preview ? previewPattern : committedPattern
           const period = pattern.length + pattern.gap
-          const count = Math.max(1, Math.min(512, Math.round(length * routePixelsPerUnit / period)))
+          const count = projectedDashCount(length * routePixelsPerUnit, period)
+          if (!preview) mesh.setEnabled(animatePaths && count !== null)
+          // At extreme scales keep an unbroken preview instead of an unreadable dash pattern.
+          if (material.useDash !== (count !== null)) material.useDash = count !== null
+          if (count === null) continue
           if (material.dashCount !== count) material.dashCount = count
           material.dashOffset = animatePaths ? -(seconds * pattern.speed % period) / (period * count) : 0
         }
