@@ -12,6 +12,20 @@ import {
 
 type Message = { text: string; error?: boolean }
 
+const runningRefreshMs = 250
+const idleRefreshMs = 500
+const campaignRefreshMs = 1000
+
+async function readSnapshot(): Promise<Snapshot | null> {
+  const response = await fetch('/api/lab', {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5000),
+  })
+  if (response.status === 409 || response.status === 422) return null
+  if (!response.ok) throw new Error('Host state unavailable')
+  return await response.json() as Snapshot
+}
+
 export function useLabSession(
   onInstanceChange: (next: Snapshot | null) => void,
 ) {
@@ -26,6 +40,7 @@ export function useLabSession(
   const clientId = useRef<string | null>(null)
   const busy = useRef(false)
   const polling = useRef(false)
+  const lastCampaignRefresh = useRef(-Infinity)
   // A poll started before a mutation must never reinstall the old world.
   const generation = useRef(0)
 
@@ -57,25 +72,29 @@ export function useLabSession(
   )
 
   const refresh = useCallback(
-    async (duringMutation = false) => {
+    async (duringMutation = false, allowSnapshotOnly = false) => {
       if (!duringMutation && (polling.current || busy.current)) return
       const requestGeneration = generation.current
       if (!duringMutation) polling.current = true
       try {
-        const nextStatus = await campaignRequest<CampaignStatus>('/status')
-        let next: Snapshot | null = null
-        if (nextStatus.campaign) {
-          const response = await fetch('/api/lab', {
-            cache: 'no-store',
-            signal: AbortSignal.timeout(5000),
-          })
-          if (!response.ok) throw new Error('Host state unavailable')
-          next = (await response.json()) as Snapshot
-          if (next.instanceId !== nextStatus.instanceId)
-            throw new Error('Campaign changed while refreshing')
+        const previous = latest.current
+        if (allowSnapshotOnly && previous?.running &&
+            performance.now() - lastCampaignRefresh.current < campaignRefreshMs) {
+          const next = await readSnapshot()
+          if (requestGeneration !== generation.current) return
+          if (next?.instanceId === previous.instanceId) {
+            accept(next)
+            setOnline(true)
+            if (next.running) return
+          }
         }
+        const nextStatus = await campaignRequest<CampaignStatus>('/status')
+        const next = nextStatus.campaign ? await readSnapshot() : null
+        if (nextStatus.campaign && next?.instanceId !== nextStatus.instanceId)
+          throw new Error('Campaign changed while refreshing')
         if (requestGeneration !== generation.current) return
         accept(next)
+        lastCampaignRefresh.current = performance.now()
         // A paused, unchanged campaign needs no React update or map redraw.
         if (
           JSON.stringify(latestStatus.current) !== JSON.stringify(nextStatus)
@@ -94,8 +113,16 @@ export function useLabSession(
   )
 
   useEffect(() => {
+    let timer: number
+    const poll = (allowSnapshotOnly: boolean) => {
+      if (document.hidden) return
+      void refresh(false, allowSnapshotOnly)
+      timer = window.setTimeout(() => poll(true),
+        latest.current?.running ? runningRefreshMs : idleRefreshMs)
+    }
     const resume = () => {
-      if (!document.hidden) void refresh()
+      clearTimeout(timer)
+      poll(false)
     }
     const invalidate = () => {
       ++generation.current
@@ -104,15 +131,13 @@ export function useLabSession(
       invalidate()
       setOnline(false)
     }
-    const timer = window.setInterval(resume, 500)
-    const initial = window.setTimeout(resume, 0)
+    timer = window.setTimeout(resume, 0)
     document.addEventListener('visibilitychange', resume)
     window.addEventListener('online', resume)
     window.addEventListener('offline', offline)
     return () => {
       invalidate()
-      clearTimeout(initial)
-      clearInterval(timer)
+      clearTimeout(timer)
       document.removeEventListener('visibilitychange', resume)
       window.removeEventListener('online', resume)
       window.removeEventListener('offline', offline)

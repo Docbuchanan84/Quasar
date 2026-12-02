@@ -233,6 +233,8 @@ function App() {
                 }
               >
                 <MapView
+                  elapsedTicks={world.elapsedTicks}
+                  advancing={online && snapshot.running && snapshot.mode === 'continuous'}
                   objects={world.objects}
                   courses={courses}
                   selectedId={selectedId}
