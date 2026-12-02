@@ -209,6 +209,46 @@ public sealed class SystemLabTests(ITestOutputHelper output)
         Assert.Equal(ticks, session.Snapshot().World.ElapsedTicks);
     }
 
+    [Fact]
+    public void RealTimeOnceAdvancesOneSecondAndContinuousFollowsHostElapsedTime()
+    {
+        var clock = new ManualClock();
+        var session = new LabSession(SystemLab.CreateLegacyFixture(), clock);
+        Assert.True(Send(session, "configure", 1, "once", realTime: true).RealTime);
+        Send(session, "play");
+        clock.Advance(TimeSpan.FromMilliseconds(175));
+        session.Tick();
+        var once = session.Snapshot();
+        Assert.False(once.Running);
+        Assert.Equal(TimeSpan.TicksPerSecond, once.World.ElapsedTicks);
+
+        Send(session, "configure", 1, "continuous", realTime: true);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        Send(session, "play");
+        clock.Advance(TimeSpan.FromMilliseconds(100));
+        session.Tick();
+        Assert.Equal(TimeSpan.FromMilliseconds(1100).Ticks, session.Snapshot().World.ElapsedTicks);
+        clock.Advance(TimeSpan.FromMilliseconds(410));
+        session.Tick();
+        Assert.Equal(TimeSpan.FromMilliseconds(1510).Ticks, session.Snapshot().World.ElapsedTicks);
+
+        clock.Advance(TimeSpan.FromMilliseconds(80));
+        var stopped = Send(session, "stop");
+        Assert.False(stopped.Running);
+        Assert.True(stopped.RealTime);
+        Assert.Equal(TimeSpan.FromMilliseconds(1510).Ticks, stopped.World.ElapsedTicks);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        session.Tick();
+        Assert.Equal(stopped.World.ElapsedTicks, session.Snapshot().World.ElapsedTicks);
+
+        Send(session, "play");
+        clock.Advance(TimeSpan.FromMilliseconds(135));
+        session.Tick();
+        var resumed = session.Snapshot();
+        Assert.True(resumed.Running);
+        Assert.Equal(TimeSpan.FromMilliseconds(1645).Ticks, resumed.World.ElapsedTicks);
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(5)]
@@ -313,9 +353,18 @@ public sealed class SystemLabTests(ITestOutputHelper output)
 
     private const string Client = "2d46bd17-2aca-4cb6-9c03-4c3587a52f59";
     private static LabObject Ship(LabSnapshot snapshot) => snapshot.Objects.Single(o => o.Id == SystemLab.ShipId);
-    private static SessionSnapshot Send(LabSession session, string operation, int? duration = null, string? mode = null, string? destination = null)
+    private static SessionSnapshot Send(LabSession session, string operation, int? duration = null, string? mode = null,
+        string? destination = null, bool realTime = false)
     {
         var state = session.Snapshot();
-        return session.Execute(new(state.InstanceId, state.Revision, Client, operation, duration, mode, destination));
+        return session.Execute(new(state.InstanceId, state.Revision, Client, operation, duration, mode, destination, RealTime: realTime));
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private long ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => ticks;
+        public void Advance(TimeSpan duration) => ticks += duration.Ticks;
     }
 }

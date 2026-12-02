@@ -9,7 +9,7 @@ automatic course planning, interactive maps, and persistent campaigns. The
 | Delivered | Scope |
 | --- | --- |
 | System Lab | Solar System starter, Pathfinder, inspectable XYZ, shared 2D/3D selection, and event history |
-| Clock | Nine intervals, host-owned Once/Continuous, Stop, exact arrival pauses, non-pausing flight notices, and smooth map motion during Continuous play |
+| Clock | Real time and nine fixed intervals, host-owned Once/Continuous, Stop, exact arrival pauses, non-pausing flight notices, and smooth map motion during Continuous play |
 | Arrival alerts | Per-device iPhone Home Screen Web Push opt-in for new arrivals that pause the clock |
 | Celestial mechanics | Analytical hierarchical position and velocity queries and sphere-of-influence data |
 | Spacecraft movement | Lambert transfers, analytical coasting, impulses, and headless event execution |

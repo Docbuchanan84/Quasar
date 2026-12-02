@@ -134,6 +134,7 @@ export type Snapshot = {
   stopReason: string
   durationSeconds: number
   mode: 'once' | 'continuous'
+  realTime?: boolean
   interrupt?: LabEvent | null
   flightNotice?: LabEvent | null
   flightPathVersions?: Record<string, string>
