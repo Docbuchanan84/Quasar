@@ -48,8 +48,9 @@ Departure and future arrival markers use planned positions. See [System Lab cont
   inspectors, and controls. It does not update simulation state per frame.
 - Each map lives in its own lazy-loaded viewport. Switching disposes the previous
   renderer, listeners, and related objects; one renderer is mounted at a time.
-- Pixi redraws only changed state/camera/viewport data and avoids hidden work.
-  Babylon stops its render loop while hidden and disposes the scene/engine on exit.
+- Pixi redraws map geometry on state, camera, or viewport changes. It animates
+  visible route strokes independently of symbols and labels. Babylon stops its
+  render loop while hidden and disposes the scene and engine on exit.
 - Both retain zoom/Reset View buttons and object-list selection. Directional
   buttons have gesture equivalents and are removed. Pixi handles drag/pinch and
   nearest-symbol selection. Babylon uses a Z-up orbit camera and mesh picking.

@@ -2,6 +2,34 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { referenceCircle, toMapPosition, toTacticalPosition } from '../src/mapCoordinates.ts'
 import { mapRuler } from '../src/mapRuler.ts'
+import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
+
+test('3D course dashes keep their spacing when zoom projects a long route across the viewport', () => {
+  assert.equal(projectedDashCount(60, 15), 4)
+  assert.equal(projectedDashCount(7680, 15), 512)
+  assert.equal(projectedDashCount(24_000, 15), 1600)
+  assert.equal(projectedDashCount(300_000_000, 15), null)
+})
+
+test('course dashes cross unequal sample lengths without resetting at each sample', () => {
+  const segments = visibleCourseSegments([{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 18 }], 100, 100)
+  assert.deepEqual(courseDashPaths(segments, 9, 6, 0), [
+    [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 5 }],
+    [{ x: 4, y: 11 }, { x: 4, y: 18 }],
+  ])
+  assert.deepEqual(courseDashPaths(segments, 9, 6, 2)[0][0], { x: 2, y: 0 })
+})
+
+test('the dash renderer clips magnified paths while preserving their phase', () => {
+  const segments = visibleCourseSegments([{ x: -1_000_000, y: 5 }, { x: 1_000_000, y: 5 }], 100, 50)
+  assert.equal(segments.length, 1)
+  assert.equal(segments[0].distance, 999_994)
+  assert.ok(Math.abs(segments[0].length - 112) < 1e-8)
+  const dashes = courseDashPaths(segments, 9, 6, 0)
+  assert.ok(dashes.length < 10)
+  assert.ok(Math.abs(dashes[0][0].x + 6) < 1e-8)
+  assert.deepEqual(visibleCourseSegments([{ x: 0, y: -40 }, { x: 50, y: -40 }], 100, 50), [])
+})
 
 test('XY projection agrees with XYZ map units and never changes server coordinates', () => {
   for (const input of [{ x: 1_200_000, y: 400_000, z: 200_000 },

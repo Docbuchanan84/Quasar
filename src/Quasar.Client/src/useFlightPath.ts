@@ -69,16 +69,18 @@ export function useFlightPath(snapshot: Snapshot | null, ship: LabObject | undef
 
   const position = ship?.position
   const velocity = ship?.velocityKmPerSecond
+  const followsOrder = ship?.navigation?.hasCourse
   const layer = useMemo<CourseLayer | null>(() => {
     if (!path || now === null || now < BigInt(path.startTicks) || !tick || !position || !velocity) return null
     const remaining = path.points.filter((point) => BigInt(point.atTicks) > now)
     if (!remaining.length) return null
     return {
       kind: 'forecast',
+      followsOrder,
       trajectory: { points: [{ atTicks: tick, positionKm: position, velocityKmPerSecond: velocity }, ...remaining] },
       transitionTicks: new Set(path.gravityTransitions.map((transition) => transition.atTicks)),
     }
-  }, [path, now, tick, position, velocity])
+  }, [path, now, tick, position, velocity, followsOrder])
   return {
     layer,
     endTicks: layer ? path?.endTicks : undefined,

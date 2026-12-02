@@ -178,6 +178,7 @@ export type CourseLayer = {
   kind: 'preview' | 'committed' | 'sail-coast' | 'sail-trim' | 'forecast'
   trajectory: Pick<Trajectory, 'points' | 'flyby'>
   transitionTicks?: ReadonlySet<string>
+  followsOrder?: boolean
 }
 export const courseColor = (kind: CourseLayer['kind']) => ({
   preview: '#efc46b', committed: '#87e4bd', 'sail-coast': '#9abafa', 'sail-trim': '#f2aadd', forecast: '#69e2f4',
