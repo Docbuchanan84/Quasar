@@ -6,6 +6,42 @@ namespace Quasar.Simulation.Tests;
 public sealed class PatchedCourseTests
 {
     [Fact]
+    public void AutomaticEarthPreviewComparesFastAndEfficientRoutesFromBeyondSaturn()
+    {
+        var seed = new SystemLab().ExportState();
+        var departure = TimeSpan.FromDays(4591.5).Ticks;
+        var saturn = SolarSystem.CreateCatalogue().GetState("planet-saturn", departure);
+        var origin = new CelestialState((Vector3d.From(saturn.PositionKm) * 1.0425).Position,
+            (Vector3d.From(saturn.VelocityKmPerSecond) * 1.0425).Velocity);
+        var ship = seed.Simulation.Spacecraft[0] with { FreeCoast = new(departure, KinematicState.From(origin), true) };
+        var lab = SystemLab.RestoreState(seed with
+        {
+            Simulation = seed.Simulation with { ElapsedTicks = departure, Spacecraft = [ship] },
+            History = [seed.History[0] with { AtTicks = departure }]
+        });
+        lab.FitDesignedTorch(new(300, 1600, 2.13));
+        var session = new Quasar.Server.LabSession(lab);
+        var before = session.Snapshot();
+        var preview = session.PreviewDestination(new(SystemLab.ShipId, SolarSystem.Earth, "approach"), CancellationToken.None);
+
+        Assert.NotNull(preview.Fastest);
+        Assert.NotNull(preview.LowestManeuverCost);
+        Assert.NotNull(preview.MostDirect);
+        Assert.InRange(preview.Fastest.Trajectory.TravelSeconds, 1, TimeSpan.FromDays(100).TotalSeconds);
+        Assert.True(preview.LowestManeuverCost.Trajectory.Fuel.PropellantMassKg < preview.Fastest.Trajectory.Fuel.PropellantMassKg);
+        Assert.True(preview.MostDirect.SampledDistanceKm <= Math.Min(preview.Fastest.SampledDistanceKm, preview.LowestManeuverCost.SampledDistanceKm));
+        Assert.Equal(before.World.ElapsedTicks, lab.ElapsedTicks);
+
+        var issued = session.Execute(new(before.InstanceId, before.Revision, Guid.NewGuid().ToString(),
+            "commit-course", PreviewId: preview.Fastest.PreviewId, ShipId: SystemLab.ShipId));
+        Assert.Equal(preview.Fastest.Trajectory.ArrivalTicks, issued.World.Trajectory!.ArrivalTicks);
+        var arrival = long.Parse(preview.Fastest.Trajectory.ArrivalTicks);
+        while (lab.ElapsedTicks < arrival) lab.Advance(TimeSpan.FromTicks(arrival - lab.ElapsedTicks));
+        Assert.Equal("course-approach-complete", lab.LastEventKind);
+        Assert.Equal(preview.Fastest.Trajectory.BrakingMarginKg!.Value, lab.Snapshot().Ship.Propulsion!.AvailablePropellantKg, 7);
+    }
+
+    [Fact]
     public void CallistoExecutionRestoresAndCancelsOnBothSidesOfEveryBoundary()
     {
         var lab = new SystemLab();

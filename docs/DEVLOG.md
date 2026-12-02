@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-01 — Compare fast and efficient solar approaches
+
+- After verifying a solar approach, the automatic preview also probes shorter
+  flights that may cross a planetary gravity region. Fastest, Most efficient,
+  and Most direct rank the verified results from both searches within the
+  existing deadline. Destination availability and exact travel-time locks
+  retain their existing search.
+- A synthetic departure near Saturn verifies a fast Earth approach under
+  100 days, a lower-propellant alternative, and exact commitment and execution.
+
 ## 2026-11-14 — Filter the destination picker by verified routes
 
 - **Plot Course** checks nearby destinations from the selected ship's current

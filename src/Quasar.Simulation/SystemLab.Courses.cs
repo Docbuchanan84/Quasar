@@ -12,7 +12,7 @@ public sealed partial class SystemLab
 
     internal Func<CancellationToken, CourseSearchResult> CaptureCourseSearchForSpacecraft(string shipId, string destinationId,
         double? maneuverBudget = null, string arrivalKind = "approach", int? preferredFlightSeconds = null,
-        double? reservePercent = null, bool lockFlightTime = false)
+        double? reservePercent = null, bool lockFlightTime = false, bool compareRoutes = true)
     {
         var (state, departure, _) = CaptureDeparture(shipId, destinationId, automatic: true);
         TrajectoryPlanner.ValidateManeuverBudget(maneuverBudget);
@@ -47,6 +47,7 @@ public sealed partial class SystemLab
             }
         }
         var needsPatches = arrivalPrimary != primary || destinationId == primary;
+        var solarApproach = primary == SolarSystem.Sun && arrivalPrimary == primary && body.ParentId == primary;
 
         return cancellationToken =>
         {
@@ -86,14 +87,13 @@ public sealed partial class SystemLab
                     .Select(step => (int)Math.Clamp(estimate * (long)step / 16, 1, CourseSearch.MaximumSeconds))
                     .Distinct().ToArray()
                 : null;
-            var patchedMode = needsPatches;
-            TrajectoryPlan? Evaluate(int seconds)
+            TrajectoryPlan? Evaluate(int seconds, bool patchedMode, bool shortWayOnly = false)
             {
                 var arrival = checked(departure + (long)seconds * TimeSpan.TicksPerSecond);
                 var target = arrivalKind == "orbit" ? ResolvePresetOrbit(destinationId, arrival).State
                     : ApproachState(destinationId, arrivalPrimary, approachRadius, arrival, state.PositionKm);
                 TrajectoryPlan? best = null;
-                foreach (var longWay in new[] { false, true })
+                foreach (var longWay in shortWayOnly ? new[] { false } : new[] { false, true })
                 {
                     string reason;
                     TrajectoryPlan? plan;
@@ -114,18 +114,39 @@ public sealed partial class SystemLab
                 }
                 return best;
             }
-            var choices = CourseSearch.Find(Evaluate, cancellationToken, preferredFlightSeconds, lockFlightTime,
-                () => searchDeadline.IsCancellationRequested, patchedMode ? probes : null, windowProbes);
-            if (choices is null && !lockFlightTime && primary == SolarSystem.Sun && arrivalPrimary == primary
-                && body.ParentId == primary && !searchDeadline.IsCancellationRequested)
+            var choices = CourseSearch.Find(seconds => Evaluate(seconds, needsPatches), cancellationToken,
+                preferredFlightSeconds, lockFlightTime, () => searchDeadline.IsCancellationRequested,
+                needsPatches ? probes : null, windowProbes);
+            if (choices is null && !lockFlightTime && solarApproach && !searchDeadline.IsCancellationRequested)
                 choices = FindLaterSolarCourse(state, departure, destinationId, approachRadius, propulsion, maneuverBudget,
                     estimate, preferredFlightSeconds, cancellationToken, searchToken);
-            if (choices is null && !patchedMode && !searchDeadline.IsCancellationRequested)
+            if (!needsPatches && !searchDeadline.IsCancellationRequested)
             {
-                patchedMode = true;
-                choices = CourseSearch.Find(Evaluate, cancellationToken, preferredFlightSeconds, lockFlightTime,
-                    () => searchDeadline.IsCancellationRequested, probes);
+                if (choices is null)
+                    choices = CourseSearch.Find(seconds => Evaluate(seconds, true), cancellationToken,
+                        preferredFlightSeconds, lockFlightTime, () => searchDeadline.IsCancellationRequested, probes);
+                else if (compareRoutes && solarApproach && !lockFlightTime)
+                {
+                    // A long arc that stays outside every planetary sphere can hide a much
+                    // faster arc through one. Use remaining time to verify short-way arcs
+                    // around a rough departure-plus-braking estimate from the available delta-v.
+                    var available = propulsion.CalculatePerformance().TheoreticalDeltaVMPerSecond / 1000;
+                    var straightLineSeconds = 2 * distance / Math.Min(available, maneuverBudget ?? available);
+                    double[] earlyProbes = [preferredFlightSeconds ?? double.PositiveInfinity,
+                        straightLineSeconds * 1.5, straightLineSeconds * 2, straightLineSeconds * 1.25, straightLineSeconds * 3];
+                    var candidates = new List<TrajectoryPlan?> { choices.Fastest, choices.LowestManeuverCost, choices.Direct, choices.Tuned };
+                    foreach (var duration in earlyProbes.Where(duration => duration <= CourseSearch.MaximumSeconds
+                        && (duration < choices.Fastest.TravelSeconds || duration == preferredFlightSeconds))
+                        .Select(duration => Math.Max(1, (int)Math.Round(duration))).Distinct())
+                    {
+                        if (searchDeadline.IsCancellationRequested) break;
+                        try { candidates.Add(Evaluate(duration, true, shortWayOnly: true)); }
+                        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { break; }
+                    }
+                    choices = CourseSearch.Rank(candidates.OfType<TrajectoryPlan>(), preferredFlightSeconds);
+                }
             }
+            cancellationToken.ThrowIfCancellationRequested();
             if (searchDeadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested && choices is null)
                 failures.Add("No verified route found within the search time limit. Try a longer flight time or unlock a constraint.");
             if (choices is null && lockFlightTime)
