@@ -3,6 +3,7 @@ import { Engine } from '@babylonjs/core/Engines/engine'
 import { Scene } from '@babylonjs/core/scene'
 import { Vector2, Vector3, Color3, Color4, Matrix } from '@babylonjs/core/Maths/math'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
+import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { GreasedLineMesh } from '@babylonjs/core/Meshes/GreasedLine/greasedLineMesh'
 import { GreasedLineSimpleMaterial } from '@babylonjs/core/Materials/GreasedLine/greasedLineSimpleMaterial'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
@@ -21,8 +22,10 @@ import {
   objectColor,
   type CourseLayer,
   type MapProps,
+  type Position,
 } from './lab'
 import { focusRadius, mapScale, orbitPath, showObject, toMapPosition } from './mapCoordinates'
+import { MapMotion } from './mapMotion'
 import MapScaleBar from './MapScaleBar'
 import { committedHighlight, committedPattern, courseStrokeKind, previewPattern, projectedDashCount } from './courseStrokes'
 
@@ -107,10 +110,16 @@ export default function SpaceMap(props: MapProps) {
       camera.attachControl(canvas, false)
       const meshes = new Map<string, Mesh>(),
         labels = new Map<string, HTMLSpanElement>()
-      const point = (p: { x: number; y: number; z: number }) => {
-        const scaled = toMapPosition(p)
-        return new Vector3(scaled.x, scaled.y, scaled.z).subtractInPlace(origin)
+      const motion = new MapMotion()
+      const discardMotion = () => {
+        const { objects, elapsedTicks } = current.current
+        motion.sync(objects, elapsedTicks, false, performance.now())
       }
+      const setPoint = (point: Vector3, position: Position) => point.set(
+        position.x * mapScale - origin.x,
+        position.y * mapScale - origin.y,
+        position.z * mapScale - origin.z,
+      )
       const syncObjects = (objects: MapProps['objects']) => {
         const ids = new Set(objects.map((o) => o.id))
         for (const [id, mesh] of meshes) {
@@ -169,9 +178,9 @@ export default function SpaceMap(props: MapProps) {
       }
       syncObjects(current.current.objects)
       let lastObjects = current.current.objects
+      let byId = new Map(lastObjects.map((object) => [object.id, object]))
       const guides = new Map<string, LinesMesh>()
       let lastGuideCatalogue = ''
-      let lastRouteOrigin = Vector3.Zero()
       const syncGuides = (objects: MapProps['objects']) => {
         const key = JSON.stringify(objects.map((o) => [o.id, o.orbit]))
         if (key === lastGuideCatalogue) return
@@ -187,6 +196,10 @@ export default function SpaceMap(props: MapProps) {
           guides.set(object.id, guide)
         }
       }
+      syncGuides(lastObjects)
+      const routeRoot = new TransformNode('course-layers', scene)
+      const routeOrigin = Vector3.Zero()
+      let rebaseRoutes = false
       let routes: Mesh[] = []
       // Reuse material/shader instances as moving forecasts replace their sampled points.
       const routeMaterials = new Map<string, GreasedLineSimpleMaterial>()
@@ -194,10 +207,15 @@ export default function SpaceMap(props: MapProps) {
       let routeResolution = new Vector2()
       let visibleOnPage = true
       const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-      const intersection = new IntersectionObserver(([entry]) => { visibleOnPage = entry.isIntersecting })
+      const intersection = new IntersectionObserver(([entry]) => {
+        visibleOnPage = entry.isIntersecting
+        if (!visibleOnPage) discardMotion()
+      })
       intersection.observe(element)
       let lastCourses: CourseLayer[] | null = null
       let lastLabelObjects: MapProps['objects'] | null = null
+      let lastLabelSelection: string | undefined
+      let lastLabelFocus: string | null = null
       let lastView = -1,
         lastProjection = -1
       let lastWidth = 0,
@@ -206,6 +224,7 @@ export default function SpaceMap(props: MapProps) {
       controls.current = (action) => {
         if (action === 'reset') {
           focusedId = null
+          rebaseRoutes = true
           origin = Vector3.Zero()
           frameCamera(camera, Vector3.Zero(), true)
           if (configureRange()) camera.radius = 5400 / Math.tan(camera.fov / 2) *
@@ -216,7 +235,8 @@ export default function SpaceMap(props: MapProps) {
           )
           if (selected) {
             focusedId = selected.id
-            const p = toMapPosition(selected.position)
+            rebaseRoutes = true
+            const p = toMapPosition(motion.position(selected))
             origin = new Vector3(p.x, p.y, p.z)
             frameCamera(camera, Vector3.Zero())
             if (configureRange()) camera.radius = Math.min(camera.upperRadiusLimit!,
@@ -238,47 +258,59 @@ export default function SpaceMap(props: MapProps) {
       controls.current('reset')
       const render = () => {
         if (document.hidden) return
-        const { objects, selectedId, courses, references } = current.current
-        if (objects !== lastObjects) {
+        const { objects, selectedId, courses, references, advancing, elapsedTicks } = current.current
+        const now = performance.now()
+        const animatePaths = !reducedMotion.matches && visibleOnPage
+        motion.sync(objects, elapsedTicks, advancing && animatePaths, now)
+        const positionsChanged = motion.step(now)
+        const objectsChanged = objects !== lastObjects
+        if (objectsChanged) {
           syncObjects(objects)
+          syncGuides(objects)
+          byId = new Map(objects.map((object) => [object.id, object]))
           if (objects.find((o) => o.kind === 'star')?.id !== lastObjects.find((o) => o.kind === 'star')?.id)
             controls.current('reset')
           lastObjects = objects
         }
-        const focused = objects.find((o) => o.id === focusedId)
+        const focused = focusedId ? byId.get(focusedId) : undefined
         // Follow a moving focused object without changing orbit angles or zoom.
         // Pan/two-finger navigation releases follow; selection never moves the view.
         if (focused) {
-          const p = toMapPosition(focused.position)
+          const p = toMapPosition(motion.position(focused))
           origin.set(p.x, p.y, p.z)
           camera.target.setAll(0)
         }
         const span = camera.radius * Math.tan(camera.fov / 2) * 2 / mapScale
         const visible = (object: MapProps['objects'][number]) => showObject(object, selectedId, focusedId, span)
-        if (lastGuideCatalogue === '' || objects !== lastLabelObjects) syncGuides(objects)
-        scaleCameraPan(camera, element.clientHeight)
+        const height = element.clientHeight
+        scaleCameraPan(camera, height)
         for (const object of objects) {
           const mesh = meshes.get(object.id)!
-          mesh.position.copyFrom(point(object.position))
+          setPoint(mesh.position, motion.position(object))
           mesh.setEnabled(visible(object))
           mesh.showBoundingBox = object.id === selectedId
           // Maintain readable symbols as the camera moves; sizes are presentation only.
           const size = Math.max(
             0.001,
             ((Vector3.Distance(camera.position, mesh.position) / 8) * 600) /
-              element.clientHeight,
+              height,
           )
           mesh.scaling.setAll(size)
         }
         for (const object of objects) {
           const guide = guides.get(object.id)
           if (!guide) continue
-          const parent = objects.find((o) => o.id === object.parentId)
-          guide.position.copyFrom(point(parent?.position ?? { x: 0, y: 0, z: 0 }))
+          const parent = object.parentId ? byId.get(object.parentId) : undefined
+          if (parent) setPoint(guide.position, motion.position(parent))
+          else origin.negateToRef(guide.position)
           guide.setEnabled(references && visible(object))
         }
-        if (courses !== lastCourses || !lastRouteOrigin.equals(origin)) {
-          lastRouteOrigin = origin.clone()
+        // Translate the existing course geometry as the focus moves. Rebase on
+        // deliberate camera changes or large shifts to preserve deep-zoom precision.
+        if (courses !== lastCourses || rebaseRoutes ||
+          (objectsChanged && Vector3.DistanceSquared(routeOrigin, origin) > 32 ** 2)) {
+          routeOrigin.copyFrom(origin)
+          rebaseRoutes = false
           for (const mesh of routes) {
             if (!(mesh.material instanceof GreasedLineSimpleMaterial)) mesh.material?.dispose()
             mesh.dispose()
@@ -288,7 +320,7 @@ export default function SpaceMap(props: MapProps) {
           lastCourses = courses
           for (const [courseIndex, course] of courses.entries()) {
             const points = course.trajectory.points.map((sample) =>
-              point(sample.positionKm),
+              setPoint(new Vector3(), sample.positionKm),
             )
             if (points.length < 2) continue
             const kind = courseStrokeKind(course)
@@ -398,15 +430,16 @@ export default function SpaceMap(props: MapProps) {
               routes.push(marker)
             }
           }
+          for (const mesh of routes) mesh.parent = routeRoot
         }
+        routeOrigin.subtractToRef(origin, routeRoot.position)
         const renderWidth = engine.getRenderWidth(), renderHeight = engine.getRenderHeight()
         if (routeResolution.x !== renderWidth || routeResolution.y !== renderHeight) {
           routeResolution = new Vector2(renderWidth, renderHeight)
           for (const material of routeMaterials.values()) material.resolution = routeResolution
         }
         const routePixelsPerUnit = renderHeight / (2 * camera.radius * Math.tan(camera.fov / 2))
-        const animatePaths = !reducedMotion.matches && visibleOnPage
-        const seconds = performance.now() / 1000
+        const seconds = now / 1000
         for (const { mesh, material, length, preview } of routePatterns) {
           const pattern = preview ? previewPattern : committedPattern
           const period = pattern.length + pattern.gap
@@ -426,10 +459,12 @@ export default function SpaceMap(props: MapProps) {
         const viewVersion = camera.getViewMatrix().updateFlag
         const projection = camera.getProjectionMatrix()
         const projectionVersion = projection.updateFlag
-        const width = element.clientWidth,
-          height = element.clientHeight
+        const width = element.clientWidth
         if (
+          !positionsChanged &&
           objects === lastLabelObjects &&
+          selectedId === lastLabelSelection &&
+          focusedId === lastLabelFocus &&
           viewVersion === lastView &&
           projectionVersion === lastProjection &&
           width === lastWidth &&
@@ -437,6 +472,8 @@ export default function SpaceMap(props: MapProps) {
         )
           return
         lastLabelObjects = objects
+        lastLabelSelection = selectedId
+        lastLabelFocus = focusedId
         lastView = viewVersion
         lastProjection = projectionVersion
         lastWidth = width
@@ -451,10 +488,11 @@ export default function SpaceMap(props: MapProps) {
           setKilometresPerPixel(scale)
         }
         // Read layout once before writing labels; interleaving reads/writes per object forces repeated layout.
+        const identity = Matrix.Identity()
         for (const object of objects) {
           const projected = Vector3.Project(
-            point(object.position),
-            Matrix.Identity(),
+            meshes.get(object.id)!.position,
+            identity,
             scene.getTransformMatrix(),
             viewport,
           )
@@ -475,6 +513,7 @@ export default function SpaceMap(props: MapProps) {
       }
       const visibility = () => {
         if (document.hidden) {
+          discardMotion()
           cancel(new Event('visibilitychange'))
           engine.stopRenderLoop(render)
         } else engine.runRenderLoop(render)

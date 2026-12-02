@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Application, Container, Graphics, GraphicsPath, Text } from 'pixi.js'
 import { MapGesture, wheelPixels } from './mapGestures'
-import { courseColor, objectColor, type MapProps } from './lab'
+import { courseColor, objectColor, type LabObject, type MapProps } from './lab'
+import { MapMotion } from './mapMotion'
 import { focusRadius, mapScale, orbitPath, showObject } from './mapCoordinates'
 import MapScaleBar from './MapScaleBar'
 import { committedHighlight, committedPattern, courseDashPaths, courseStrokeKind, previewPattern, visibleCourseSegments } from './courseStrokes'
@@ -60,11 +61,20 @@ export default function SystemMap(props: MapProps) {
       let lastZoom = 0
       let focusedId: string | null = null
       let origin = { x: 0, y: 0, z: 0 }
+      const guides = new Container()
+      const fixedGuides = new Graphics()
+      guides.addChild(fixedGuides)
+      const orbitGuides = new Map<string, { shape: Graphics; geometry: string; parent?: LabObject }>()
       const lines = new Graphics()
       const motionLines = new Graphics()
       const courseMarkers = new Graphics()
-      scene.addChild(lines, motionLines, courseMarkers)
-      const symbols = new Map<string, { marker: Graphics; label: Text }>()
+      scene.addChild(guides, lines, motionLines, courseMarkers)
+      const symbols = new Map<string, {
+        marker: Graphics; label: Text; kind: string; selected: boolean; shown: boolean
+      }>()
+      const motion = new MapMotion()
+      let courseOrigin = origin
+      let dashX = 0, dashY = 0
       const gesture = new MapGesture()
       const pointers = gesture.pointers
       const clampZoom = (value: number) => Math.max(.008, Math.min(20000, value))
@@ -87,13 +97,33 @@ export default function SystemMap(props: MapProps) {
       let contextLost = false
       let animationFrame = 0
       let lastPaint = -Infinity
-      let animatedCourses: { preview: boolean; segments: ReturnType<typeof visibleCourseSegments> }[] = []
-      const canAnimate = () => !reducedMotion.matches && !document.hidden && visibleOnPage
-        && !contextLost && animatedCourses.length > 0
+      let animatedCourses: {
+        preview: boolean
+        points: { x: number; y: number }[]
+        segments?: ReturnType<typeof visibleCourseSegments>
+      }[] = []
+      let visibleDashes = false
+      const canDraw = () => !document.hidden && visibleOnPage && !contextLost
+      const canAnimate = () => canDraw() && !reducedMotion.matches
+        && (motion.moving || visibleDashes)
       function paintMotion(now: number) {
+        lastPaint = now
+        visibleDashes = false
+        const shifted = lines.x !== dashX || lines.y !== dashY
+        dashX = lines.x
+        dashY = lines.y
         motionLines.clear()
-        for (const { preview, segments } of animatedCourses) {
+        motionLines.position.set(0, 0)
+        for (const course of animatedCourses) {
+          const { preview, points } = course
           if (!preview && reducedMotion.matches) continue
+          if (shifted || !course.segments) {
+            const projected = dashX || dashY ? points.map(({ x, y }) => ({ x: x + dashX, y: y + dashY })) : points
+            course.segments = visibleCourseSegments(projected, app.screen.width, app.screen.height)
+          }
+          const { segments } = course
+          if (!segments.length) continue
+          visibleDashes = true
           const pattern = preview ? previewPattern : committedPattern
           const offset = reducedMotion.matches ? 0 : (now / 1000 * pattern.speed) % (pattern.length + pattern.gap)
           const dashes = courseDashPaths(segments, pattern.length, pattern.gap, offset)
@@ -109,14 +139,56 @@ export default function SystemMap(props: MapProps) {
           })
         }
       }
+      function followFocus() {
+        const focused = current.current.objects.find((object) => object.id === focusedId)
+        if (focused) origin = { ...motion.position(focused) }
+      }
+      function positionScene() {
+        const x = (courseOrigin.x - origin.x) * mapScale * zoom,
+          y = (origin.y - courseOrigin.y) * mapScale * zoom
+        lines.position.set(x, y)
+        courseMarkers.position.set(x, y)
+        motionLines.position.set(x - dashX, y - dashY)
+        if (guides.visible) {
+          const fixed = screen(0, 0)
+          fixedGuides.position.set(fixed.x, fixed.y)
+          for (const { shape, parent } of orbitGuides.values()) {
+            if (!shape.visible) continue
+            const position = parent && motion.position(parent)
+            const p = screen(position?.x ?? 0, position?.y ?? 0)
+            shape.position.set(p.x, p.y)
+          }
+        }
+        for (const object of current.current.objects) {
+          const symbol = symbols.get(object.id)
+          if (!symbol) continue
+          const { marker, label, shown } = symbol
+          const position = motion.position(object)
+          const p = screen(position.x, position.y)
+          marker.position.set(p.x, p.y)
+          marker.visible = shown && p.x >= -25 && p.y >= -25 &&
+            p.x <= app.screen.width + 25 && p.y <= app.screen.height + 25
+          label.visible = marker.visible
+          if (!marker.visible) continue
+          label.text = `${object.name}\nZ ${(position.z / 1000).toFixed(0)}k km`
+          label.position.set(
+            Math.max(4, Math.min(p.x + 15, app.screen.width - 115)),
+            object.kind === 'planet' ? p.y - 40 : p.y + 16,
+          )
+        }
+      }
       function animate(now: number) {
         animationFrame = 0
         if (!canAnimate()) return
-        if (now - lastPaint >= 38) {
-          lastPaint = now
-          paintMotion(now)
-          app.render()
+        const moved = motion.step(now)
+        if (moved) {
+          followFocus()
+          positionScene()
         }
+        const repaintDashes = animatedCourses.length > 0
+          && (now - lastPaint >= 38 || (moved && !motion.moving))
+        if (repaintDashes) paintMotion(now)
+        if (moved || repaintDashes) app.render()
         syncAnimation()
       }
       function syncAnimation() {
@@ -129,50 +201,76 @@ export default function SystemMap(props: MapProps) {
       }
       let catalogueRoot: string | undefined
       function draw() {
-        const { objects, selectedId, courses, references } = current.current
+        const { objects, selectedId, courses, references, advancing, elapsedTicks } = current.current
+        const now = performance.now()
+        const allowed = canDraw() && !reducedMotion.matches
+        motion.sync(objects, elapsedTicks, advancing && allowed, now)
+        if (!canDraw()) {
+          syncAnimation()
+          return
+        }
         const root = objects.find((o) => o.kind === 'star')?.id
         if (root !== catalogueRoot) {
           catalogueRoot = root
           controls.current('reset')
           return
         }
-        const focused = objects.find((o) => o.id === focusedId)
-        if (focused) origin = focused.position
+        followFocus()
+        courseOrigin = origin
         if (zoom !== lastZoom) {
           lastZoom = zoom
           setKilometresPerPixel(1 / (mapScale * zoom))
         }
         const span = Math.min(app.screen.width, app.screen.height) / (mapScale * zoom)
-        const visible = (object: MapProps['objects'][number]) => showObject(object, selectedId, focusedId, span)
+        const visible = (object: LabObject) => showObject(object, selectedId, focusedId, span)
+        const byId = new Map(objects.map((object) => [object.id, object]))
         lines.clear()
         courseMarkers.clear()
         animatedCourses = []
+        guides.visible = references
+        for (const [id, { shape }] of orbitGuides) {
+          if (byId.has(id)) continue
+          shape.destroy()
+          orbitGuides.delete(id)
+        }
         if (references) {
+          fixedGuides.clear()
           if (!objects.some((o) => o.orbit)) for (let n = -6; n <= 6; n++) {
-            const a = screen(n * 1e6, -6e6),
-              b = screen(n * 1e6, 6e6),
-              c = screen(-6e6, n * 1e6),
-              d = screen(6e6, n * 1e6)
-            lines
-              .moveTo(a.x, a.y)
-              .lineTo(b.x, b.y)
-              .moveTo(c.x, c.y)
-              .lineTo(d.x, d.y)
+            const spacing = 1e6 * mapScale * zoom
+            fixedGuides
+              .moveTo(n * spacing, 6 * spacing)
+              .lineTo(n * spacing, -6 * spacing)
+              .moveTo(-6 * spacing, -n * spacing)
+              .lineTo(6 * spacing, -n * spacing)
               .stroke({ color: '#203443', width: 1 })
           }
-          const origin = screen(0, 0)
-          for (const object of objects.filter(visible)) {
-            const parent = objects.find((o) => o.id === object.parentId)?.position
+          fixedGuides.circle(0, 0, 3).stroke({ color: '#526778' })
+          for (const object of objects) {
+            let guide = orbitGuides.get(object.id)
+            if ((!object.orbit && object.kind !== 'planet') || !visible(object)) {
+              if (guide) guide.shape.visible = false
+              continue
+            }
+            if (!guide) {
+              guide = { shape: new Graphics(), geometry: '' }
+              orbitGuides.set(object.id, guide)
+              guides.addChild(guide.shape)
+            }
+            guide.shape.visible = true
+            guide.parent = object.parentId ? byId.get(object.parentId) : undefined
+            const geometry = `${zoom}:${JSON.stringify(object.orbit ?? object.position)}`
+            if (guide.geometry === geometry) continue
+            guide.geometry = geometry
+            guide.shape.clear()
             const path = orbitPath(object)
             if (!path.length) continue
             for (const [i, point] of path.entries()) {
-              const q = screen(point.x + (parent?.x ?? 0), point.y + (parent?.y ?? 0))
-              if (i === 0) lines.moveTo(q.x, q.y)
-              else lines.lineTo(q.x, q.y)
+              const x = point.x * mapScale * zoom, y = -point.y * mapScale * zoom
+              if (i === 0) guide.shape.moveTo(x, y)
+              else guide.shape.lineTo(x, y)
             }
-            lines.stroke({ color: '#345065', width: 1 })
+            guide.shape.stroke({ color: '#345065', width: 1 })
           }
-          lines.circle(origin.x, origin.y, 3).stroke({ color: '#526778' })
         }
         for (const course of courses) {
           const kind = courseStrokeKind(course)
@@ -180,10 +278,8 @@ export default function SystemMap(props: MapProps) {
           const points = course.trajectory.points
           if (points.length >= 2) {
             const projected = points.map(({ positionKm }) => screen(positionKm.x, positionKm.y))
-            if (kind === 'preview' || kind === 'committed') {
-              const segments = visibleCourseSegments(projected, app.screen.width, app.screen.height)
-              if (segments.length) animatedCourses.push({ preview: kind === 'preview', segments })
-            }
+            if (kind === 'preview' || kind === 'committed')
+              animatedCourses.push({ preview: kind === 'preview', points: projected })
             if (kind !== 'preview') {
               const path = coursePath([projected])
               if (kind === 'committed') lines.path(path).stroke({ color: '#245b4c', alpha: .7, width: 5, cap: 'round', join: 'round' })
@@ -224,17 +320,15 @@ export default function SystemMap(props: MapProps) {
             courseMarkers.circle(a.x, a.y, 18).stroke({ color, width: 1 })
           }
         }
-        const ids = new Set(objects.map((o) => o.id))
         for (const [id, symbol] of symbols) {
-          if (!ids.has(id)) {
+          if (!byId.has(id)) {
             symbol.marker.destroy()
             symbol.label.destroy()
             symbols.delete(id)
           }
         }
         for (const object of objects) {
-          const p = screen(object.position.x, object.position.y),
-            color = objectColor(object.kind)
+          const color = objectColor(object.kind)
           let symbol = symbols.get(object.id)
           if (!symbol) {
             symbol = {
@@ -248,45 +342,34 @@ export default function SystemMap(props: MapProps) {
                   lineHeight: 15,
                 },
               }),
+              kind: '',
+              selected: false,
+              shown: false,
             }
             symbols.set(object.id, symbol)
             scene.addChild(symbol.marker, symbol.label)
           }
+          const selected = object.id === selectedId
+          symbol.shown = visible(object)
+          if (symbol.kind === object.kind && symbol.selected === selected) continue
+          symbol.kind = object.kind
+          symbol.selected = selected
           const { marker, label } = symbol
+          label.style.fill = color
           marker.clear()
-          marker.visible = visible(object) && p.x >= -25 && p.y >= -25 &&
-            p.x <= app.screen.width + 25 && p.y <= app.screen.height + 25
-          label.visible = marker.visible
-          if (!marker.visible) continue
           if (object.kind === 'spacecraft')
-            marker
-              .poly([
-                p.x,
-                p.y - 9,
-                p.x + 8,
-                p.y + 7,
-                p.x,
-                p.y + 3,
-                p.x - 8,
-                p.y + 7,
-              ])
-              .fill(color)
+            marker.poly([0, -9, 8, 7, 0, 3, -8, 7]).fill(color)
           else if (object.kind === 'station')
-            marker.rect(p.x - 5, p.y - 5, 10, 10).stroke({ color, width: 2 })
+            marker.rect(-5, -5, 10, 10).stroke({ color, width: 2 })
           else
-            marker
-              .circle(p.x, p.y, object.kind === 'star' ? 10 : 7)
+            marker.circle(0, 0, object.kind === 'star' ? 10 : 7)
               .stroke({ color, width: 2 })
               .fill({ color, alpha: 0.2 })
-          if (object.id === selectedId)
-            marker.circle(p.x, p.y, 18).stroke({ color: '#ffffff', width: 1.5 })
-          label.text = `${object.name}\nZ ${(object.position.z / 1000).toFixed(0)}k km`
-          label.position.set(
-            Math.max(4, Math.min(p.x + 15, app.screen.width - 115)),
-            object.kind === 'planet' ? p.y - 40 : p.y + 16,
-          )
+          if (selected)
+            marker.circle(0, 0, 18).stroke({ color: '#ffffff', width: 1.5 })
         }
-        paintMotion(performance.now())
+        positionScene()
+        paintMotion(now)
         syncAnimation()
         app.render()
       }
@@ -348,9 +431,9 @@ export default function SystemMap(props: MapProps) {
           let nearest: string | null = null,
             distance = 28
           for (const object of current.current.objects) {
-            if (!symbols.get(object.id)?.marker.visible) continue
-            const p = screen(object.position.x, object.position.y)
-            const d = Math.hypot(x - p.x, y - p.y)
+            const marker = symbols.get(object.id)?.marker
+            if (!marker?.visible) continue
+            const d = Math.hypot(x - marker.x, y - marker.y)
             if (d < distance) {
               nearest = object.id
               distance = d
@@ -392,22 +475,16 @@ export default function SystemMap(props: MapProps) {
       window.addEventListener('blur', cancel)
       app.canvas.addEventListener('wheel', wheel, { passive: false })
       app.canvas.addEventListener('webglcontextlost', lost)
-      // The route animation only repaints its own graphics between map redraws.
-      redraw.current = () => {
-        if (!document.hidden && !contextLost) draw()
-      }
+      redraw.current = draw
       const resize = new ResizeObserver(() => {
         app.resize()
         redraw.current()
       })
       resize.observe(element)
-      const visibility = () => {
-        syncAnimation()
-        redraw.current()
-      }
+      const visibility = () => redraw.current()
       const intersection = new IntersectionObserver(([entry]) => {
         visibleOnPage = entry.isIntersecting
-        syncAnimation()
+        redraw.current()
       })
       intersection.observe(element)
       document.addEventListener('visibilitychange', visibility)

@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-02 — Smooth map motion during Continuous play
+
+- Both maps animate short movements between confirmed positions while the
+  visible browser checks for updates at the host's 250 ms cadence. Stop,
+  arrival pauses, Once, and reduced motion show confirmed positions directly.
+- Frame updates follow the displayed positions for camera focus and object
+  selection. They reuse route and orbit geometry while moving the view.
+  Long steps that could hide substantial orbital motion use the confirmed
+  positions directly.
+
 ## 2026-12-01 — Smooth map course strokes
 
 - Gave preview paths regular gold dashes and committed paths a solid mint

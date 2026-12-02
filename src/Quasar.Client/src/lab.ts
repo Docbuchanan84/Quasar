@@ -152,6 +152,8 @@ export type Snapshot = {
 export type MapProps = {
   courses: CourseLayer[]
   objects: LabObject[]
+  elapsedTicks: string
+  advancing: boolean
   selectedId: string
   references: boolean
   onSelect: (id: string) => void

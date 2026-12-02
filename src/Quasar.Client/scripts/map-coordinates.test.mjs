@@ -3,6 +3,87 @@ import test from 'node:test'
 import { referenceCircle, toMapPosition, toTacticalPosition } from '../src/mapCoordinates.ts'
 import { mapRuler } from '../src/mapRuler.ts'
 import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
+import { MapMotion } from '../src/mapMotion.ts'
+
+const mapObject = (id, x, y = 0) => ({
+  id, name: id, kind: 'planet', parentId: null, velocityKmPerSecond: null,
+  position: Object.freeze({ x, y, z: 0 }),
+})
+
+test('map motion blends confirmed samples without changing the world and catches up exactly', () => {
+  const motion = new MapMotion()
+  const start = mapObject('planet', 0)
+  const next = mapObject('planet', 20, 40)
+  const following = mapObject('planet', 30, 60)
+  motion.sync([start], '0', true, 0)
+  motion.sync([next], '10000000', true, 250)
+  assert.deepEqual(motion.position(next), start.position)
+  assert.equal(motion.step(375), true)
+  assert.deepEqual(motion.position(next), { x: 10, y: 20, z: 0 })
+  assert.deepEqual(next.position, { x: 20, y: 40, z: 0 })
+  motion.sync([following], '20000000', true, 400)
+  assert.deepEqual(motion.position(following), { x: 12, y: 24, z: 0 })
+  assert.equal(motion.step(550), true)
+  assert.equal(motion.position(following), following.position)
+  assert.equal(motion.step(551), false)
+})
+
+test('map motion snaps when paused, disabled, or resuming after suspended updates', () => {
+  const motion = new MapMotion()
+  const first = [mapObject('planet', 0)]
+  const second = [mapObject('planet', 40)]
+  const third = [mapObject('planet', 80)]
+  motion.sync(first, '0', true, 0)
+  motion.sync(second, '10000000', true, 250)
+  assert.equal(motion.moving, true)
+  motion.sync(second, '10000000', false, 300)
+  assert.equal(motion.step(300), true)
+  assert.equal(motion.moving, false)
+  assert.equal(motion.position(second[0]), second[0].position)
+  motion.sync(second, '10000000', true, 350)
+  motion.sync(third, '20000000', true, 500)
+  assert.equal(motion.moving, false)
+  assert.equal(motion.position(third[0]), third[0].position)
+  motion.sync(second, '30000000', true, 2000)
+  assert.equal(motion.position(second[0]), second[0].position)
+  motion.sync(first, '30000000', false, 2250)
+  assert.equal(motion.position(first[0]), first[0].position)
+})
+
+test('map motion skips the chord when an interval could hide a fast orbit', () => {
+  const motion = new MapMotion()
+  const primary = mapObject('planet', 0)
+  const satellite = {
+    ...mapObject('satellite', 100),
+    parentId: primary.id,
+    velocityKmPerSecond: { x: 0, y: 10, z: 0 },
+  }
+  const next = { ...satellite, position: { x: 100, y: 1, z: 0 } }
+  motion.sync([primary, satellite], '0', true, 0)
+  motion.sync([primary, next], '600000000', true, 250)
+  assert.equal(motion.position(next), next.position)
+  assert.equal(motion.moving, false)
+})
+
+test('a snapped local orbit follows its moving parent between samples', () => {
+  const motion = new MapMotion()
+  const planet = mapObject('planet', 0)
+  const newPlanet = mapObject('planet', 5000)
+  const station = { ...mapObject('station', 100), parentId: planet.id, kind: 'station' }
+  const newStation = { ...station, position: { x: 4900, y: 0, z: 0 } }
+  const moon = { ...mapObject('moon', 1000), parentId: planet.id, kind: 'moon' }
+  const newMoon = { ...moon, position: { x: 6000, y: 100, z: 0 } }
+  // The catalogue need not list parents before children.
+  motion.sync([station, moon, planet], '0', true, 0)
+  motion.sync([newStation, newMoon, newPlanet], '600000000', true, 250)
+  assert.deepEqual(motion.position(newStation), { x: -100, y: 0, z: 0 })
+  assert.equal(motion.step(375), true)
+  assert.deepEqual(motion.position(newPlanet), { x: 2500, y: 0, z: 0 })
+  assert.deepEqual(motion.position(newStation), { x: 2400, y: 0, z: 0 })
+  assert.deepEqual(motion.position(newMoon), { x: 3500, y: 50, z: 0 })
+  assert.equal(motion.step(500), true)
+  assert.equal(motion.position(newStation), newStation.position)
+})
 
 test('3D course dashes keep their spacing when zoom projects a long route across the viewport', () => {
   assert.equal(projectedDashCount(60, 15), 4)

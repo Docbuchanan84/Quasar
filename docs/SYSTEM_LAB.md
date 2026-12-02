@@ -56,8 +56,14 @@ The nine supported intervals are 1, 5, 30, 60, 3,600, 86,400, 432,000,
 1,296,000, and 2,592,000 seconds. Once processes one interval. Continuous uses
 one interval per 250 ms host tick until Stop, a ship arrival, or the clock
 limit. Locking the phone, closing the tab, or losing the browser connection
-does not stop the host. The visible client polls every 500 ms and refreshes on
+does not stop the host. The visible client checks for a new snapshot every
+250 ms during Continuous play and every 500 ms when paused. It refreshes on
 return. Any connected browser can inspect or Stop the shared run.
+
+Both maps blend object positions between confirmed snapshots while Continuous
+is playing. The clock, inspector, and orders use the latest confirmed state.
+Both maps show exact snapshot positions on Stop, an arrival, and Once.
+Reduced motion and long orbital steps also show confirmed positions directly.
 
 An arrival pauses at its exact tick, including during Once. The host includes
 it in `interrupt`. Gravity changes, burn boundaries, and propellant exhaustion
