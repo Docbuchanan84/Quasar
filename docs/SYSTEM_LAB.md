@@ -52,13 +52,17 @@ Elapsed time uses nonnegative checked .NET ticks of 100 ns. The UI shows elapsed
 days, hours, minutes, and seconds. Snapshot, trajectory sample, and exact
 query timestamps use decimal strings across HTTP.
 
-The nine supported intervals are 1, 5, 30, 60, 3,600, 86,400, 432,000,
-1,296,000, and 2,592,000 seconds. Once processes one interval. Continuous uses
-one interval per 250 ms host tick until Stop, a ship arrival, or the clock
-limit. Locking the phone, closing the tab, or losing the browser connection
-does not stop the host. The visible client checks for a new snapshot every
-250 ms during Continuous play and every 500 ms when paused. It refreshes on
-return. Any connected browser can inspect or Stop the shared run.
+The fixed intervals are 1, 5, 30, 60, 3,600, 86,400, 432,000, 1,296,000, and
+2,592,000 seconds. Once processes one interval. At a fixed interval,
+Continuous advances one interval per 250 ms host tick. **Real time** advances
+one second in Once. In Continuous, the host measures elapsed time at each
+tick and advances at wall-clock speed, excluding time spent paused.
+
+Continuous runs until Stop, a ship arrival, or the clock limit. Locking the
+phone, closing the tab, or losing the browser connection does not stop the
+host. The visible client checks for a new snapshot every 250 ms during
+Continuous play and every 500 ms when paused. It refreshes on return.
+Any connected browser can inspect or Stop the shared run.
 
 Both maps blend object positions between confirmed snapshots while Continuous
 is playing. The clock, inspector, and orders use the latest confirmed state.
@@ -115,7 +119,10 @@ not apply to independent orbit and station targets.
 Commands take JSON `{instanceId, revision, clientId, operation}` plus operation
 arguments. The current UI uses `configure` with `durationSeconds` and `mode`
 (`once` or `continuous`), `play`, `stop`, `commit-course` with `previewId`,
-and `cancel-travel`. The legacy direct `travel` operation accepts `destinationId`
+and `cancel-travel`. For Real time, send `realTime: true` with
+`durationSeconds: 1` to `configure`. A session snapshot includes
+`realTime: true` when the option is selected. The legacy direct `travel`
+operation accepts `destinationId`
 and optional `flightSeconds`, defaulting to 21,600, for ships without modeled
 propulsion. Equipped ships require an automatic course preview. While paused, use `start-burn`
 with `burnDirection` (`prograde` or `retrograde`) and `burnSeconds` (1–3,600),

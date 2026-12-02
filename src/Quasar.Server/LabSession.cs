@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Quasar.Simulation;
 using Quasar.Server.Notifications;
 
@@ -6,7 +7,7 @@ namespace Quasar.Server;
 public sealed record LabCommand(string InstanceId, long Revision, string ClientId, string Operation,
     int? DurationSeconds = null, string? Mode = null, string? DestinationId = null, int? FlightSeconds = null,
     string? PreviewId = null, string? BurnDirection = null, int? BurnSeconds = null, string? ShipId = null,
-    FusionTorchDesign? TorchDesign = null);
+    FusionTorchDesign? TorchDesign = null, bool RealTime = false);
 public sealed record CoursePreview(string? PreviewId, string InstanceId, long Revision, string ShipId,
     string DestinationId, double SampledDistanceKm, string[] Warnings, TrajectoryDisplay Trajectory);
 public sealed record AutomaticCoursePreview(CoursePreview? Fastest, CoursePreview? LowestManeuverCost, string[] InfeasibleReasons,
@@ -17,14 +18,16 @@ public sealed record SailFlightPreview(string InstanceId, long Revision, string?
 public sealed record SpacecraftFlightForecast(string InstanceId, string ShipId, string PathVersion, FlightForecast Path);
 public sealed record SessionSnapshot(string InstanceId, long Revision, bool Running, string StopReason,
     int DurationSeconds, string Mode, LabSnapshot World, LabEvent? Interrupt, LabEvent? FlightNotice = null,
-    IReadOnlyDictionary<string, string>? FlightPathVersions = null);
+    IReadOnlyDictionary<string, string>? FlightPathVersions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RealTime = false);
 
 /// <summary>The host is the only writer. This gate also makes polling snapshots internally consistent.</summary>
-public sealed partial class LabSession(bool startWithWorld = true)
+public sealed partial class LabSession(bool startWithWorld = true, TimeProvider? clock = null)
 {
     private readonly object gate = new();
+    private readonly TimeProvider playbackClock = clock ?? TimeProvider.System;
     private SystemLab? world = startWithWorld ? new() : null;
-    internal LabSession(SystemLab fixture) : this(false) => world = fixture;
+    internal LabSession(SystemLab fixture, TimeProvider? clock = null) : this(false, clock) => world = fixture;
 
     private readonly Dictionary<string, (long Revision, string ShipId, Action Commit)> previews = [];
     private readonly Dictionary<string, (double Angle, int Duration)> sailPreviews = [];
@@ -34,6 +37,9 @@ public sealed partial class LabSession(bool startWithWorld = true)
     private string stopReason = "Ready";
     private int durationSeconds = 3600;
     private string mode = "once";
+    private bool realTime;
+    private long playTimestamp;
+    private long playElapsedTicks;
     private LabEvent? interrupt;
     private LabEvent? flightNotice;
     public static readonly int[] Durations = [1, 5, 30, 60, 3600, 86400, 432000, 1296000, 2592000];
@@ -250,15 +256,19 @@ public sealed partial class LabSession(bool startWithWorld = true)
             {
                 case "configure":
                     if (running) throw new InvalidOperationException("Stop before changing time controls.");
-                    if (!Durations.Contains(command.DurationSeconds ?? -1) || command.Mode is not ("once" or "continuous"))
+                    if (!Durations.Contains(command.DurationSeconds ?? -1) || command.Mode is not ("once" or "continuous")
+                        || (command.RealTime && command.DurationSeconds != 1))
                         throw new ArgumentException("Choose a supported duration and mode.");
                     durationSeconds = command.DurationSeconds!.Value;
                     mode = command.Mode;
+                    realTime = command.RealTime;
                     break;
                 case "play":
                     if (running) throw new InvalidOperationException("Already processing time.");
                     interrupt = null;
                     flightNotice = null;
+                    playElapsedTicks = activeWorld.ElapsedTicks;
+                    playTimestamp = playbackClock.GetTimestamp();
                     running = true;
                     stopReason = "Processing";
                     break;
@@ -369,9 +379,13 @@ public sealed partial class LabSession(bool startWithWorld = true)
             {
                 var activeWorld = RequireWorld();
                 var before = activeWorld.ElapsedTicks;
+                // Anchor real time to Play so timer jitter never changes the speed or adds paused time.
+                var deadline = realTime && mode == "continuous"
+                    ? checked(playElapsedTicks + playbackClock.GetElapsedTime(playTimestamp).Ticks)
+                    : checked(before + durationSeconds * TimeSpan.TicksPerSecond);
+                if (deadline <= before) return null;
                 var previousEventSequence = activeWorld.LastEvent.Sequence;
                 var destinations = activeWorld.PoweredCourseDestinations();
-                var deadline = checked(before + durationSeconds * TimeSpan.TicksPerSecond);
                 // Movement still resolves each boundary at its own tick. Spend the rest of this interval after a notice.
                 while (activeWorld.ElapsedTicks < deadline
                     && activeWorld.Advance(TimeSpan.FromTicks(deadline - activeWorld.ElapsedTicks)))
@@ -418,7 +432,7 @@ public sealed partial class LabSession(bool startWithWorld = true)
     {
         var activeWorld = RequireWorld();
         return new(instanceId, revision, running, stopReason, durationSeconds, mode,
-            activeWorld.Snapshot(), interrupt, flightNotice, activeWorld.FlightPathVersions());
+            activeWorld.Snapshot(), interrupt, flightNotice, activeWorld.FlightPathVersions(), realTime);
     }
 
     private static void RequireLegacyOrderAllowed(SystemLab world)

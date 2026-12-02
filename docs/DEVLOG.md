@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-02 — Real-time advancement
+
+- Added **Real time** to the interval dropdown. Once advances one second.
+  Continuous follows elapsed time on the host, including while the browser
+  is disconnected, and excludes time spent paused.
+- A deterministic clock test covers one-second Once, uneven host ticks,
+  Stop, and resuming after a pause.
+
 ## 2026-12-02 — Smooth map motion during Continuous play
 
 - Both maps animate short movements between confirmed positions while the

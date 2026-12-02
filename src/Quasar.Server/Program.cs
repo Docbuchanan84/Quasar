@@ -18,7 +18,7 @@ public static class QuasarHost
         var settings = PersistenceSettings.Read(paths.SettingsFile);
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton<ICampaignStore>(new SqliteCampaignStore(paths.DataRoot, settings.Autosave.RecoveryCheckpoints));
-        builder.Services.AddSingleton(new LabSession(startWithWorld: false));
+        builder.Services.AddSingleton(sp => new LabSession(startWithWorld: false, clock: sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(sp => new CampaignLifecycle(sp.GetRequiredService<LabSession>(),
             sp.GetRequiredService<ICampaignStore>(), settings, sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<ILogger<CampaignLifecycle>>(), paths.DataRoot));

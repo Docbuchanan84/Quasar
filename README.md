@@ -27,10 +27,11 @@ the local view. See the [Solar System guide](docs/SOLAR_SYSTEM.md).
    commit that course. **Cancel preview** keeps the existing movement state.
    Gold dashes show previews and green shows
    committed paths. Both views show departure and future arrival markers.
-4. Choose 1, 5, or 30 seconds, 1 minute, 1 hour, or 1, 5, 15, or 30 days.
-   Select **Once** or **Continuous** and press **Play**. Continuous runs on the
-   host even when you lock your phone or close the browser. A ship arrival or
-   **Stop** pauses it. The clock displays flight events and their simulation time.
+4. Choose **Real time** or a fixed interval, then select **Once** or
+   **Continuous** and press **Play**. Real time advances one second in Once and
+   follows wall-clock time in Continuous. Continuous runs on the host even when
+   you lock your phone or close the browser. A ship arrival or **Stop** pauses
+   it. The clock displays flight events and their simulation time.
 
 On iPhone, open Quasar from the Home Screen, tap **Enable arrival notifications**,
 and allow the permission prompt. Quasar can then alert you when an arrival

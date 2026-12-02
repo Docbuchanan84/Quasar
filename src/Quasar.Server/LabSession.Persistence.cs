@@ -78,6 +78,7 @@ public sealed partial class LabSession
             stopReason = world.LastEvent.ArrivalLabel ?? "Campaign loaded — paused";
             durationSeconds = 3600;
             mode = "once";
+            realTime = false;
             interrupt = world.LastEvent.ArrivalLabel is not null && world.LastEvent.AtTicks == world.ElapsedTicks
                 ? world.LastEvent : null;
             flightNotice = null;

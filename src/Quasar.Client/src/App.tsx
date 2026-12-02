@@ -16,6 +16,7 @@ import type { CourseLayer } from './lab'
 const SystemMap = lazy(() => import('./SystemMap'))
 const SpaceMap = lazy(() => import('./SpaceMap'))
 const durations = [
+  ['real-time', 'Real time'],
   [1, '1 second'],
   [5, '5 seconds'],
   [30, '30 seconds'],
@@ -150,14 +151,16 @@ function App() {
             Advance interval
             <select
               aria-label="Advance interval"
-              value={snapshot?.durationSeconds ?? 3600}
+              value={snapshot?.realTime ? 'real-time' : (snapshot?.durationSeconds ?? 3600)}
               disabled={disabled || snapshot?.running}
-              onChange={(e) =>
+              onChange={(e) => {
+                const realTime = e.target.value === 'real-time'
                 void command('configure', {
-                  durationSeconds: Number(e.target.value),
+                  durationSeconds: realTime ? 1 : Number(e.target.value),
                   mode: snapshot?.mode,
+                  realTime,
                 })
-              }
+              }}
             >
               {durations.map(([value, label]) => (
                 <option key={value} value={value}>
@@ -176,6 +179,7 @@ function App() {
                 void command('configure', {
                   mode: e.target.value,
                   durationSeconds: snapshot?.durationSeconds,
+                  realTime: snapshot?.realTime,
                 })
               }
             >

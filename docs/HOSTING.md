@@ -178,10 +178,10 @@ world. Use the campaign rollback procedure above for current releases. Existing
 browser pages should reload after deployment. A failed lazy map load leaves
 the controls and inspector available and offers **Reload display**.
 
-Continuous play starts on Play and processes at most four selected intervals per
-second. The host runs through browser reloads and disconnects, and pauses on Stop
-or ship arrival. See the current process lifetime section for the running
-launcher.
+Continuous play starts on Play. Fixed intervals advance up to four times per
+second. Real time advances at wall-clock speed with the same host update cadence.
+The host runs through browser reloads and disconnects, and pauses on Stop or
+ship arrival. See the current process lifetime section for the running launcher.
 
 ## Requested reset and later acceptance (2026-11-08)
 
