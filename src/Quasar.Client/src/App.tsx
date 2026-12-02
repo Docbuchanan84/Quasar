@@ -6,7 +6,7 @@ import SiteNav from './SiteNav'
 import { useLabSession } from './useLabSession'
 import MapBoundary from './MapBoundary'
 import CoursePanel from './CoursePanel'
-import SailPanel from './SailPanel'
+import SpacecraftInspector from './SpacecraftInspector'
 import SystemObjectTree from './SystemObjectTree'
 import { useCoursePreview, type PlotInputs } from './useCoursePreview'
 import { useReachableDestinations } from './useReachableDestinations'
@@ -33,8 +33,6 @@ function App() {
   const [view, setView] = useState<'2d' | '3d'>('2d')
   const [references, setReferences] = useState(true)
   const [showFlightPath, setShowFlightPath] = useState(true)
-  const [burnDirection, setBurnDirection] = useState('prograde')
-  const [burnSeconds, setBurnSeconds] = useState('30')
   const [plotting, setPlotting] = useState<PlotInputs | null>(null)
   const [sailDraft, setSailDraft] = useState<SailPreview | null>(null)
   const onInstanceChange = useCallback((next: Snapshot | null) => {
@@ -132,8 +130,6 @@ function App() {
   )
 
   if (!world || !snapshot) return <main>{campaignControls}</main>
-  const powered = selected?.shipStatus ?? world.ship
-  const electric = powered.electricDrive
   const flightNotice = snapshot.interrupt ?? snapshot.flightNotice
   return (
     <main>
@@ -337,7 +333,23 @@ function App() {
             />
           )}
 
-          <details open>
+          {selectedShip ? (
+            <SpacecraftInspector
+              key={snapshot.instanceId + selectedShip.id}
+              ship={selectedShip}
+              snapshot={snapshot}
+              online={online}
+              pending={pending}
+              plotting={!!plotting}
+              onCommand={command}
+              onPlot={(arrivalKind) => {
+                setSailDraft(null)
+                setPlotting({ shipId: selectedShip.id, destinationId: '', arrivalKind })
+              }}
+              sailPreview={sailPreview}
+              onSailPreview={setSailDraft}
+            />
+          ) : <details open>
             <summary>Object inspection & orders</summary>
             {selected && world && (
               <div className="details-body">
@@ -359,158 +371,7 @@ function App() {
                     </div>
                   ))}
                 </dl>
-                {selected.navigation && (
-                  <div className="order-buttons">
-                    <button className="primary" disabled={disabled || snapshot.running || !!plotting || !selected.navigation.canPlot}
-                    onClick={() => {
-                      setSailDraft(null)
-                      setPlotting({ shipId: selected.id, destinationId: '', arrivalKind: selected.navigation!.arrivalKinds[0] })
-                    }}>Plot Course</button>
-                    {selected.navigation.hasCourse && (
-                      <button disabled={disabled || snapshot.running}
-                        onClick={() => void command('cancel-travel', { shipId: selected.id })}>Cancel committed course</button>
-                    )}
-                  </div>
-                )}
-                {selected.id === sailcraftId && world.solarSail ? (
-                  <>
-                  {world.solarSail.destinationId && (
-                    <p>Fly past {world.objects.find((object) => object.id === world.solarSail?.destinationId)?.name}
-                      {' · '}{formatTime(world.solarSail.arrivalTicks!)}</p>
-                  )}
-                  {world.solarSail.status !== 'Underway' && <details
-                    onToggle={(event) => { if (!event.currentTarget.open) setSailDraft(null) }}>
-                  <summary>Manual sail controls</summary>
-                  <SailPanel
-                    key={snapshot.instanceId}
-                    ship={world.solarSail}
-                    primary={world.objects.find((object) => object.id === world.solarSail?.primaryBodyId)?.name}
-                    disabled={disabled || snapshot.running || !!plotting}
-                    onCommand={command}
-                    preview={sailPreview}
-                    onPreview={setSailDraft}
-                  />
-                  </details>}
-                  </>
-                ) : selected.kind === 'spacecraft' ? (
-                  <>
-                    <div className="ship-state">
-                      <strong>{powered.status === 'Arrived' ? 'Legacy body-center arrival' : powered.status}</strong>
-                      <p>
-                        Speed: {powered.speedKmPerSecond.toFixed(3)} km/s
-                      </p>
-                      {powered.destinationId && (
-                        <>
-                          <p>
-                            Destination:{' '}
-                            {
-                              world.objects.find(
-                                (o) => o.id === powered.destinationId,
-                              )?.name
-                            }
-                          </p>
-                          <p>
-                            Remaining:{' '}
-                            {powered.remainingDistanceKm.toLocaleString(
-                              undefined,
-                              { maximumFractionDigits: 0 },
-                            )}{' '}
-                            km
-                          </p>
-                          <p>{powered.arrivalKind === 'body-center' ? 'Legacy body-center arrival'
-                            : powered.arrivalKind === 'orbit' ? 'Planned orbital insertion' : 'Planned approach'}{' '}
-                            {formatTime(powered.arrivalTicks!)}</p>
-                        </>
-                      )}
-                    </div>
-                    {!selected.navigation && (
-                      <button
-                        disabled={disabled || snapshot.running || !!plotting}
-                        onClick={() => setPlotting({ shipId: selected.id, destinationId: '', arrivalKind: 'approach' })}
-                      >
-                        Plot Course
-                      </button>
-                    )}
-                    <h3>{electric ? 'Fission-electric propulsion' : 'Propulsion'}</h3>
-                    {selected.id === 'ship-pathfinder' && (
-                      <a className="torch-designer-link" href="/torch-designer/">Open Torch Designer</a>
-                    )}
-                    {powered.propulsion ? (
-                      <dl>
-                        {[
-                          ...(electric ? [
-                            ['Electrical power to thruster', electric.electricalPowerMw, 'MW'],
-                            ['Thrust at full power', electric.thrustN, 'N'],
-                            ['Exhaust speed', electric.exhaustVelocityMPerSecond / 1000, 'km/s'],
-                          ] as const : []),
-                          ['Dry mass', powered.propulsion.dryMassKg, 'kg'],
-                          ['Wet mass', powered.propulsion.wetMassKg, 'kg'],
-                          [electric ? 'Available argon' : 'Available propellant', powered.propulsion.availablePropellantKg, 'kg'],
-                          ['Rated mass flow', powered.propulsion.ratedMassFlowKgPerSecond, 'kg/s'],
-                          ['Initial thrust acceleration', powered.propulsion.initialAccelerationMPerSecond2, 'm/s²'],
-                          ['Theoretical impulsive delta-v', powered.propulsion.theoreticalDeltaVMPerSecond / 1000, 'km/s'],
-                        ].map(([label, value, unit]) => (
-                          <div key={label}>
-                            <dt>{label}</dt>
-                            <dd>{value.toLocaleString()} <small>{unit}</small></dd>
-                          </div>
-                        ))}
-                      </dl>
-                    ) : <p className="muted">Propulsion not modeled</p>}
-                    {powered.propulsion && (
-                      <button
-                        disabled={disabled || snapshot.running || powered.status !== 'Coasting'}
-                        onClick={() => void command('debug-refuel', { shipId: selected.id })}
-                      >
-                        Debug refuel
-                      </button>
-                    )}
-                    {selected.id === 'ship-pathfinder' && <details><summary>Lab refit and refuel</summary>
-                    <button disabled={disabled || snapshot.running || powered.status !== 'Coasting'}
-                      onClick={() => void command('fit-exploration-torch')}>
-                      Fit exploration torch and refuel
-                    </button>
-                    <p className="muted">Test refit. 300 kN thrust, 1,000 km/s exhaust velocity, and 20,000 kg of reaction mass.</p>
-                    </details>}
-                    {powered.propulsion && (
-                      <>
-                        <h3>Manual engine burn</h3>
-                        {powered.burnEndTicks ? (
-                          <div className="order-buttons">
-                            <p>Scheduled cutoff at {formatTime(powered.burnEndTicks)}.</p>
-                            <button disabled={disabled || snapshot?.running} onClick={() => void command('cut-thrust', { shipId: selected.id })}>
-                              Cut thrust
-                            </button>
-                            <p className="muted">Stop pauses time. Cut thrust ends the burn while paused.</p>
-                          </div>
-                        ) : (
-                          <form className="order-buttons" onSubmit={(event) => {
-                            event.preventDefault()
-                            void command('start-burn', { shipId: selected.id, burnDirection, burnSeconds: Number(burnSeconds) })
-                          }}>
-                            <label>
-                              Burn direction{' '}
-                              <select value={burnDirection} onChange={(event) => setBurnDirection(event.target.value)}>
-                                <option value="prograde">Prograde</option>
-                                <option value="retrograde">Retrograde</option>
-                              </select>
-                            </label>
-                            <label>
-                              Burn duration (seconds){' '}
-                              <input type="number" min="1" max="3600" step="1" required
-                                value={burnSeconds} onChange={(event) => setBurnSeconds(event.target.value)} />
-                            </label>
-                            <button disabled={disabled || snapshot?.running || !!plotting
-                              || powered.status !== 'Coasting' || powered.propulsion.availablePropellantKg <= 0}>
-                              Ignite engine
-                            </button>
-                            <p className="muted">Direction is fixed at ignition. Thrust stops when time or propellant runs out.</p>
-                          </form>
-                        )}
-                      </>
-                    )}
-                  </>
-                ) : selected.kind === 'planet' ? (
+                {selected.kind === 'planet' ? (
                   <>
                     <div
                       className="surface-inset"
@@ -534,7 +395,7 @@ function App() {
                 )}
               </div>
             )}
-          </details>
+          </details>}
         </aside>
       </div>
       <details className="history" open>
