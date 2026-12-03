@@ -95,7 +95,7 @@ public sealed class SolarSailTests
         Assert.Equal(SimulationState.CurrentFormatVersion, saved.Simulation.FormatVersion);
         Assert.Throws<InvalidDataException>(() => SystemLab.RestoreState(saved with
         {
-            Simulation = saved.Simulation with { FormatVersion = 10 }
+            Simulation = saved.Simulation.ForLegacyCheckpoint(10)
         }));
 
         var restored = RoundTrip(lab);
@@ -159,14 +159,14 @@ public sealed class SolarSailTests
     public void OldCheckpointKeepsItsShipAndCanOptInToTheTrial()
     {
         var saved = new SystemLab().ExportState();
-        var versionSeven = saved with { Simulation = saved.Simulation with { FormatVersion = 7 } };
+        var versionSeven = saved with { Simulation = saved.Simulation.ForLegacyCheckpoint(7) };
         var restored = SystemLab.RestoreState(SimulationStateJson.Deserialize(SimulationStateJson.Serialize(versionSeven)));
         Assert.Single(restored.ExportState().Simulation.Spacecraft);
         Assert.True(restored.CanLaunchSailcraft);
         restored.LaunchSailcraft();
         var trial = restored.ExportState();
         Assert.Throws<InvalidDataException>(() => SystemLab.RestoreState(
-            trial with { Simulation = trial.Simulation with { FormatVersion = 7 } }));
+            trial with { Simulation = trial.Simulation.ForLegacyCheckpoint(7) }));
         Assert.Equal(trial.Simulation.Spacecraft[0], RoundTrip(restored).ExportState().Simulation.Spacecraft[0]);
     }
 

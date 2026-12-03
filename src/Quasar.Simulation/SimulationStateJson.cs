@@ -14,13 +14,13 @@ public static class SimulationStateJson
         RespectNullableAnnotations = true,
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         AllowDuplicateProperties = false,
-        Converters = { new Int64StringConverter(), new JsonStringEnumConverter<CelestialBodyKind>(JsonNamingPolicy.CamelCase, false) }
+        Converters = { new Int64StringConverter(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, false) }
     };
 
     public static byte[] Serialize(SystemLabState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        state.Simulation.RequireSupportedVersion();
+        state.RequireSupportedVersion();
         return JsonSerializer.SerializeToUtf8Bytes(state, Options);
     }
 
@@ -30,7 +30,7 @@ public static class SimulationStateJson
         {
             var state = JsonSerializer.Deserialize<SystemLabState>(payload, Options)
                 ?? throw new InvalidDataException("Missing System Lab state.");
-            state.Simulation.RequireSupportedVersion();
+            state.RequireSupportedVersion();
             return state;
         }
         catch (JsonException exception)

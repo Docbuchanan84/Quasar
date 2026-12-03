@@ -6,7 +6,8 @@ public sealed partial class SystemLab
 
     /// <summary>Capture a checkpoint on the simulation writer without changing time or movement.</summary>
     public SystemLabState ExportState() => new(movement.ExportState(), lastEventSequence,
-        [.. events.Select(entry => new LabHistoryEntry(entry.Sequence, entry.AtTicks, entry.Kind, entry.ObjectId, entry.Message))]);
+        [.. events.Select(entry => new LabHistoryEntry(entry.Sequence, entry.AtTicks, entry.Kind, entry.ObjectId, entry.Message))],
+        ExportPlanetaryEntities());
 
     /// <summary>Restore into a detached lab. The caller can adopt it after all checks pass.</summary>
     public static SystemLab RestoreState(SystemLabState state)
@@ -14,7 +15,8 @@ public sealed partial class SystemLab
         ArgumentNullException.ThrowIfNull(state);
         if (state.Simulation is null || state.History.IsDefaultOrEmpty || state.LastEventSequence != state.History.Length)
             throw new InvalidDataException("Missing simulation or inconsistent System Lab history sequence.");
-        var movement = MovementExecution.RestoreState(state.Simulation);
+        state.RequireSupportedVersion();
+        var movement = MovementExecution.RestoreState(state.Simulation, enrichLegacySol: true);
         var ships = state.Simulation.Spacecraft;
         if (!movement.ContainsSpacecraft(ShipId) || ships.Any(ship => movement.Catalogue.Bodies.ContainsKey(ship.Id)
                 || !SupportsLabShip(ship))
@@ -31,6 +33,7 @@ public sealed partial class SystemLab
             else ValidatePoweredHistory(state, ship, movement, history);
         }
         var restored = new SystemLab(movement) { lastEventSequence = state.LastEventSequence };
+        restored.RestorePlanetaryEntities(state.PlanetaryEntities);
         restored.events.AddRange(state.History.Select(entry =>
             new LabEvent(entry.Sequence, entry.AtTicks, RestoredEventKind(entry), entry.ObjectId, entry.Message)));
         return restored;

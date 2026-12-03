@@ -13,14 +13,19 @@ public sealed partial class MovementExecution
         [.. spacecraft.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => ExportShip(pair.Key, pair.Value))]);
 
     /// <summary>Build a new execution owner or throw InvalidDataException. No existing world is involved.</summary>
-    public static MovementExecution RestoreState(SimulationState state)
+    public static MovementExecution RestoreState(SimulationState state) => RestoreState(state, enrichLegacySol: false);
+
+    internal static MovementExecution RestoreState(SimulationState state, bool enrichLegacySol)
     {
         ArgumentNullException.ThrowIfNull(state);
         state.RequireSupportedVersion();
         Require(!state.Bodies.IsDefault && !state.Spacecraft.IsDefault, "Missing catalogue or spacecraft.");
         try
         {
-            var catalogue = new CelestialPositionService(state.Bodies.Select(RestoreBody));
+            var definitions = state.Bodies.Select(RestoreBody);
+            if (enrichLegacySol && state.FormatVersion < 13)
+                definitions = SolarSystem.EnrichLegacyCatalogue(definitions);
+            var catalogue = new CelestialPositionService(definitions);
             catalogue.GetStates(state.ElapsedTicks);
             var restored = new MovementExecution(catalogue) { ElapsedTicks = state.ElapsedTicks };
             foreach (var ship in state.Spacecraft)
@@ -46,7 +51,7 @@ public sealed partial class MovementExecution
         body.GravitationalParameterKm3PerSecond2, body.ParentId,
         body.Orbit is { } orbit ? new(orbit.SemiMajorAxisKm, orbit.Eccentricity, orbit.InclinationRadians,
             orbit.LongitudeOfAscendingNodeRadians, orbit.ArgumentOfPeriapsisRadians, orbit.MeanAnomalyAtEpochRadians,
-            orbit.EpochTicks) : null, KinematicState.From(body.ReferenceState), body.ReferenceEpochTicks, body.RadiusKm);
+            orbit.EpochTicks) : null, KinematicState.From(body.ReferenceState), body.ReferenceEpochTicks, body.RadiusKm, body.Physical);
 
     private static CelestialBody RestoreBody(CelestialBodyState body)
     {
@@ -54,7 +59,7 @@ public sealed partial class MovementExecution
         return new(body.Id, body.Name, body.Kind, body.GravitationalParameterKm3PerSecond2, body.ParentId,
             body.Orbit is { } orbit ? new(orbit.SemiMajorAxisKm, orbit.Eccentricity, orbit.InclinationRadians,
                 orbit.LongitudeOfAscendingNodeRadians, orbit.ArgumentOfPeriapsisRadians, orbit.MeanAnomalyAtEpochRadians,
-                orbit.EpochTicks) : null, body.ReferenceState.ToRuntime(), body.ReferenceEpochTicks, body.RadiusKm);
+                orbit.EpochTicks) : null, body.ReferenceState.ToRuntime(), body.ReferenceEpochTicks, body.RadiusKm, body.Physical);
     }
 
     private SpacecraftState ExportShip(string id, Spacecraft ship) => new(id, ship.Primary,

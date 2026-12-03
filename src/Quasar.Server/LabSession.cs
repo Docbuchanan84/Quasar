@@ -247,7 +247,7 @@ public sealed partial class LabSession(bool startWithWorld = true, TimeProvider?
             if (shuttingDown || switchingCampaign || command.InstanceId != instanceId || command.Revision > revision
                 || (command.Operation != "stop" && command.Revision != revision))
                 throw new InvalidOperationException("State changed. Refresh and review before trying again.");
-            if (!Guid.TryParse(command.ClientId, out _)) throw new ArgumentException("Invalid browser identity.");
+            RequireBrowserIdentity(command.ClientId);
             var activeWorld = RequireWorld();
             if (command.ShipId is { } shipId && shipId != SystemLab.ShipId
                 && command.Operation is "travel" or "fit-exploration-torch" or "fit-designed-torch")
@@ -360,11 +360,21 @@ public sealed partial class LabSession(bool startWithWorld = true, TimeProvider?
                     break;
                 default: throw new ArgumentException("Unknown command.");
             }
-            revision++;
-            previews.Clear();
-            sailPreviews.Clear();
+            AdvanceCommandRevision();
             return Read();
         }
+    }
+
+    private static void RequireBrowserIdentity(string clientId)
+    {
+        if (!Guid.TryParse(clientId, out _)) throw new ArgumentException("Invalid browser identity.");
+    }
+
+    private void AdvanceCommandRevision()
+    {
+        revision++;
+        previews.Clear();
+        sailPreviews.Clear();
     }
 
     public void Tick() => TickWithArrival();

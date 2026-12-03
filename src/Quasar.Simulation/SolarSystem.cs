@@ -1,14 +1,16 @@
 namespace Quasar.Simulation;
 
-internal static class SolarSystem
+internal static partial class SolarSystem
 {
     internal const string Sun = "star-sun";
     internal const string Earth = "planet-earth";
     internal const string Epoch = "2026-11-09 00:00 TDB";
 
+    internal static CelestialPositionService CreateCatalogue() => new(OrbitalBodies.Select(AttachPhysicalDefinition));
+
     // JPL Horizons osculating elements, JD 2461353.5 TDB, J2000 ecliptic, km and degrees.
-    // Target and center IDs follow each entry. Physical parameters are rounded reference values.
-    internal static CelestialPositionService CreateCatalogue() => new(
+    // Target and center IDs follow each entry. GM and navigation radius are rounded values preserved for compatibility.
+    private static readonly CelestialBody[] OrbitalBodies =
     [
         new(Sun, "Sun", CelestialBodyKind.Star, 1.32712440018e11, RadiusKm: 695700),
         Body("planet-mercury", "Mercury", CelestialBodyKind.Planet, 22031.86855, 2439.7, "star-sun",
@@ -89,7 +91,7 @@ internal static class SolarSystem
             100000, 0, 35, 20, 0, 90),
         Body("station-staryard", "Earth Staryard", CelestialBodyKind.Station, 0, 0, Earth,
             42164, 0, 23.4392911, 0, 0, 230),
-    ]);
+    ];
 
     private static CelestialBody Body(string id, string name, CelestialBodyKind kind, double gm,
         double radius, string parent, double a, double e, double inclination, double node, double periapsis, double mean)

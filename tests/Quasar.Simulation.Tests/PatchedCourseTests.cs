@@ -188,7 +188,7 @@ public sealed class PatchedCourseTests
         var course = ship.FiniteCourse!;
         foreach (var invalid in new[]
         {
-            state.Simulation with { FormatVersion = 6 },
+            state.Simulation.ForLegacyCheckpoint(6),
             state.Simulation with { Spacecraft = [ship with { PrimaryBodyId = "planet-earth" }] },
             state.Simulation with { Spacecraft = [ship with { FiniteCourse = course with { DepartureThrottle = 1.01 } }] },
             state.Simulation with { Spacecraft = [ship with { Propulsion = ship.Propulsion! with { Tank = ship.Propulsion.Tank with { QuantityKg = 19999 } } }] },
@@ -211,7 +211,7 @@ public sealed class PatchedCourseTests
             Propulsion = version < 3 ? null : ship.Propulsion,
             FreeCoast = ship.FreeCoast! with { AutomaticPrimary = version >= 5 }
         };
-        var restored = SystemLab.RestoreState(state with { Simulation = state.Simulation with { FormatVersion = version, Spacecraft = [ship] } });
+        var restored = SystemLab.RestoreState(state with { Simulation = state.Simulation.ForLegacyCheckpoint(version) with { Spacecraft = [ship] } });
         Assert.Equal(ship.Propulsion, restored.ExportState().Simulation.Spacecraft[0].Propulsion);
         Assert.Equal(ship.FreeCoast.InitialRelativeState.ToRuntime(),
             OrbitalNavigation.ToLocal(SolarSystem.CreateCatalogue(), ship.PrimaryBodyId, 0, restored.ShipStateAt(0)));

@@ -7,7 +7,7 @@ namespace Quasar.Simulation;
 public sealed record SimulationState(int FormatVersion, long ElapsedTicks,
     ImmutableArray<CelestialBodyState> Bodies, ImmutableArray<SpacecraftState> Spacecraft)
 {
-    public const int CurrentFormatVersion = 12;
+    public const int CurrentFormatVersion = 13;
 
     public static bool SupportsFormatVersion(int version) => version is >= 1 and <= CurrentFormatVersion;
 
@@ -36,16 +36,31 @@ public sealed record SimulationState(int FormatVersion, long ElapsedTicks,
             throw new InvalidDataException("Long-range sail courses require simulation state version 11.");
         if (FormatVersion < 12 && !Spacecraft.IsDefault && Spacecraft.Any(ship => ship?.FiniteCourse is { CoastBeforeBurnTicks: not 0 }))
             throw new InvalidDataException("A coast before the departure burn requires simulation state version 12.");
+        if (FormatVersion < 13 && !Bodies.IsDefault && Bodies.Any(body => body?.Physical is not null))
+            throw new InvalidDataException("Physical body definitions require simulation state version 13.");
     }
 }
 
 public sealed record SystemLabState(SimulationState Simulation, long LastEventSequence,
-    ImmutableArray<LabHistoryEntry> History);
+    ImmutableArray<LabHistoryEntry> History,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<PlanetaryEntityDefinition> PlanetaryEntities = default)
+{
+    internal void RequireSupportedVersion()
+    {
+        if (Simulation is null) throw new InvalidDataException("Missing simulation state.");
+        Simulation.RequireSupportedVersion();
+        if (Simulation.FormatVersion < 13 && !PlanetaryEntities.IsDefault)
+            throw new InvalidDataException("Planetary fixtures require simulation state version 13.");
+    }
+}
 public sealed record LabHistoryEntry(long Sequence, long AtTicks, string Kind, string ObjectId, string Message);
 
 public sealed record CelestialBodyState(string Id, string Name, CelestialBodyKind Kind,
     double GravitationalParameterKm3PerSecond2, string? ParentId, OrbitState? Orbit,
-    KinematicState ReferenceState, long ReferenceEpochTicks, double RadiusKm = 0);
+    KinematicState ReferenceState, long ReferenceEpochTicks, double RadiusKm = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    BodyPhysicalDefinition? Physical = null);
 public sealed record OrbitState(double SemiMajorAxisKm, double Eccentricity, double InclinationRadians,
     double LongitudeOfAscendingNodeRadians, double ArgumentOfPeriapsisRadians,
     double MeanAnomalyAtEpochRadians, long EpochTicks);

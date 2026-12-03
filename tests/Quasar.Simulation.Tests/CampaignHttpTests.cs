@@ -19,6 +19,69 @@ public sealed class CampaignHttpTests : IDisposable
     private const string Lab = "/api/lab";
 
     [Fact]
+    public async Task PlanetaryCommandsUseSharedClockAndPersistAcrossHostRestart()
+    {
+        const string earth = Lab + "/planets/planet-earth";
+        const string commands = earth + "/commands";
+        var clientId = Guid.NewGuid();
+        var place = new
+        {
+            operation = "place",
+            clientId,
+            kind = "groundVehicle",
+            latitudeDegrees = 40,
+            longitudeDegrees = 179.5,
+            heightKm = 0,
+            headingDegrees = 0
+        };
+        JsonElement expected;
+        string entityId;
+        string expectedInstance;
+        await using (var host = await Start())
+        {
+            await host.Create("Planetary restart test");
+            var before = await host.Get(Lab);
+            var empty = await host.Get(earth);
+            var definition = await host.Get(Lab + "/celestial/planet-earth/definition");
+            Assert.True(definition.GetProperty("placement").GetProperty("groundVehicle").GetBoolean());
+            Assert.Empty((await host.Get(Lab + "/planets/planet-jupiter")).GetProperty("entities").EnumerateArray());
+            await host.Get(Lab + "/celestial/missing/definition", HttpStatusCode.NotFound);
+            using (var forbidden = await host.Send(commands, empty, place, "https://different.example"))
+                Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+            await host.Post(Lab + "/planets/planet-jupiter/commands", empty, place, HttpStatusCode.BadRequest);
+            var placed = await host.Post(commands, empty, place);
+            expectedInstance = placed.GetProperty("instanceId").GetString()!;
+            entityId = placed.GetProperty("editedEntityId").GetString()!;
+            await host.Post(commands, empty, place, HttpStatusCode.Conflict);
+            Assert.Equal(before.GetProperty("world").GetRawText(), (await host.Get(Lab)).GetProperty("world").GetRawText());
+
+            var ordered = await host.Post(commands, placed, new
+            {
+                operation = "move",
+                clientId,
+                entityId,
+                latitudeDegrees = 40,
+                longitudeDegrees = -179.5,
+                speedKmPerSecond = 0.025
+            });
+            var arrival = ordered.GetProperty("entities")[0].GetProperty("movement").GetProperty("arrivalTicks").GetString();
+            Assert.NotNull(arrival);
+            var advanced = await host.Advance(60);
+            var midLeg = await host.Get(earth);
+            Assert.Equal(advanced.GetProperty("world").GetProperty("elapsedTicks").GetString(), midLeg.GetProperty("elapsedTicks").GetString());
+            var state = await host.Get(earth + "/entities/" + entityId + "/state?atTicks=" + midLeg.GetProperty("elapsedTicks").GetString());
+            expected = state.GetProperty("entity");
+            Assert.Equal(JsonValueKind.Object, state.GetProperty("inertialState").ValueKind);
+            await host.Post("/api/campaigns/save-named", midLeg, new { label = "Planetary leg" }, HttpStatusCode.Created);
+        }
+        await using var restarted = await Start();
+        var resumed = await restarted.Get(earth);
+        Assert.NotEqual(expectedInstance, resumed.GetProperty("instanceId").GetString());
+        Assert.False(resumed.GetProperty("running").GetBoolean());
+        Assert.Equal(expected.GetRawText(), resumed.GetProperty("entities")[0].GetRawText());
+    }
+
+    [Fact]
     public async Task DesignedTorchPreservesCampaignFuelAndFliesAfterRestart()
     {
         const string designer = "/api/torch-designer";
@@ -94,7 +157,7 @@ public sealed class CampaignHttpTests : IDisposable
             fixture.OrderTravel(SolarSystem.Earth);
             var state = fixture.ExportState();
             legacy = new SqliteCampaignStore(root).CreateCampaign("Pathfinder", "test-v5",
-                state with { Simulation = state.Simulation with { FormatVersion = 5 } });
+                state with { Simulation = state.Simulation.ForLegacyCheckpoint(5) });
         }
 
         await using (var host = await Start())

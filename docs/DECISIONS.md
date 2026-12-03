@@ -1,5 +1,18 @@
 # Quasar decision record
 
+## Approved — Planets 0.1 foundation (2026-12-03)
+
+Use the existing celestial identities, ephemeris, and campaign clock for
+planetary inspection and surface fixtures. Future authored and generated bodies
+share the same headless definitions and coordinate queries. Version 0.1 uses
+reference-surface ground and atmospheric fixtures on Earth and Mars, with
+physical inspection for the modeled Sol bodies. Keep spacecraft navigation
+and placement on their respective reference geometries.
+
+Reference geometry uses the existing PixiJS and Babylon.js renderers. Terrain,
+procedural generation, and domain-specific planetary simulations remain open.
+See the [implemented contract](PLANETS.md) and [Issue #64](https://github.com/Docbuchanan84/Quasar/issues/64).
+
 ## Approved — shared component models (2026-11-14)
 
 Use one authoritative spacecraft motion and navigation model with a shared

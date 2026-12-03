@@ -5,6 +5,33 @@ import { mapRuler } from '../src/mapRuler.ts'
 import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
 import { MapMotion } from '../src/mapMotion.ts'
 import { tacticalHeadingAngle } from '../src/shipMapMarker.ts'
+import { globeCoordinate, globePoint, globeRayHit, projectCoordinate, unprojectCoordinate, wrapLongitude } from '../src/planets/planetProjection.ts'
+
+test('planetary reference map wraps the seam and keeps the poles canonical', () => {
+  assert.equal(wrapLongitude(180), -180)
+  assert.equal(wrapLongitude(-540), -180)
+  const point = { latitudeDegrees: 35, longitudeDegrees: 172 }
+  const projected = projectCoordinate(point)
+  assert.deepEqual(unprojectCoordinate(projected.x, projected.y), point)
+  assert.deepEqual(unprojectCoordinate(projected.x + 1, projected.y), point)
+  assert.deepEqual(unprojectCoordinate(0.25, -0.25), { latitudeDegrees: 90, longitudeDegrees: 0 })
+  assert.equal(unprojectCoordinate(0, 0.251), null)
+})
+
+test('planetary globe resolves ellipsoid rays to geodetic coordinates', () => {
+  const ratio = 0.99664719
+  const source = { latitudeDegrees: 55, longitudeDegrees: -179.9 }
+  const point = globePoint(source, ratio)
+  const hit = globeRayHit({ x: point.x * 3, y: point.y * 3, z: point.z * 3 },
+    { x: -point.x, y: -point.y, z: -point.z }, ratio)
+  assert.ok(hit)
+  assert.ok(Math.abs(hit.distance - 2) < 1e-12)
+  const coordinates = globeCoordinate(hit.point, ratio)
+  assert.ok(Math.abs(coordinates.latitudeDegrees - source.latitudeDegrees) < 1e-12)
+  assert.ok(Math.abs(coordinates.longitudeDegrees - source.longitudeDegrees) < 1e-12)
+  assert.deepEqual(globeCoordinate({ x: 0, y: 0, z: ratio }, ratio), { latitudeDegrees: 90, longitudeDegrees: 0 })
+  assert.equal(globeRayHit({ x: 3, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, ratio), null)
+})
 
 const mapObject = (id, x, y = 0) => ({
   id, name: id, kind: 'planet', parentId: null, velocityKmPerSecond: null,

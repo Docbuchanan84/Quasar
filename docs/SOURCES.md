@@ -7,6 +7,8 @@
 - `docs/PROJECT_PLAN.md`: incremental milestones.
 - `docs/DEVLOG.md`: dated development results and validation.
 - `docs/SYSTEM_LAB.md` and `docs/COURSE_PLOTTING.md`: current gameplay and API contracts.
+- `docs/PLANETS.md`: planetary data provenance, continuous coordinates, workspace,
+  and campaign compatibility.
 - `docs/TORCH_DESIGNER.md`, `docs/PARAMETRIC_ENGINEERING_DESIGN.md`, and
   `docs/DESIGNER_HANDOFF.md`: the playable designer, approved engineering
   direction, and current review questions.

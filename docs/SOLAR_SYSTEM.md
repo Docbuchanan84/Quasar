@@ -25,6 +25,12 @@ parameters are rounded reference values from JPL’s
 [small-body data](https://ssd.jpl.nasa.gov/sbdb/). A zero GM for a small body
 means its mass is omitted in this fixture.
 
+[Planets 0.1](PLANETS.md) adds a sourced reference figure, rotation, and
+available environmental facts to these bodies. Dedicated reference radii and
+rotation describe the planetary workspace. The original navigation radius and
+GM continue to drive existing orbital and flight behavior. Earth and Mars
+support placement on their reference ellipsoids.
+
 Quasar evaluates fixed two-body ellipses in a hierarchy using elapsed simulation
 time. Planetary perturbations, precession, and long-term ephemeris accuracy are
 outside this approximation. The host needs no network access to run the model.
@@ -75,5 +81,7 @@ automatically, including Callisto and other moons. Select orbital insertion to
 request the destination orbit preset. No approach or insertion implies landing
 or docking.
 
-Checkpoint format 2 stores body radii and the optional flyby encounter.
-Version 1 checkpoints retain their original catalogue and courses when loaded.
+Checkpoint format 2 introduced navigation radii and the optional flyby encounter.
+Current format 13 adds physical definitions and planetary fixture state. Version 1
+Helios checkpoints retain their original catalogue and courses when loaded.
+See [simulation checkpoints](SIMULATION_STATE.md).

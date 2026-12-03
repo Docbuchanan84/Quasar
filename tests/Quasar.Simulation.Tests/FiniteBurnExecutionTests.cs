@@ -88,9 +88,8 @@ public sealed class FiniteBurnExecutionTests
         Assert.Equal(coast.Simulation.Spacecraft[0].Propulsion,
             SystemLab.RestoreState(coast with
             {
-                Simulation = coast.Simulation with
+                Simulation = coast.Simulation.ForLegacyCheckpoint(3) with
                 {
-                    FormatVersion = 3,
                     Spacecraft = [coast.Simulation.Spacecraft[0] with
                     {
                         FreeCoast = coast.Simulation.Spacecraft[0].FreeCoast! with { AutomaticPrimary = false }
@@ -106,7 +105,7 @@ public sealed class FiniteBurnExecutionTests
         var wrongFuel = ship.Propulsion! with { Tank = ship.Propulsion.Tank with { QuantityKg = 10_000 } };
         foreach (var invalid in new[]
         {
-            simulation with { FormatVersion = 3 },
+            simulation.ForLegacyCheckpoint(3),
             simulation with { Spacecraft = [ship with { Propulsion = wrongFuel }] },
             simulation with { Spacecraft = [ship with { FreeCoast = coast.Simulation.Spacecraft[0].FreeCoast }] },
             simulation with { Spacecraft = [ship with { ActiveBurn = ship.ActiveBurn! with { StartTicks = 1 } }] },

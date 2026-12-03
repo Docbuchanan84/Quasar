@@ -16,6 +16,10 @@ coordinates by 1/1,000,000 and draw illustrative reference circles and enlarged
 symbols. React shares selection, inspection, orders, and event history across
 views. Rendering and camera controls operate on snapshots.
 
+The selected body's inspector shows sourced reference and orbital facts.
+Earth and Mars open a [planetary workspace](PLANETS.md) with 2D and 3D views
+and test fixtures. Both workspaces use the same host campaign and clock.
+
 Pathfinder starts coasting under stellar gravity. Automatic planning refines
 Lambert transfers to the requested arrival condition with a finite departure
 burn, analytical coast, and finite braking burn. Arrival interrupts at the

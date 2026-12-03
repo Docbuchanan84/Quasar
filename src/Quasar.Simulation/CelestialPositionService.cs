@@ -8,7 +8,7 @@ namespace Quasar.Simulation;
 /// Queries change no physical state or clock. Replace catalogue data using WithBody; the new
 /// service starts with an empty memo, including every affected descendant and derived quantity.
 /// </summary>
-public sealed class CelestialPositionService : ICelestialPositionService
+public sealed class CelestialPositionService : ICelestialPositionService, IPlanetaryBodyQueries, IPlanetaryEnvironmentQueries
 {
     private readonly FrozenDictionary<string, CelestialBody> bodies;
     private readonly FrozenDictionary<string, KeplerianPropagator.CompiledOrbit> orbits;
@@ -36,6 +36,7 @@ public sealed class CelestialPositionService : ICelestialPositionService
                 || !double.IsFinite(body.GravitationalParameterKm3PerSecond2) || body.GravitationalParameterKm3PerSecond2 < 0)
                 throw new ArgumentException("Bodies require an identity, name, kind, and finite nonnegative GM.", nameof(definitions));
             body.ReferenceState.RequireFinite();
+            body.Physical?.Validate(body.Kind);
             if (body.ParentId is null)
             {
                 if (body.Orbit is not null) throw new ArgumentException("An orbit requires a parent.", nameof(definitions));
@@ -85,6 +86,62 @@ public sealed class CelestialPositionService : ICelestialPositionService
     }
 
     public OrbitalEnvironment GetEnvironment(string bodyId) => environments[bodyId];
+
+    public BodyProperties GetBodyProperties(string bodyId)
+    {
+        const double gravitationalConstantM3PerKgSecond2 = 6.67430e-11;
+        var body = bodies[bodyId];
+        var mu = body.GravitationalParameterKm3PerSecond2;
+        var massKg = KnownPositive(mu / gravitationalConstantM3PerKgSecond2 * 1e9);
+        var shape = body.Physical?.Shape?.Observation?.Value;
+        double? density = null, gravity = null, escapeSpeed = null;
+        if (shape is not null)
+        {
+            var a = shape.EquatorialRadiusKm;
+            var b = shape.PolarRadiusKm;
+            var c = shape.IntermediateRadiusKm ?? a;
+            density = KnownPositive(mu / gravitationalConstantM3PerKgSecond2 / (4 * Math.PI / 3) / a / b / c);
+            gravity = KnownPositive(mu / a / a * 1000);
+            escapeSpeed = KnownPositive(Math.Sqrt(mu / a) * Math.Sqrt(2));
+        }
+        return new(body, GetEnvironment(bodyId), new(massKg, density, gravity, escapeSpeed));
+    }
+
+    public BodyOrientation? GetOrientation(string bodyId, long atTicks) =>
+        bodies[bodyId].Physical?.Rotation?.Observation?.Value is { } rotation ? BodyOrientation.At(rotation, atTicks) : null;
+
+    public PlanetaryFrame GetPlanetaryFrame(string bodyId, long atTicks)
+    {
+        var orientation = GetOrientation(bodyId, atTicks)
+            ?? throw new InvalidOperationException("Body orientation is unavailable.");
+        return new(GetState(bodyId, atTicks), orientation);
+    }
+
+    public CelestialState ToInertial(string bodyId, long atTicks, CelestialState bodyFixed) =>
+        GetPlanetaryFrame(bodyId, atTicks).ToInertial(bodyFixed);
+
+    public CelestialState ToBodyFixed(string bodyId, long atTicks, CelestialState inertial) =>
+        GetPlanetaryFrame(bodyId, atTicks).ToBodyFixed(inertial);
+
+    public BodySurfaceEnvironment GetSurfaceEnvironment(string bodyId, GeodeticPosition location, long atTicks)
+    {
+        var shapeFact = bodies[bodyId].Physical?.Shape ?? PhysicalValue<BodyReferenceShape>.Unknown;
+        var shape = shapeFact.Observation?.Value;
+        location = PlanetaryCoordinates.Normalize(location);
+        Position3? referencePosition = null;
+        LocalTangentAxes? tangent = null;
+        if (shape is not null && shape.SupportsGeodeticCoordinates())
+        {
+            referencePosition = PlanetaryCoordinates.ToBodyFixed(shape, location with { HeightKm = 0 });
+            tangent = PlanetaryCoordinates.LocalTangentFrame(location);
+        }
+        var terrain = shape?.Kind is ReferenceSurfaceKind.AtmosphericPressureLevel or ReferenceSurfaceKind.Photosphere
+            ? PhysicalValue<double>.NotApplicable : PhysicalValue<double>.Unavailable;
+        return new(bodyId, location, atTicks, shapeFact, referencePosition, tangent, terrain,
+            PhysicalValue<double>.Unavailable, PhysicalValue<double>.Unavailable);
+    }
+
+    private static double? KnownPositive(double value) => double.IsFinite(value) && value > 0 ? value : null;
 
     internal ImmutableArray<CelestialBody> GravityChildren(string primaryId) =>
         gravityChildren.TryGetValue(primaryId, out var children) ? children : [];
