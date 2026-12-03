@@ -4,7 +4,8 @@
 
 Quasar is a simulation-first 4X and grand strategy project inspired by Aurora C#.
 The playable System Lab includes a Solar System campaign, automatic course
-planning, 2D and 3D maps, and campaign save and recovery controls. See the
+planning, 2D and 3D maps, planetary workspaces, and campaign save and recovery
+controls. See the
 [development log](docs/DEVLOG.md) for release history.
 
 ## Play the System Lab
@@ -66,6 +67,14 @@ See the [Sundiver flight guide](docs/SOLAR_SAIL.md).
 Use **Launch Surveyor** to add a fission-electric ship and plot a multi-day
 burn to Mars through the same **Plot Course** interface. See the
 [Surveyor flight guide](docs/SURVEYOR.md).
+
+## Explore Earth and Mars
+
+Select Earth or Mars and choose **Open planetary workspace** in the body
+inspector. While the clock is stopped, place an installation or vehicle on the
+reference map, switch between 2D and 3D, and issue a destination order to a
+vehicle. The system and planetary views share one campaign and clock. See the
+[planetary guide](docs/PLANETS.md) for controls, physical data, and limitations.
 
 ## Run and verify
 

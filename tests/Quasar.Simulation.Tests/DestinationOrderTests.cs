@@ -27,13 +27,18 @@ public sealed class DestinationOrderTests
         Assert.NotEmpty(rocket.Fastest.Trajectory.BurnSchedule!);
         Assert.True(rocket.Fastest.Trajectory.Fuel.PropellantMassKg > 0);
         Assert.Equal(before, SimulationStateJson.Serialize(lab.ExportState()));
+        Assert.All(session.Snapshot().World.Objects, item => Assert.Null(item.FlightPlan));
 
         var command = new LabCommand(initial.InstanceId, initial.Revision, Guid.NewGuid().ToString(),
-            "commit-course", PreviewId: sail.Fastest.PreviewId, ShipId: SystemLab.ShipId);
+            "commit-course", PreviewId: sail.LowestManeuverCost.PreviewId, ShipId: SystemLab.ShipId);
         Assert.Throws<ArgumentException>(() => session.Execute(command));
         var issued = session.Execute(command with { ShipId = SystemLab.SailcraftId });
         Assert.Equal("Underway", issued.World.SolarSail!.Status);
         Assert.Equal(SolarSystem.Earth, issued.World.SolarSail.DestinationId);
+        var sailPlan = Assert.IsType<CommittedFlightPlan>(issued.World.Objects.Single(item => item.Id == SystemLab.SailcraftId).FlightPlan);
+        Assert.Equal("flyby", sailPlan.ArrivalKind);
+        Assert.Equal(new("coast", initial.World.ElapsedTicks, issued.World.SolarSail.ArrivalTicks!.Value), Assert.Single(sailPlan.Phases));
+        Assert.Null(sailPlan.PropellantAtArrivalKg);
         Assert.Throws<InvalidOperationException>(() => session.Execute(command with
         { Revision = issued.Revision, ShipId = SystemLab.SailcraftId }));
     }
@@ -64,7 +69,9 @@ public sealed class DestinationOrderTests
         Assert.False(arrived.Running);
         Assert.Equal(eta, arrived.World.ElapsedTicks);
         Assert.Equal("sail-flyby", arrived.Interrupt?.Kind);
-        Assert.Equal(end.PositionKm, arrived.World.Objects.Single(item => item.Id == SystemLab.SailcraftId).Position);
+        var arrivedSail = arrived.World.Objects.Single(item => item.Id == SystemLab.SailcraftId);
+        Assert.Equal(end.PositionKm, arrivedSail.Position);
+        Assert.Null(arrivedSail.FlightPlan);
         Assert.Equal("Coasting", Restore(restored).Snapshot().SolarSail!.Status);
     }
 
@@ -80,6 +87,7 @@ public sealed class DestinationOrderTests
         lab.CancelCourse(SystemLab.SailcraftId);
         var restored = Restore(lab);
         Assert.Null(restored.Snapshot().SolarSail!.DestinationId);
+        Assert.Null(restored.Snapshot().Objects.Single(item => item.Id == SystemLab.SailcraftId).FlightPlan);
         var actual = restored.TargetStateAt("spacecraft", SystemLab.SailcraftId, restored.ElapsedTicks).State;
         Assert.InRange(state.PositionKm.DistanceTo(actual.PositionKm), 0, 1e-6);
         Assert.Equal(state.VelocityKmPerSecond, actual.VelocityKmPerSecond);
@@ -95,6 +103,16 @@ public sealed class DestinationOrderTests
         var course = Assert.Single(candidates.Where(route => route.State.Maneuvers.Length == 2).Take(1));
         Assert.True(course.State.Maneuvers[1].OffsetSeconds > course.State.Maneuvers[0].DurationSeconds);
         movement.CommitSailCourse(SystemLab.SailcraftId, course);
+        var schedule = Assert.IsType<CommittedFlightPlan>(movement.FlightPlanOf(SystemLab.SailcraftId));
+        Assert.Equal(course.State.DepartureTicks, schedule.Phases[0].StartTicks);
+        Assert.Equal(course.ArrivalTicks, schedule.Phases[^1].EndTicks);
+        Assert.All(schedule.Phases, phase => Assert.True(phase.EndTicks > phase.StartTicks));
+        Assert.All(schedule.Phases.Zip(schedule.Phases.Skip(1)), pair => Assert.Equal(pair.First.EndTicks, pair.Second.StartTicks));
+        var trims = schedule.Phases.Where(phase => phase.Kind == "sail-trim").ToArray();
+        Assert.Equal(2, trims.Length);
+        Assert.Equal(course.State.Maneuvers[0].AngleDegrees, trims[0].AngleDegrees);
+        Assert.Equal(course.State.Maneuvers[1].AngleDegrees, trims[1].AngleDegrees);
+        Assert.Equal(TimeSpan.FromSeconds(course.State.Maneuvers[1].OffsetSeconds).Ticks, trims[1].StartTicks);
         var boundaries = new List<long>();
         while (movement.ElapsedTicks < course.ArrivalTicks)
             boundaries.AddRange(movement.Advance(TimeSpan.FromTicks(course.ArrivalTicks - movement.ElapsedTicks)).Select(eventInfo => eventInfo.AtTicks));

@@ -4,6 +4,34 @@ import { referenceCircle, toMapPosition, toTacticalPosition } from '../src/mapCo
 import { mapRuler } from '../src/mapRuler.ts'
 import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
 import { MapMotion } from '../src/mapMotion.ts'
+import { tacticalHeadingAngle } from '../src/shipMapMarker.ts'
+import { globeCoordinate, globePoint, globeRayHit, projectCoordinate, unprojectCoordinate, wrapLongitude } from '../src/planets/planetProjection.ts'
+
+test('planetary reference map wraps the seam and keeps the poles canonical', () => {
+  assert.equal(wrapLongitude(180), -180)
+  assert.equal(wrapLongitude(-540), -180)
+  const point = { latitudeDegrees: 35, longitudeDegrees: 172 }
+  const projected = projectCoordinate(point)
+  assert.deepEqual(unprojectCoordinate(projected.x, projected.y), point)
+  assert.deepEqual(unprojectCoordinate(projected.x + 1, projected.y), point)
+  assert.deepEqual(unprojectCoordinate(0.25, -0.25), { latitudeDegrees: 90, longitudeDegrees: 0 })
+  assert.equal(unprojectCoordinate(0, 0.251), null)
+})
+
+test('planetary globe resolves ellipsoid rays to geodetic coordinates', () => {
+  const ratio = 0.99664719
+  const source = { latitudeDegrees: 55, longitudeDegrees: -179.9 }
+  const point = globePoint(source, ratio)
+  const hit = globeRayHit({ x: point.x * 3, y: point.y * 3, z: point.z * 3 },
+    { x: -point.x, y: -point.y, z: -point.z }, ratio)
+  assert.ok(hit)
+  assert.ok(Math.abs(hit.distance - 2) < 1e-12)
+  const coordinates = globeCoordinate(hit.point, ratio)
+  assert.ok(Math.abs(coordinates.latitudeDegrees - source.latitudeDegrees) < 1e-12)
+  assert.ok(Math.abs(coordinates.longitudeDegrees - source.longitudeDegrees) < 1e-12)
+  assert.deepEqual(globeCoordinate({ x: 0, y: 0, z: ratio }, ratio), { latitudeDegrees: 90, longitudeDegrees: 0 })
+  assert.equal(globeRayHit({ x: 3, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, ratio), null)
+})
 
 const mapObject = (id, x, y = 0) => ({
   id, name: id, kind: 'planet', parentId: null, velocityKmPerSecond: null,
@@ -123,6 +151,29 @@ test('XY projection agrees with XYZ map units and never changes server coordinat
     assert.notEqual(xyz, position)
   }
   assert.deepEqual(toMapPosition({ x: 1_000_000, y: -2_000_000, z: 3_000_000 }), { x: 1, y: -2, z: 3 })
+})
+
+test('the tactical arrow points along the projected heading with world Y up', () => {
+  const directions = [
+    [{ x: 0, y: 1, z: 0 }, [0, -1]],
+    [{ x: 1, y: 0, z: 0 }, [1, 0]],
+    [{ x: 0, y: -1, z: 0 }, [0, 1]],
+    [{ x: -1, y: 0, z: 0 }, [-1, 0]],
+    [{ x: 3, y: -4, z: 5 }, [0.6, 0.8]],
+  ]
+  for (const [heading, [x, y]] of directions) {
+    const angle = tacticalHeadingAngle(heading)
+    assert.notEqual(angle, null)
+    assert.ok(Math.abs(Math.sin(angle) - x) < 1e-12)
+    assert.ok(Math.abs(-Math.cos(angle) - y) < 1e-12)
+  }
+})
+
+test('the tactical marker avoids inventing a heading for end-on or unavailable directions', () => {
+  for (const heading of [undefined, null, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 },
+    { x: 1e-7, y: -1e-7, z: 1 }, { x: NaN, y: 1, z: 0 }]) {
+    assert.equal(tacticalHeadingAngle(heading), null)
+  }
 })
 
 test('both maps use identical inclined reference geometry, including polar and zero cases', () => {

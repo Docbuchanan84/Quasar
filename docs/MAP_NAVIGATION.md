@@ -37,6 +37,14 @@ itself is retained. Wheel zoom and one-finger orbit keep the focused pivot.
 Changing selection does not automatically recentre the camera. Reset explicitly
 clears follow and all pending camera motion. It does not reset the simulation.
 
+## Spacecraft markers
+
+During a rocket burn the nose points along the commanded thrust direction in
+both maps, including during retrograde braking. A blue plume trails behind the
+marker until thrust ends. When coasting or sailing, facing follows the ship's
+system-relative velocity as a display convention. The 2D map shows the XY
+projection and uses a dot when the direction is straight out of the map plane.
+
 ## Diagnosis and implementation
 
 Inspection found several concrete problems rather than a need for more buttons:

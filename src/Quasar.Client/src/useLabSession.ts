@@ -8,6 +8,7 @@ import {
   type CampaignSession,
   type CampaignStatus,
   type Checkpoint,
+  type SessionVersion,
 } from './campaigns'
 
 type Message = { text: string; error?: boolean }
@@ -16,26 +17,54 @@ const runningRefreshMs = 250
 const idleRefreshMs = 500
 const campaignRefreshMs = 1000
 
-async function readSnapshot(): Promise<Snapshot | null> {
-  const response = await fetch('/api/lab', {
+class LabScopeUnavailable extends Error {}
+
+async function readSnapshot<T>(path: string): Promise<T | null> {
+  const response = await fetch(path, {
     cache: 'no-store',
     signal: AbortSignal.timeout(5000),
   })
   if (response.status === 409 || response.status === 422) return null
+  if (response.status === 404 && path !== '/api/lab') {
+    const problem = await response.json().catch(() => null)
+    throw new LabScopeUnavailable(problem?.error ?? 'This body is unavailable in the active campaign.')
+  }
   if (!response.ok) throw new Error('Host state unavailable')
-  return await response.json() as Snapshot
+  return await response.json() as T
 }
 
-export function useLabSession(
-  onInstanceChange: (next: Snapshot | null) => void,
+type SessionTransport<T> = {
+  snapshotPath: string
+  commandPath: (operation: string) => string
+  reconcile?: (previous: T, next: T) => void
+}
+
+const systemTransport: SessionTransport<Snapshot> = {
+  snapshotPath: '/api/lab',
+  commandPath: () => '/api/lab/commands',
+  reconcile(previous, next) {
+    // The maps share the same sampled path. Keep its identity stable across ticks.
+    if (JSON.stringify(previous.world.trajectory) === JSON.stringify(next.world.trajectory))
+      next.world.trajectory = previous.world.trajectory
+  },
+}
+
+export function useLabSession(onInstanceChange: (next: Snapshot | null) => void) {
+  return useVersionedLabSession(systemTransport, onInstanceChange)
+}
+
+export function useVersionedLabSession<T extends SessionVersion & { running: boolean }>(
+  { snapshotPath, commandPath, reconcile }: SessionTransport<T>,
+  onInstanceChange?: (next: T | null) => void,
 ) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [snapshot, setSnapshot] = useState<T | null>(null)
   const [status, setStatus] = useState<CampaignStatus | null>(null)
   const [online, setOnline] = useState(false)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [scopeNotice, setScopeNotice] = useState('')
   const [campaignMessage, setCampaignMessage] = useState<Message | null>(null)
-  const latest = useRef<Snapshot | null>(null)
+  const latest = useRef<T | null>(null)
   const latestStatus = useRef<CampaignStatus | null>(null)
   const clientId = useRef<string | null>(null)
   const busy = useRef(false)
@@ -45,30 +74,24 @@ export function useLabSession(
   const generation = useRef(0)
 
   const accept = useCallback(
-    (next: Snapshot | null) => {
+    (next: T | null) => {
       const previous = latest.current
       if (previous?.instanceId !== next?.instanceId) {
         clientId.current = next ? crypto.randomUUID() : null
-        onInstanceChange(next)
+        onInstanceChange?.(next)
       }
       if (
         !next ||
         previous?.instanceId !== next.instanceId ||
         next.revision > previous.revision
       ) {
-        // The maps share the same sampled path. Keep its identity stable across ticks.
-        if (
-          next &&
-          previous?.instanceId === next.instanceId &&
-          JSON.stringify(previous.world.trajectory) ===
-            JSON.stringify(next.world.trajectory)
-        )
-          next.world.trajectory = previous.world.trajectory
+        if (next && previous?.instanceId === next.instanceId)
+          reconcile?.(previous, next)
         latest.current = next
         setSnapshot(next)
       }
     },
-    [onInstanceChange],
+    [onInstanceChange, reconcile],
   )
 
   const refresh = useCallback(
@@ -80,7 +103,7 @@ export function useLabSession(
         const previous = latest.current
         if (allowSnapshotOnly && previous?.running &&
             performance.now() - lastCampaignRefresh.current < campaignRefreshMs) {
-          const next = await readSnapshot()
+          const next = await readSnapshot<T>(snapshotPath)
           if (requestGeneration !== generation.current) return
           if (next?.instanceId === previous.instanceId) {
             accept(next)
@@ -89,11 +112,19 @@ export function useLabSession(
           }
         }
         const nextStatus = await campaignRequest<CampaignStatus>('/status')
-        const next = nextStatus.campaign ? await readSnapshot() : null
-        if (nextStatus.campaign && next?.instanceId !== nextStatus.instanceId)
+        let unavailable = ''
+        const next = nextStatus.campaign
+          ? await readSnapshot<T>(snapshotPath).catch((error: unknown) => {
+              if (!(error instanceof LabScopeUnavailable)) throw error
+              unavailable = error.message
+              return null
+            })
+          : null
+        if (nextStatus.campaign && !unavailable && next?.instanceId !== nextStatus.instanceId)
           throw new Error('Campaign changed while refreshing')
         if (requestGeneration !== generation.current) return
         accept(next)
+        setScopeNotice(unavailable)
         lastCampaignRefresh.current = performance.now()
         // A paused, unchanged campaign needs no React update or map redraw.
         if (
@@ -109,7 +140,7 @@ export function useLabSession(
         if (!duringMutation) polling.current = false
       }
     },
-    [accept],
+    [accept, snapshotPath],
   )
 
   useEffect(() => {
@@ -159,13 +190,20 @@ export function useLabSession(
   async function command(
     operation: string,
     extra: Record<string, unknown> = {},
+    expected?: SessionVersion,
+    onSnapshot?: (result: T) => void,
   ) {
     const state = latest.current
     if (!online || !state || busy.current) return false
+    if (expected && (expected.instanceId !== state.instanceId || expected.revision !== state.revision)) {
+      setNotice('State changed. Review the refreshed view before trying again.')
+      return false
+    }
     beginMutation()
     setNotice('')
     try {
-      const response = await fetch('/api/lab/commands', {
+      const path = commandPath(operation)
+      const response = await fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -179,7 +217,10 @@ export function useLabSession(
       })
       const result = await response.json()
       if (!response.ok) setNotice(result.error ?? 'Command rejected.')
-      else accept(result)
+      else if (path === `${snapshotPath}/commands`) {
+        accept(result)
+        onSnapshot?.(result)
+      }
       return response.ok
     } catch {
       setNotice(
@@ -260,6 +301,7 @@ export function useLabSession(
     online,
     pending,
     notice,
+    scopeNotice,
     campaignMessage,
     refresh,
     command,

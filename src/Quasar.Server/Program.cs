@@ -173,6 +173,7 @@ public static class QuasarHost
             { return Results.BadRequest(new { error = "Invalid command: " + error.Message }); }
         });
 
+        app.MapPlanetaryWorkspace();
         app.MapCampaignEndpoints();
         app.MapArrivalNotificationEndpoints();
         app.MapTorchDesigner();

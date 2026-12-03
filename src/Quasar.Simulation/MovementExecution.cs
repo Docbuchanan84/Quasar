@@ -97,6 +97,32 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
             ship.Burn?.Path.EndTicks);
     }
 
+    internal (Position3? Heading, bool Thrusting) MapPose(string id, Velocity3 velocity)
+    {
+        var ship = spacecraft[id];
+        var direction = ActiveThrustDirection(ship);
+        // The lab has no separate coasting attitude or modeled sailcraft nose.
+        var forward = Vector3d.From(direction?.ToVelocity() ?? velocity);
+        var speed = forward.Length;
+        return (double.IsFinite(speed) && speed > 0 ? (forward / speed).Position : null, direction is not null);
+    }
+
+    private CartesianState? ActiveThrustDirection(Spacecraft ship)
+    {
+        if (ship.Burn is { } burn && InBurnWindow(burn.Path.StartTicks, burn.Path.EndTicks))
+            return burn.State.UnitDirection;
+        if (ship.Plan?.Finite is { } finite)
+        {
+            if (InBurnWindow(finite.Departure.StartTicks, finite.Departure.EndTicks))
+                return finite.State.DepartureDirection;
+            if (InBurnWindow(finite.Braking.StartTicks, finite.Braking.EndTicks))
+                return finite.State.BrakingDirection;
+        }
+        return null;
+    }
+
+    private bool InBurnWindow(long startTicks, long endTicks) => startTicks <= ElapsedTicks && ElapsedTicks < endTicks;
+
     public TrajectoryPlan? CommittedPlan(string id) => spacecraft[id].Plan;
 
     internal IEnumerable<(string ShipId, string TargetId)> PoweredCourseDestinations()

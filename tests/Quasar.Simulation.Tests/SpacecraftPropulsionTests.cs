@@ -105,7 +105,7 @@ public sealed class SpacecraftPropulsionTests
     public void LegacyVersionCannotCarryPropulsion()
     {
         var state = new SystemLab().ExportState();
-        var legacy = state.Simulation with { FormatVersion = 2 };
+        var legacy = state.Simulation.ForLegacyCheckpoint(2);
         Assert.Throws<InvalidDataException>(() => SystemLab.RestoreState(state with { Simulation = legacy }));
     }
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Engine } from '@babylonjs/core/Engines/engine'
 import { Scene } from '@babylonjs/core/scene'
-import { Vector2, Vector3, Color3, Color4, Matrix } from '@babylonjs/core/Maths/math'
+import { Vector2, Vector3, Color3, Color4, Matrix, Quaternion } from '@babylonjs/core/Maths/math'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { GreasedLineMesh } from '@babylonjs/core/Meshes/GreasedLine/greasedLineMesh'
@@ -21,13 +21,19 @@ import {
   courseColor,
   objectColor,
   type CourseLayer,
+  type LabObject,
   type MapProps,
   type Position,
 } from './lab'
 import { focusRadius, mapScale, orbitPath, showObject, toMapPosition } from './mapCoordinates'
 import { MapMotion } from './mapMotion'
 import MapScaleBar from './MapScaleBar'
+import { shipPlumeBlue } from './shipMapMarker'
 import { committedHighlight, committedPattern, courseStrokeKind, previewPattern, projectedDashCount } from './courseStrokes'
+
+const shipHullHeight = 0.2
+const shipHullWidth = 0.12
+const shipPlumeLength = 0.18
 
 export default function SpaceMap(props: MapProps) {
   const host = useRef<HTMLDivElement>(null),
@@ -110,6 +116,11 @@ export default function SpaceMap(props: MapProps) {
       camera.attachControl(canvas, false)
       const meshes = new Map<string, Mesh>(),
         labels = new Map<string, HTMLSpanElement>()
+      const shipMarkers = new Map<string, { plume: Mesh; dot: Mesh }>()
+      const heading = Vector3.Zero()
+      const plumeMaterial = new StandardMaterial('spacecraft-plume', scene)
+      plumeMaterial.emissiveColor = Color3.FromHexString(shipPlumeBlue)
+      plumeMaterial.disableLighting = true
       const motion = new MapMotion()
       const discardMotion = () => {
         const { objects, elapsedTicks } = current.current
@@ -120,6 +131,22 @@ export default function SpaceMap(props: MapProps) {
         position.y * mapScale - origin.y,
         position.z * mapScale - origin.z,
       )
+      const syncShipHeading = (object: LabObject, mesh: Mesh) => {
+        const marker = shipMarkers.get(object.id)
+        if (!marker) return
+        const direction = object.mapHeading
+        const length = direction ? Math.hypot(direction.x, direction.y, direction.z) : 0
+        const facing = !!direction && Number.isFinite(length) && length > 0
+        mesh.isVisible = facing
+        marker.dot.isVisible = !facing
+        marker.plume.setEnabled(facing && object.mapThrusting === true)
+        if (facing) {
+          heading.set(direction.x, direction.y, direction.z).normalizeFromLength(length)
+          // Babylon's cone points along local +Y. Rotate it in Quasar's world XYZ,
+          // so camera orbit and an end-on view preserve the physical direction.
+          Quaternion.FromUnitVectorsToRef(Vector3.UpReadOnly, heading, mesh.rotationQuaternion!)
+        }
+      }
       const syncObjects = (objects: MapProps['objects']) => {
         const ids = new Set(objects.map((o) => o.id))
         for (const [id, mesh] of meshes) {
@@ -127,12 +154,15 @@ export default function SpaceMap(props: MapProps) {
             mesh.material?.dispose()
             mesh.dispose()
             meshes.delete(id)
+            shipMarkers.delete(id)
             labels.get(id)?.remove()
             labels.delete(id)
           }
         }
         for (const object of objects) {
-          if (meshes.has(object.id)) {
+          const existing = meshes.get(object.id)
+          if (existing) {
+            syncShipHeading(object, existing)
             labels.get(object.id)!.textContent = object.name
             continue
           }
@@ -142,8 +172,8 @@ export default function SpaceMap(props: MapProps) {
                   object.id,
                   {
                     diameterTop: 0,
-                    diameterBottom: 0.12,
-                    height: 0.2,
+                    diameterBottom: shipHullWidth,
+                    height: shipHullHeight,
                     tessellation: 4,
                   },
                   scene,
@@ -166,6 +196,28 @@ export default function SpaceMap(props: MapProps) {
           mesh.material = material
           mesh.metadata = { objectId: object.id }
           meshes.set(object.id, mesh)
+          if (object.kind === 'spacecraft') {
+            mesh.rotationQuaternion = Quaternion.Identity()
+            const plume = MeshBuilder.CreateCylinder(`${object.id}-plume`, {
+              diameterTop: 0, diameterBottom: shipHullWidth * 1.2,
+              height: shipPlumeLength, tessellation: 6,
+            }, scene)
+            plume.parent = mesh
+            plume.rotation.x = Math.PI
+            plume.position.y = -(shipHullHeight + shipPlumeLength) / 2
+            plume.material = plumeMaterial
+            plume.isPickable = false
+
+            // An absent heading uses a centered pickable dot, without inventing a nose direction.
+            const dot = MeshBuilder.CreateSphere(`${object.id}-direction-unavailable`, {
+              diameter: shipHullWidth, segments: 8,
+            }, scene)
+            dot.parent = mesh
+            dot.material = material
+            dot.metadata = mesh.metadata
+            shipMarkers.set(object.id, { plume, dot })
+            syncShipHeading(object, mesh)
+          }
           // Screen-space labels remain legible on phones without a GUI package or texture per name.
           const label = document.createElement('span')
           label.className = 'space-label'
@@ -288,7 +340,10 @@ export default function SpaceMap(props: MapProps) {
           const mesh = meshes.get(object.id)!
           setPoint(mesh.position, motion.position(object))
           mesh.setEnabled(visible(object))
-          mesh.showBoundingBox = object.id === selectedId
+          const selected = object.id === selectedId
+          mesh.showBoundingBox = selected && mesh.isVisible
+          const shipDot = shipMarkers.get(object.id)?.dot
+          if (shipDot) shipDot.showBoundingBox = selected && shipDot.isVisible
           // Maintain readable symbols as the camera moves; sizes are presentation only.
           const size = Math.max(
             0.001,

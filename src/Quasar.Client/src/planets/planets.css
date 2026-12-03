@@ -1,0 +1,69 @@
+.planet-navigation {
+  margin-bottom: 12px;
+}
+.planetary-workspace .panel-heading h1 {
+  font: 600 1.15rem / 1.3 system-ui, sans-serif;
+  letter-spacing: 0.015em;
+}
+.planetary-map-footer {
+  flex-wrap: wrap;
+  min-height: 38px;
+  border-top: 1px solid #233846;
+}
+.planetary-map-footer output {
+  font: 12px ui-monospace, monospace;
+  color: #b6e0f4;
+}
+.fixture-panel {
+  display: grid;
+  gap: 14px;
+}
+.fixture-roster {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+  list-style: none;
+}
+.fixture-roster button {
+  width: 100%;
+  text-align: left;
+}
+.fixture-details h3 {
+  margin-top: 0;
+}
+.fixture-details dd {
+  text-align: right;
+}
+.fixture-draft,
+.fixture-draft fieldset {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+}
+.fixture-draft fieldset {
+  border: 1px solid #2b404f;
+  padding: 8px;
+}
+.fixture-draft legend,
+.fixture-draft p,
+.fixture-draft label {
+  color: #a7becb;
+  font-size: 12px;
+}
+.fixture-draft label {
+  display: grid;
+  gap: 4px;
+}
+.fixture-draft input,
+.fixture-draft select {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+.fixture-draft [role='alert'] {
+  color: #ffc19d;
+}

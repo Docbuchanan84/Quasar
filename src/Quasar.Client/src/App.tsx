@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { courseColor, formatTime, isCourseDestination, sailcraftId, surveyorId, type Snapshot, type SailPreview } from './lab'
 import CampaignPanel from './CampaignPanel'
+import SimulationClock from './SimulationClock'
+import CelestialInspector from './planets/CelestialInspector'
 import ArrivalNotifications from './ArrivalNotifications'
 import SiteNav from './SiteNav'
 import { useLabSession } from './useLabSession'
@@ -15,21 +17,11 @@ import type { CourseLayer } from './lab'
 
 const SystemMap = lazy(() => import('./SystemMap'))
 const SpaceMap = lazy(() => import('./SpaceMap'))
-const durations = [
-  ['real-time', 'Real time'],
-  [1, '1 second'],
-  [5, '5 seconds'],
-  [30, '30 seconds'],
-  [60, '1 minute'],
-  [3600, '1 hour'],
-  [86400, '1 day'],
-  [432000, '5 days'],
-  [1296000, '15 days'],
-  [2592000, '30 days'],
-] as const
+const PlanetWorkspace = lazy(() => import('./planets/PlanetWorkspace'))
 
-function App() {
-  const [selectedId, setSelectedId] = useState('ship-pathfinder')
+function SystemLab() {
+  const [selectedId, setSelectedId] = useState(() =>
+    new URLSearchParams(location.search).get('select') || 'ship-pathfinder')
   const [view, setView] = useState<'2d' | '3d'>('2d')
   const [references, setReferences] = useState(true)
   const [showFlightPath, setShowFlightPath] = useState(true)
@@ -130,78 +122,10 @@ function App() {
   )
 
   if (!world || !snapshot) return <main>{campaignControls}</main>
-  const flightNotice = snapshot.interrupt ?? snapshot.flightNotice
   return (
     <main>
       {campaignControls}
-      <section className="time-console" aria-label="Simulation time controls">
-        <div className="clock">
-          <span className="eyebrow">SIMULATION ELAPSED</span>
-          <strong>{formatTime(world?.elapsedTicks ?? 0)}</strong>
-          <span className="run-status">
-            {snapshot?.stopReason ?? 'Contacting host…'}
-          </span>
-        </div>
-        <div className="time-inputs">
-          <label>
-            Advance interval
-            <select
-              aria-label="Advance interval"
-              value={snapshot?.realTime ? 'real-time' : (snapshot?.durationSeconds ?? 3600)}
-              disabled={disabled || snapshot?.running}
-              onChange={(e) => {
-                const realTime = e.target.value === 'real-time'
-                void command('configure', {
-                  durationSeconds: realTime ? 1 : Number(e.target.value),
-                  mode: snapshot?.mode,
-                  realTime,
-                })
-              }}
-            >
-              {durations.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Processing mode
-            <select
-              aria-label="Processing mode"
-              value={snapshot?.mode ?? 'once'}
-              disabled={disabled || snapshot?.running}
-              onChange={(e) =>
-                void command('configure', {
-                  mode: e.target.value,
-                  durationSeconds: snapshot?.durationSeconds,
-                  realTime: snapshot?.realTime,
-                })
-              }
-            >
-              <option value="once">Once</option>
-              <option value="continuous">Continuous</option>
-            </select>
-          </label>
-          <button
-            className={snapshot?.running ? 'stop-button' : 'primary'}
-            disabled={disabled}
-            onClick={() => void command(snapshot?.running ? 'stop' : 'play')}
-          >
-            {pending ? 'Sending…' : snapshot?.running ? '■ Stop' : '▶ Play'}
-          </button>
-        </div>
-      </section>
-      <div role="status" aria-atomic="true">
-        {flightNotice && (
-          <div className="notice">
-            <span>
-              <strong>{snapshot.interrupt ? 'Paused at' : 'At'} {formatTime(flightNotice.atTicks)}</strong>
-              {' · '}{flightNotice.message}
-            </span>
-          </div>
-        )}
-      </div>
+      <SimulationClock clock={snapshot} elapsedTicks={world.elapsedTicks} disabled={disabled} pending={pending} command={command} />
       <div className="workspace">
         <section className="map-panel" aria-label="System display">
           <div className="panel-heading">
@@ -371,27 +295,11 @@ function App() {
                     </div>
                   ))}
                 </dl>
-                {selected.kind === 'planet' ? (
-                  <>
-                    <div
-                      className="surface-inset"
-                      role="img"
-                      aria-label="Illustrative planetary terrain with a coordinate grid and sample tactical overlays"
-                    >
-                      <span className="surface-marker">◇</span>
-                      <span className="surface-caption">
-                        SURFACE STUDY / {selected.name.toUpperCase()}
-                      </span>
-                    </div>
-                    <p className="muted">
-                      Representative terrain and overlays only. No simulated
-                      geography or infrastructure.
-                    </p>
-                  </>
+                {selected.kind === 'station' ? (
+                  <p className="muted">Fictional orbital installation.</p>
                 ) : (
-                  <p className="muted">
-                    {selected.kind === 'star' ? 'System reference origin and gravitational primary.' : selected.kind === 'station' ? 'Fictional orbital installation.' : 'Natural orbital body.'}
-                  </p>
+                  <CelestialInspector key={snapshot.instanceId + selected.id}
+                    object={selected} instanceId={snapshot.instanceId} online={online} />
                 )}
               </div>
             )}
@@ -422,4 +330,11 @@ function App() {
     </main>
   )
 }
-export default App
+export default function App() {
+  const bodyId = new URLSearchParams(location.search).get('body')
+  return bodyId ? (
+    <Suspense fallback={<main><p role="status">Loading planetary workspace…</p></main>}>
+      <PlanetWorkspace bodyId={bodyId} />
+    </Suspense>
+  ) : <SystemLab />
+}

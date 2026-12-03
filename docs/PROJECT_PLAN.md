@@ -12,6 +12,7 @@ automatic course planning, interactive maps, and persistent campaigns. The
 | Clock | Real time and nine fixed intervals, host-owned Once/Continuous, Stop, exact arrival pauses, non-pausing flight notices, and smooth map motion during Continuous play |
 | Arrival alerts | Per-device iPhone Home Screen Web Push opt-in for new arrivals that pause the clock |
 | Celestial mechanics | Analytical hierarchical position and velocity queries and sphere-of-influence data |
+| [Planets 0.1](PLANETS.md) | Physical definitions, continuous body coordinates, Earth and Mars fixtures, shared 2D/3D workspace, and v13 checkpoints |
 | Spacecraft movement | Lambert transfers, analytical coasting, impulses, and headless event execution |
 | Navigation | Collapsible system object tree, gesture-safe selection, pan/orbit/zoom, Reset View, and Focus Selected in both maps |
 | Course plotting | All modeled destinations, automatic gravity transitions, finite burns, approach/orbit arrival, linked time/reserve controls and locks, shared map preview, and revision-bound commit |
@@ -40,8 +41,9 @@ ship. Existing Helios campaigns retain their original world when loaded.
 
 Lock Screen arrival delivery has been confirmed by the owner. Validate the
 designer’s controls, test burn and refit flow on the physical iPhone. Keep
-explicit coverage for both maps, save/load, reconnect, landscape and cellular
-access. Record the iOS and browser versions alongside device evidence.
+explicit coverage for both system and planetary maps, fixture placement and
+movement, save/load, reconnect, landscape, and cellular access. Record the iOS
+and browser versions alongside device evidence.
 
 ## Persistence sequence
 
@@ -70,7 +72,8 @@ access. Record the iOS and browser versions alongside device evidence.
   selection remain open. The
   headless trajectory planner already supports moving-target interception.
 - Permanent scheduling, variable fidelity, look-ahead, cross-platform determinism,
-  terrain, and sustained large-world and phone performance require further work.
+  terrain, procedural planetary generation, and sustained large-world and phone
+  performance require further work.
 - Private hosting uses manual startup after reboot. Unattended startup remains open.
 
 The [decision record](DECISIONS.md) tracks approvals and candidates. The shared

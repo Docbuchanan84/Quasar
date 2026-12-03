@@ -1,0 +1,206 @@
+import { useEffect, useRef, useState } from 'react'
+import { Engine } from '@babylonjs/core/Engines/engine'
+import { Scene } from '@babylonjs/core/scene'
+import { Color3, Color4, Matrix, Vector3 } from '@babylonjs/core/Maths/math'
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
+import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
+import type { Mesh } from '@babylonjs/core/Meshes/mesh'
+import '@babylonjs/core/Culling/ray'
+import { MapGesture } from '../mapGestures'
+import { createSpaceCamera, scaleCameraPan, stopCamera } from '../spaceCamera'
+import { PlanetMapControls, type MapAction } from './PlanetMapControls'
+import { globeCoordinate, globePoint, globeRayHit } from './planetProjection'
+import { fixtureKinds, type PlanetMapProps } from './planetary'
+
+export default function PlanetMap3d(props: PlanetMapProps) {
+  const host = useRef<HTMLDivElement>(null)
+  const current = useRef(props)
+  const sync = useRef(() => {})
+  const action = useRef<(action: MapAction) => void>(() => {})
+  const [error, setError] = useState(false)
+  const { datum } = props
+
+  useEffect(() => {
+    current.current = props
+    sync.current()
+  }, [props])
+
+  useEffect(() => {
+    const element = host.current!
+    const canvas = document.createElement('canvas')
+    canvas.setAttribute('aria-label', '3D planetary reference globe')
+    element.appendChild(canvas)
+    const listeners = new AbortController()
+    const { signal } = listeners
+    let engine: Engine | undefined
+    let observer: ResizeObserver | undefined
+    try {
+      engine = new Engine(canvas, true, { preserveDrawingBuffer: false })
+      const renderer = engine
+      renderer.setHardwareScalingLevel(1)
+      const scene = new Scene(renderer)
+      scene.useRightHandedSystem = true
+      scene.clearColor = new Color4(0.039, 0.078, 0.114, 1)
+      const gesture = new MapGesture()
+      const camera = createSpaceCamera(scene, gesture)
+      camera.lowerRadiusLimit = 1.12
+      camera.upperRadiusLimit = 24
+      camera.minZ = 0.003
+      camera.maxZ = 64
+      const reset = () => {
+        const aspect = Math.max(0.35, element.clientWidth / Math.max(1, element.clientHeight))
+        const radius = 3.4 * Math.max(1, 0.9 / aspect)
+        camera.setTarget(Vector3.Zero())
+        camera.setPosition(new Vector3(radius, 0, 0))
+      }
+      reset()
+
+      const material = (name: string, color: number) => {
+        const item = new StandardMaterial(name, scene)
+        item.disableLighting = true
+        item.emissiveColor = Color3.FromInts(color >> 16, (color >> 8) & 255, color & 255)
+        return item
+      }
+      const polarRatio = datum.polarRadiusKm / datum.equatorialRadiusKm
+      const globe = MeshBuilder.CreateSphere('reference-ellipsoid', { diameter: 2, segments: 64 }, scene)
+      globe.scaling.z = polarRatio
+      globe.material = material('reference-surface', 0x193546)
+      globe.isPickable = false
+
+      const gridLines: Vector3[][] = []
+      const gridPoint = (latitudeDegrees: number, longitudeDegrees: number) => {
+        const point = globePoint({ latitudeDegrees, longitudeDegrees }, polarRatio, 0.002)
+        return new Vector3(point.x, point.y, point.z)
+      }
+      for (let latitude = -60; latitude <= 60; latitude += 30)
+        gridLines.push(Array.from({ length: 73 }, (_, i) => gridPoint(latitude, i * 5 - 180)))
+      for (let longitude = -180; longitude < 180; longitude += 30)
+        gridLines.push(Array.from({ length: 37 }, (_, i) => gridPoint(i * 5 - 90, longitude)))
+      const grid = MeshBuilder.CreateLineSystem('coordinate-grid', { lines: gridLines, useVertexAlpha: false }, scene)
+      grid.isPickable = false
+      grid.color = Color3.FromHexString('#587e93')
+
+      const markers = new Map<string, Mesh>()
+      const materials = new Map(fixtureKinds.map((fixture) => [fixture.kind, material(fixture.kind, fixture.color)]))
+      const highlight = material('selected-fixture', 0xe6f9ff)
+      const target = MeshBuilder.CreateSphere('picked-coordinate', { diameter: 0.042, segments: 8 }, scene)
+      target.material = material('picked-coordinate', 0xf0f6fa)
+      target.isPickable = false
+      const syncMarkers = () => {
+        const { entities, selectedId, target: point } = current.current
+        const ids = new Set(entities.map((entity) => entity.id))
+        for (const [id, marker] of markers) {
+          if (!ids.has(id)) { marker.dispose(); markers.delete(id) }
+        }
+        for (const entity of entities) {
+          let marker = markers.get(entity.id)
+          if (!marker) {
+            if (entity.kind === 'installation') marker = MeshBuilder.CreateBox(entity.id, { size: 0.065 }, scene)
+            else if (entity.kind === 'atmosphericVehicle')
+              marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 0, size: 0.048 }, scene)
+            else marker = MeshBuilder.CreateSphere(entity.id, { diameter: 0.07, segments: 8 }, scene)
+            marker.metadata = { entityId: entity.id }
+            markers.set(entity.id, marker)
+          }
+          const selected = selectedId === entity.id
+          marker.material = selected ? highlight : materials.get(entity.kind) ?? highlight
+          marker.scaling.setAll(selected ? 1.25 : 1)
+          const { x, y, z } = entity.bodyFixedState.positionKm
+          // Lift enlarged markers by a display-only offset so they are clear of the grid.
+          const scale = 1 / datum.equatorialRadiusKm + 0.04 / Math.hypot(x, y, z)
+          marker.position.set(x * scale, y * scale, z * scale)
+        }
+        target.setEnabled(!!point)
+        if (point) {
+          const position = globePoint(point, polarRatio, 0.009)
+          target.position.set(position.x, position.y, position.z)
+        }
+      }
+      sync.current = syncMarkers
+      syncMarkers()
+
+      const down = (event: PointerEvent) => {
+        if (event.button > 2) return
+        gesture.down(event.pointerId, event.clientX, event.clientY)
+        stopCamera(camera)
+      }
+      const move = (event: PointerEvent) => {
+        gesture.move(event.pointerId, event.clientX, event.clientY)
+        scaleCameraPan(camera, element.clientHeight)
+      }
+      const up = (event: PointerEvent) => {
+        if (gesture.up(event.pointerId, event.clientX, event.clientY) && event.button === 0) {
+          const bounds = canvas.getBoundingClientRect()
+          const ray = scene.createPickingRay(event.clientX - bounds.left, event.clientY - bounds.top, Matrix.Identity(), camera)
+          const hit = globeRayHit(ray.origin, ray.direction, polarRatio)
+          const { choosingPoint, onSelect, onPoint } = current.current
+          if (!choosingPoint) {
+            const marker = scene.pickWithRay(ray, (mesh) => !!mesh.metadata?.entityId)
+            if (marker?.hit && (!hit || marker.distance <= hit.distance)) {
+              onSelect(marker.pickedMesh!.metadata.entityId)
+              return
+            }
+          }
+          if (hit) onPoint(globeCoordinate(hit.point, polarRatio))
+        }
+        if (gesture.multiTouch) stopCamera(camera)
+      }
+      const cancel = () => { gesture.cancel(); stopCamera(camera) }
+      canvas.addEventListener('pointerdown', down, { capture: true, signal })
+      canvas.addEventListener('pointermove', move, { capture: true, signal })
+      canvas.addEventListener('pointerup', up, { capture: true, signal })
+      canvas.addEventListener('pointercancel', cancel, { capture: true, signal })
+      canvas.addEventListener('lostpointercapture', (event) => {
+        if (gesture.pointers.has(event.pointerId)) cancel()
+      }, { signal })
+      canvas.addEventListener('contextmenu', (event) => event.preventDefault(), { signal })
+      let contextLost = false
+      canvas.addEventListener('webglcontextlost', (event) => {
+        event.preventDefault()
+        contextLost = true
+        renderer.stopRenderLoop()
+        setError(true)
+      }, { signal })
+      window.addEventListener('blur', cancel, { signal })
+      camera.attachControl(canvas, false)
+      action.current = (control) => {
+        stopCamera(camera)
+        if (control === 'reset') reset()
+        else camera.radius = Math.max(1.12, Math.min(24, camera.radius * (control === 'zoomIn' ? 0.75 : 1 / 0.75)))
+      }
+      const renderScene = () => scene.render()
+      const visibility = () => {
+        if (document.hidden) { cancel(); renderer.stopRenderLoop(renderScene) }
+        else if (!contextLost) renderer.runRenderLoop(renderScene)
+      }
+      document.addEventListener('visibilitychange', visibility, { signal })
+      observer = new ResizeObserver(() => renderer.resize())
+      observer.observe(element)
+      visibility()
+    } catch {
+      listeners.abort()
+      observer?.disconnect()
+      engine?.dispose()
+      engine = undefined
+      // The renderer can fail synchronously when a device cannot create a WebGL context.
+      // oxlint-disable-next-line react/set-state-in-effect
+      setError(true)
+    }
+    return () => {
+      sync.current = () => {}
+      action.current = () => {}
+      listeners.abort()
+      observer?.disconnect()
+      engine?.dispose()
+      canvas.remove()
+    }
+  }, [datum])
+
+  return (
+    <>
+      <div className="map-canvas" ref={host} />
+      {error ? <p className="map-error" role="alert">3D display unavailable. Use the coordinate form or switch to 2D.</p>
+        : <PlanetMapControls action={(control) => action.current(control)} />}
+    </>
+  )
+}

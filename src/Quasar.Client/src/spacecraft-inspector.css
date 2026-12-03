@@ -269,8 +269,7 @@
   background: var(--inspector-mint);
 }
 
-.spacecraft-mass-labels,
-.spacecraft-timeline-labels {
+.spacecraft-mass-labels {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -288,10 +287,6 @@
   padding: 6px 8px;
   border: 1px solid var(--inspector-border);
   border-radius: 4px;
-}
-
-.spacecraft-timeline-labels > li::marker {
-  content: '';
 }
 
 .spacecraft-mass-labels > span::before {

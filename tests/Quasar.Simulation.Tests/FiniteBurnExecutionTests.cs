@@ -30,6 +30,7 @@ public sealed class FiniteBurnExecutionTests
             Assert.Equal(eventKind, world.LastEventKind);
             Assert.Equal("Coasting", world.Snapshot().Ship.Status);
             Assert.Null(world.Snapshot().Ship.BurnEndTicks);
+            Assert.False(Pathfinder(world).MapThrusting);
             Assert.Equal(endState, world.ShipStateAt(endTicks));
             Assert.Equal(future, world.ShipStateAt(endTicks + TimeSpan.TicksPerMinute));
             var fuel = world.Snapshot().Ship.Propulsion!.AvailablePropellantKg;
@@ -48,21 +49,36 @@ public sealed class FiniteBurnExecutionTests
     {
         var lab = SystemLab.CreateChemicalFixture();
         var oldPreview = lab.PreviewTravel("planet-earth", 21_600, 100);
+        var coasting = Pathfinder(lab);
+        Assert.False(coasting.MapThrusting);
+        var forward = Assert.IsType<Position3>(coasting.MapHeading);
+        Assert.Equal(1, forward.DistanceTo(default), 12);
+
         lab.StartBurn("retrograde", 30);
+        var burning = Pathfinder(lab);
+        var reverse = Assert.IsType<Position3>(burning.MapHeading);
+        Assert.True(burning.MapThrusting);
+        Assert.InRange(reverse.DistanceTo(new(-forward.X, -forward.Y, -forward.Z)), 0, 1e-12);
         Assert.Throws<InvalidOperationException>(() => lab.CommitTravel(oldPreview));
         Assert.Throws<InvalidOperationException>(() => lab.PreviewTravel("planet-earth"));
         Assert.False(lab.Advance(TimeSpan.FromSeconds(5)));
+        Assert.Equal(reverse, Pathfinder(lab).MapHeading);
+        Assert.Equal(reverse, Pathfinder(Restore(lab)).MapHeading);
         var atCutoff = lab.ShipStateAt(lab.ElapsedTicks);
         var fuel = lab.Snapshot().Ship.Propulsion!.AvailablePropellantKg;
         lab.CutThrust();
+        Assert.False(Pathfinder(lab).MapThrusting);
         Assert.Equal(atCutoff, lab.ShipStateAt(lab.ElapsedTicks));
         Assert.False(lab.Advance(TimeSpan.FromSeconds(30)));
         Assert.Equal(fuel, lab.Snapshot().Ship.Propulsion!.AvailablePropellantKg);
         Assert.Equal("burn-cutoff", lab.LastEventKind);
         lab.CommitTravel(lab.PreviewTravel("planet-earth", 21_600, 100));
+        Assert.False(Pathfinder(lab).MapThrusting);
         Assert.Throws<InvalidOperationException>(() => lab.StartBurn("prograde", 30));
         Assert.Equal("Underway", Restore(lab).Snapshot().Ship.Status);
     }
+
+    private static LabObject Pathfinder(SystemLab lab) => lab.Snapshot().Objects.Single(body => body.Id == SystemLab.ShipId);
 
     [Fact]
     public void CheckpointRejectsContradictoryBurnDataAndReadsVersionThree()
@@ -72,9 +88,8 @@ public sealed class FiniteBurnExecutionTests
         Assert.Equal(coast.Simulation.Spacecraft[0].Propulsion,
             SystemLab.RestoreState(coast with
             {
-                Simulation = coast.Simulation with
+                Simulation = coast.Simulation.ForLegacyCheckpoint(3) with
                 {
-                    FormatVersion = 3,
                     Spacecraft = [coast.Simulation.Spacecraft[0] with
                     {
                         FreeCoast = coast.Simulation.Spacecraft[0].FreeCoast! with { AutomaticPrimary = false }
@@ -90,7 +105,7 @@ public sealed class FiniteBurnExecutionTests
         var wrongFuel = ship.Propulsion! with { Tank = ship.Propulsion.Tank with { QuantityKg = 10_000 } };
         foreach (var invalid in new[]
         {
-            simulation with { FormatVersion = 3 },
+            simulation.ForLegacyCheckpoint(3),
             simulation with { Spacecraft = [ship with { Propulsion = wrongFuel }] },
             simulation with { Spacecraft = [ship with { FreeCoast = coast.Simulation.Spacecraft[0].FreeCoast }] },
             simulation with { Spacecraft = [ship with { ActiveBurn = ship.ActiveBurn! with { StartTicks = 1 } }] },

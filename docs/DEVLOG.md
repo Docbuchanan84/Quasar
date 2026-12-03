@@ -1,5 +1,50 @@
 # Development log
 
+## 2026-12-03 — Planets 0.1
+
+- Extended the existing Sol catalogue with sourced physical definitions for
+  38 natural bodies. All eight planets have reference geometry, rotation, and
+  selected environmental facts. The additional data leaves the existing
+  flight radius, gravity parameters, orbital elements, and system snapshot intact.
+- Earth and Mars have a shared 2D and 3D workspace for a stationary
+  installation, a ground vehicle, and an atmospheric vehicle. The fixtures use
+  the campaign clock and report both body-relative and inertial state.
+- Checkpoint v13 preserves physical definitions and active fixture orders.
+  Stock Sol saves in v1–12 can load with the new metadata and their original
+  motion. A verified pre-upgrade copy is needed to roll back to a v12 binary.
+- This release includes the previously hosted ship-heading, inspector, and
+  committed-flight-plan changes reviewed in #61–63. See the [planetary guide](PLANETS.md)
+  for controls, source conventions, and compatibility, and
+  [issue #64](https://github.com/Docbuchanan84/Quasar/issues/64) for verification
+  and deployment evidence.
+
+## 2026-12-02 — Flight plans for all spacecraft
+
+- The shared ship inspector reads the selected ship's committed timeline.
+  Powered courses show burns and coasts, while sail courses show feathered
+  coasts, scheduled trims and the flyby.
+- The snapshot exposes exact phase boundaries and propulsion-specific details
+  from active flight state. Arrival, cancellation and reload follow the current
+  committed course.
+
+## 2026-12-02 — Ship inspector readouts and flight plan
+
+- Distance to arrival follows the scale of the transfer, using metres,
+  kilometres or AU. Ship telemetry shows readable display precision.
+  Full-precision navigation and equipment values stay available on demand.
+- The committed flight plan has a to-scale overview and a swipeable row of
+  phase durations. Its view follows the current point, lets a drag inspect
+  any phase, and returns to the current point on release.
+
+## 2026-12-02 — Spacecraft facing and rocket exhaust
+
+- Both system maps use the commanded thrust direction for the ship marker during
+  a manual or scheduled rocket burn. At other times the marker follows
+  system-relative velocity.
+- Active rocket thrust shows a blue plume behind the ship, including while time
+  is paused mid-burn. The plume clears at cutoff. Sail trim and legacy impulse
+  orders have no rocket exhaust.
+
 ## 2026-12-02 — Spacecraft Inspector V2
 
 - Moved mission, orders and live telemetry to the top of the existing spacecraft

@@ -526,33 +526,34 @@ footer {
   margin-bottom: 12px;
   font-size: 12px;
 }
-.surface-inset {
-  position: relative;
-  height: 165px;
-  margin-top: 15px;
-  border: 1px solid #3b5762;
-  background:
-    repeating-linear-gradient(0deg, transparent 0 31px, #a4cbd51a 31px 32px),
-    repeating-linear-gradient(90deg, transparent 0 31px, #a4cbd51a 31px 32px),
-    radial-gradient(ellipse at 65% 30%, #557466 0 18%, transparent 19%),
-    radial-gradient(ellipse at 30% 70%, #425e50 0 30%, transparent 31%),
-    linear-gradient(135deg, #243c46, #182f3d);
+.planet-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid #4c937c;
+  border-radius: 4px;
+  color: #9cf0ca;
+  text-decoration: none;
 }
-.surface-marker {
-  position: absolute;
-  left: 45%;
-  top: 45%;
-  font-size: 26px;
-  color: #efc46b;
+.planet-link:hover, .planet-link:focus-visible {
+  background: #193c3b;
 }
-.surface-caption {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  font:
-    9px ui-monospace,
-    monospace;
-  color: #b8d4d8;
+.celestial-details .planet-link {
+  margin-top: 14px;
+}
+.celestial-details dd {
+  max-width: 63%;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.fact-source {
+  display: grid;
+  gap: 3px;
+  margin-top: 4px;
+}
+.fact-source a {
+  color: #a1cbdf;
 }
 @media (max-width: 800px) {
   main {

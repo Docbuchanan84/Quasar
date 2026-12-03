@@ -9,6 +9,12 @@ public sealed record LabObject(string Id, string Name, string Kind, Position3 Po
     public NavigationOptions? Navigation { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ShipStatus? ShipStatus { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Position3? MapHeading { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? MapThrusting { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CommittedFlightPlan? FlightPlan { get; init; }
 }
 public sealed record LabEvent(long Sequence,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks, string Kind, string ObjectId, string Message)
@@ -134,13 +140,24 @@ public sealed partial class SystemLab
         var ship = movement.View(ShipId);
         if (display is null && movement.CommittedPlan(ShipId) is { } plan) display = Present(plan);
         return new(ElapsedTicks,
-            [.. bodies, new LabObject(ShipId, "Pathfinder", "spacecraft", ship.State.PositionKm, null, ship.State.VelocityKmPerSecond)
-                { Navigation = movement.NavigationOf(ShipId) },
-                .. SailObjects(), .. SurveyorObjects()],
+            [.. bodies, SpacecraftObject(ShipId, "Pathfinder", ship.State), .. SailObjects(), .. SurveyorObjects()],
             PoweredShipStatus(ship), [.. events],
             display is null ? null : display with { Points = [.. display.Points], BurnSchedule = display.BurnSchedule?.ToArray() },
             PrimaryId == SolarSystem.Sun ? SolarSystem.Epoch : null,
             movement.ContainsSpacecraft(SailcraftId) ? movement.SailView(SailcraftId) : null, CanLaunchSailcraft, CanLaunchSurveyor);
+    }
+
+    private LabObject SpacecraftObject(string id, string name, CelestialState state, ShipStatus? shipStatus = null)
+    {
+        var (heading, thrusting) = movement.MapPose(id, state.VelocityKmPerSecond);
+        return new(id, name, "spacecraft", state.PositionKm, null, state.VelocityKmPerSecond)
+        {
+            Navigation = movement.NavigationOf(id),
+            ShipStatus = shipStatus,
+            MapHeading = heading,
+            MapThrusting = thrusting,
+            FlightPlan = movement.FlightPlanOf(id)
+        };
     }
 
     public TrajectoryPlan PreviewTravel(string destinationId, int flightSeconds = 21600, double? maneuverBudget = null)

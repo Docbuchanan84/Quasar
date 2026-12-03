@@ -28,6 +28,19 @@ export type Trajectory = {
     velocityKmPerSecond: Position
   }[]
 }
+export type CommittedFlightPlan = {
+  startTicks: string
+  arrivalTicks: string
+  arrivalKind: string
+  phases: {
+    kind: string
+    startTicks: string
+    endTicks: string
+    angleDegrees?: number
+  }[]
+  propellantAtArrivalKg?: number
+}
+
 export type LabObject = {
   id: string
   name: string
@@ -36,6 +49,9 @@ export type LabObject = {
   velocityKmPerSecond: Position | null
   parentId: string | null
   radiusKm?: number
+  flightPlan?: CommittedFlightPlan
+  mapHeading?: Position | null
+  mapThrusting?: boolean
   shipStatus?: ShipStatus
   navigation?: {
     arrivalKinds: ArrivalKind[]
