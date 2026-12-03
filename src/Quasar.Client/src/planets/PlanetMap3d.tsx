@@ -4,6 +4,8 @@ import { Scene } from '@babylonjs/core/scene'
 import { Color3, Color4, Matrix, Vector3 } from '@babylonjs/core/Maths/math'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
+import { Texture } from '@babylonjs/core/Materials/Textures/texture'
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer'
 import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import '@babylonjs/core/Culling/ray'
 import { MapGesture } from '../mapGestures'
@@ -18,7 +20,7 @@ export default function PlanetMap3d(props: PlanetMapProps) {
   const sync = useRef(() => {})
   const action = useRef<(action: MapAction) => void>(() => {})
   const [error, setError] = useState(false)
-  const { datum } = props
+  const { datum, textureUrl } = props
 
   useEffect(() => {
     current.current = props
@@ -63,9 +65,31 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       }
       const polarRatio = datum.polarRadiusKm / datum.equatorialRadiusKm
       const globe = MeshBuilder.CreateSphere('reference-ellipsoid', { diameter: 2, segments: 64 }, scene)
+      // Turn Babylon's Y-up sphere so its texture seam is at ±180° longitude and north is +Z.
+      globe.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2).multiply(Matrix.RotationZ(Math.PI)))
       globe.scaling.z = polarRatio
-      globe.material = material('reference-surface', 0x193546)
+      const uv = globe.getVerticesData(VertexBuffer.UVKind)!
+      for (let i = 1; i < uv.length; i += 2) {
+        // Stretching the sphere changes the relationship between mesh latitude and geodetic latitude.
+        const colatitude = uv[i] * Math.PI
+        uv[i] = Math.atan2(polarRatio * Math.sin(colatitude), Math.cos(colatitude)) / Math.PI
+      }
+      globe.setVerticesData(VertexBuffer.UVKind, uv)
+      const surface = material('reference-surface', 0x193546)
+      globe.material = surface
       globe.isPickable = false
+      if (textureUrl) {
+        const texture = new Texture(textureUrl, scene, {
+          invertY: false,
+          onLoad: () => {
+            if (signal.aborted) return
+            surface.emissiveColor = Color3.Black()
+            surface.emissiveTexture = texture
+          },
+          onError: () => texture.dispose(),
+        })
+        texture.wrapV = Texture.CLAMP_ADDRESSMODE
+      }
 
       const gridLines: Vector3[][] = []
       const gridPoint = (latitudeDegrees: number, longitudeDegrees: number) => {
@@ -194,7 +218,7 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       engine?.dispose()
       canvas.remove()
     }
-  }, [datum])
+  }, [datum, textureUrl])
 
   return (
     <>

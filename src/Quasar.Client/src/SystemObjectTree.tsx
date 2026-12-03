@@ -100,7 +100,7 @@ export default function SystemObjectTree({ objects, selectedId, onSelect }: {
                 aria-pressed={selectedId === id}
                 onClick={() => onSelect(id)}
               >
-                <span style={{ color: objectColor(object.kind) }} aria-hidden="true">
+                <span style={{ color: objectColor(object) }} aria-hidden="true">
                   {object.kind === 'star' ? '☉' : object.kind === 'planet' ? '●' : '◆'}
                 </span>
                 {label}

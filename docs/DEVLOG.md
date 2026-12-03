@@ -1,5 +1,14 @@
 # Development log
 
+## 2026-12-03 — Planet imagery and system-map colors
+
+- The Earth and Mars workspaces load body-specific imagery in the 2D map and
+  3D globe. The imagery follows the same east-positive longitude and north-up
+  latitude conventions as the coordinate grid.
+- Both system maps and the object list show the eight planets with individual
+  colors drawn from their visible appearance. See the [planetary guide](PLANETS.md#map-imagery-and-system-colors)
+  for texture attribution and palette sources.
+
 ## 2026-12-03 — Planets 0.1
 
 - Extended the existing Sol catalogue with sourced physical definitions for

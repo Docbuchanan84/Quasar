@@ -70,6 +70,7 @@ export type MapDatum = BodyShape & {
 
 export type PlanetMapProps = {
   datum: MapDatum
+  textureUrl?: string
   entities: PlanetaryEntity[]
   selectedId: string
   target: Coordinate | null

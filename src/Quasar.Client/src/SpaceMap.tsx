@@ -190,7 +190,7 @@ export default function SpaceMap(props: MapProps) {
                 )
           const material = new StandardMaterial(`${object.id}-symbol`, scene)
           material.emissiveColor = Color3.FromHexString(
-            objectColor(object.kind),
+            objectColor(object),
           )
           material.disableLighting = true
           mesh.material = material
@@ -222,7 +222,7 @@ export default function SpaceMap(props: MapProps) {
           const label = document.createElement('span')
           label.className = 'space-label'
           label.textContent = object.name
-          label.style.color = objectColor(object.kind)
+          label.style.color = objectColor(object)
           label.setAttribute('aria-hidden', 'true')
           element.appendChild(label)
           labels.set(object.id, label)
