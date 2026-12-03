@@ -1,5 +1,14 @@
 # Development log
 
+## 2026-12-02 — Ship inspector readouts and flight plan
+
+- Distance to arrival follows the scale of the transfer, using metres,
+  kilometres or AU. Ship telemetry shows readable display precision.
+  Full-precision navigation and equipment values stay available on demand.
+- The committed flight plan has a to-scale overview and a swipeable row of
+  phase durations. Its view follows the current point, lets a drag inspect
+  any phase, and returns to the current point on release.
+
 ## 2026-12-02 — Spacecraft facing and rocket exhaust
 
 - Both system maps use the commanded thrust direction for the ship marker during

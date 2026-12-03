@@ -2,18 +2,24 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { formatTime, sailcraftId, type ArrivalKind, type LabObject, type SailPreview, type SailStatus, type ShipStatus, type Snapshot } from './lab'
 import SailPanel from './SailPanel'
 import SpacecraftTimeline from './SpacecraftTimeline'
+import { formatArrivalDistance, formatExactReadout, formatMassFraction, formatReadout } from './inspectorTelemetry'
 import './spacecraft-inspector.css'
 
-const astronomicalUnitKm = 149_597_870.7
 const pathfinderId = 'ship-pathfinder'
 
 type Command = (operation: string, fields?: Record<string, unknown>) => Promise<boolean>
 type Readout = [label: string, value: string]
+type NumericReadout = [label: string, value: number, unit: string, decimals: number, display?: [scale: number, unit: string]]
 type Propulsion = NonNullable<ShipStatus['propulsion']>
 
-function formatValue(value: number, unit: string, digits = 17) {
-  if (!Number.isFinite(value)) return 'Unavailable'
-  return `${value.toLocaleString(undefined, { maximumSignificantDigits: digits })} ${unit}`
+function readableReadout([label, value, unit, decimals, display]: NumericReadout): Readout {
+  return [label, display ? formatReadout(value * display[0], display[1], decimals) : formatReadout(value, unit, decimals)]
+}
+
+function exactReadouts(metrics: NumericReadout[]): Readout[] {
+  return metrics
+    .filter(([, value, , decimals, display]) => Number.isFinite(value) && (display || Number(value.toFixed(decimals)) !== value))
+    .map(([label, value, unit]) => [label, formatExactReadout(value, unit)])
 }
 
 function Readouts({ rows, telemetry = false }: { rows: Readout[]; telemetry?: boolean }) {
@@ -35,7 +41,7 @@ function MassBar({ propulsion, resource }: { propulsion: Propulsion; resource: s
   const dryFraction = dryMassKg / wetMassKg
   const propellantFraction = availablePropellantKg / wetMassKg
   const label = (name: string, mass: number, fraction: number) =>
-    `${name} ${formatValue(mass, 'kg')} (${fraction.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 2 })})`
+    `${name} ${formatReadout(mass, 'kg', 2)} (${formatMassFraction(fraction)})`
 
   return (
     <section className="spacecraft-mass" aria-label="Dry mass and remaining propellant">
@@ -109,17 +115,41 @@ function ManualEngine({ shipId, powered, disabledReason, plotting, onCommand }: 
   )
 }
 
-function sailReadouts(sail: SailStatus, objectName: (id: string) => string): Readout[] {
-  const rows: Readout[] = [
-    ['Gravity primary', objectName(sail.primaryBodyId)],
-    ['Distance from Sun', formatValue(sail.solarDistanceAu, 'AU', 5)],
-    ['Ship mass', formatValue(sail.massKg, 'kg')],
-    ['Sail area', formatValue(sail.areaSquareMeters, 'm²')],
-    ['Face-on sunlight acceleration', formatValue(sail.faceOnAccelerationMPerSecond2 * 1000, 'mm/s²', 5)],
+function sailMetrics(sail: SailStatus) {
+  const solarDistance: NumericReadout = ['Distance from Sun', sail.solarDistanceAu, 'AU', 3]
+  const equipment: NumericReadout[] = [
+    ['Ship mass', sail.massKg, 'kg', 2],
+    ['Sail area', sail.areaSquareMeters, 'm²', 1],
+    ['Face-on sunlight acceleration', sail.faceOnAccelerationMPerSecond2, 'm/s²', 3, [1_000, 'mm/s²']],
   ]
-  if (sail.angleDegrees != null) rows.push(['Current sail angle', formatValue(sail.angleDegrees, '°')])
-  if (sail.trimEndTicks) rows.push(['Automatic feather', formatTime(sail.trimEndTicks)])
-  return rows
+  const trim: NumericReadout[] = sail.angleDegrees == null ? [] : [['Current sail angle', sail.angleDegrees, '°', 2]]
+  return { solarDistance, equipment, trim }
+}
+
+function rocketMetrics(propulsion: Propulsion, electric: ShipStatus['electricDrive'], resource: string) {
+  const propellant: NumericReadout = [`Available ${resource.toLowerCase()}`, propulsion.availablePropellantKg, 'kg', 2]
+  const acceleration: NumericReadout = [
+    electric ? 'Initial full-power acceleration' : 'Initial thrust acceleration',
+    propulsion.initialAccelerationMPerSecond2, 'm/s²', 3,
+  ]
+  const deltaV: NumericReadout = [
+    'Theoretical impulsive delta-v', propulsion.theoreticalDeltaVMPerSecond, 'm/s', 2, [0.001, 'km/s'],
+  ]
+  const electrical: NumericReadout[] = electric ? [
+    ['Electrical power to thruster', electric.electricalPowerMw, 'MW', 2],
+    ['Thrust at full power', electric.thrustN, 'N', 1],
+    ['Exhaust speed', electric.exhaustVelocityMPerSecond, 'm/s', 2, [0.001, 'km/s']],
+  ] : []
+  const equipment: NumericReadout[] = [
+    ...electrical,
+    ['Dry mass', propulsion.dryMassKg, 'kg', 2],
+    ['Wet mass', propulsion.wetMassKg, 'kg', 2],
+    propellant,
+    ['Rated mass flow', propulsion.ratedMassFlowKgPerSecond, 'kg/s', 3, electric ? [1_000, 'g/s'] : undefined],
+    acceleration,
+    deltaV,
+  ]
+  return { summary: [deltaV, propellant, acceleration], equipment }
 }
 
 function arrivalLabel(kind: string | null | undefined) {
@@ -152,7 +182,8 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
   const propulsion = powered?.propulsion
   const electric = powered?.electricDrive
   const resource = electric ? 'Argon' : 'Propellant'
-  const accelerationLabel = electric ? 'Initial full-power acceleration' : 'Initial thrust acceleration'
+  const rocket = propulsion ? rocketMetrics(propulsion, electric, resource) : null
+  const sailing = sail ? sailMetrics(sail) : null
   const navigation = ship.navigation
   const findName = (id: string) => world.objects.find((object) => object.id === id)?.name ?? id
   const propulsionLabel = sail ? 'Solar sail' : electric ? 'Fission-electric' : propulsion ? 'Rocket propulsion' : 'Propulsion unavailable'
@@ -164,7 +195,9 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
   const arrivalTicks = sail?.arrivalTicks ?? powered?.arrivalTicks
   const hasCourse = navigation?.hasCourse ?? !!destinationId
   const arrival = sail ? 'flyby' : powered?.arrivalKind ?? (isPathfinder && !navigation && hasCourse ? 'body-center' : null)
-  const distance = hasCourse && powered ? powered.remainingDistanceKm : null
+  const remainingDistance = powered?.remainingDistanceKm
+  const distance = hasCourse && remainingDistance !== undefined && Number.isFinite(remainingDistance) && remainingDistance >= 0
+    ? remainingDistance : null
   const blocked = !online ? 'Waiting for the game host.' : pending ? 'An order is in progress.'
     : running ? 'Stop time processing to issue this order.' : ''
   const plotReason = blocked || (plotting ? 'A course is already being plotted.'
@@ -178,21 +211,33 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
   const developerReason = blocked || (powered?.status !== 'Coasting' ? 'The ship must be coasting freely.' : '')
   const manualSailReason = blocked || (plotting ? 'Close the course planner to use the manual sail.' : '')
   const speed = sail?.speedKmPerSecond ?? powered?.speedKmPerSecond
-  const telemetry: Readout[] = speed === undefined ? [] : [['Speed', formatValue(speed, 'km/s', 6)]]
-  if (sail) {
-    telemetry.push(...sailReadouts(sail, findName))
+  const speedMetrics: NumericReadout[] = speed === undefined ? [] : [['Speed', speed, 'km/s', 3]]
+  const coordinateMetrics = (['x', 'y', 'z'] as const).map((axis) => ({
+    axis,
+    readout: [`${axis.toUpperCase()} coordinate`, ship.position[axis], 'km', 3] satisfies NumericReadout,
+  }))
+  const distanceMetric: NumericReadout | null = distance === null ? null : ['Distance to arrival', distance, 'km', 3]
+  const telemetry = speedMetrics.map(readableReadout)
+  if (sail && sailing) {
+    telemetry.push(
+      ['Gravity primary', findName(sail.primaryBodyId)],
+      readableReadout(sailing.solarDistance),
+      ...sailing.equipment.map(readableReadout),
+      ...sailing.trim.map(readableReadout),
+    )
+    if (sail.trimEndTicks) telemetry.push(['Automatic feather', formatTime(sail.trimEndTicks)])
   } else {
-    if (distance !== null && Number.isFinite(distance) && distance >= 0) {
-      telemetry.push(['Distance to arrival', formatValue(distance / astronomicalUnitKm, 'AU', 5)])
-    }
-    if (propulsion) {
-      telemetry.push(
-        ['Theoretical impulsive delta-v', formatValue(propulsion.theoreticalDeltaVMPerSecond / 1000, 'km/s', 5)],
-        [`Available ${resource.toLowerCase()}`, formatValue(propulsion.availablePropellantKg, 'kg', 6)],
-        [accelerationLabel, formatValue(propulsion.initialAccelerationMPerSecond2, 'm/s²', 5)],
-      )
-    }
+    if (distance !== null) telemetry.push(['Distance to arrival', formatArrivalDistance(distance)])
+    if (rocket) telemetry.push(...rocket.summary.map(readableReadout))
   }
+
+  const exactTelemetry = exactReadouts([
+    ...coordinateMetrics.map(({ readout }) => readout),
+    ...speedMetrics,
+    ...(distanceMetric ? [distanceMetric] : []),
+    ...(sailing ? [sailing.solarDistance, ...sailing.equipment, ...sailing.trim] : []),
+    ...(rocket?.equipment ?? []),
+  ])
 
   return (
     <details className="spacecraft-inspector" open={open} onToggle={(event) => {
@@ -234,23 +279,8 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
           <details className="spacecraft-section">
             <summary>Propulsion</summary>
             <div className="spacecraft-section-body">
-              {propulsion ? <Readouts rows={[
-                ...(electric ? [
-                  ['Electrical power to thruster', formatValue(electric.electricalPowerMw, 'MW')],
-                  ['Thrust at full power', formatValue(electric.thrustN, 'N')],
-                  ['Exhaust speed', formatValue(electric.exhaustVelocityMPerSecond / 1000, 'km/s')],
-                ] satisfies Readout[] : []),
-                ['Dry mass', formatValue(propulsion.dryMassKg, 'kg')],
-                ['Wet mass', formatValue(propulsion.wetMassKg, 'kg')],
-                [`Available ${resource.toLowerCase()}`, formatValue(propulsion.availablePropellantKg, 'kg')],
-                ['Rated mass flow', formatValue(propulsion.ratedMassFlowKgPerSecond, 'kg/s')],
-                [accelerationLabel, formatValue(propulsion.initialAccelerationMPerSecond2, 'm/s²')],
-                ['Theoretical impulsive delta-v', formatValue(propulsion.theoreticalDeltaVMPerSecond / 1000, 'km/s')],
-              ]} /> : sail ? <>
-                <Readouts rows={[
-                  ['Face-on sunlight acceleration', formatValue(sail.faceOnAccelerationMPerSecond2 * 1000, 'mm/s²')],
-                  ['Sail area', formatValue(sail.areaSquareMeters, 'm²')],
-                ]} />
+              {rocket ? <Readouts rows={rocket.equipment.map(readableReadout)} /> : sailing ? <>
+                <Readouts rows={sailing.equipment.map(readableReadout)} />
                 <p className="muted">Sunlight supplies thrust without propellant. Positive tilt adds orbital speed.
                   Negative tilt sheds it. Thrust falls with distance from the Sun.</p>
               </> : <p className="muted">Propulsion not modeled</p>}
@@ -264,14 +294,18 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
           <div className="spacecraft-section-body">
             <dl className="spacecraft-readouts">
               <div><dt>Object ID</dt><dd>{ship.id}</dd></div>
-              {(['x', 'y', 'z'] as const).map((axis) => (
+              {coordinateMetrics.map(({ axis, readout }) => (
                 <div key={axis}><dt>{axis.toUpperCase()}</dt>
-                  <dd data-testid={`position-${axis}`}>{formatValue(ship.position[axis], 'km')}</dd></div>
+                  <dd data-testid={`position-${axis}`}>{readableReadout(readout)[1]}</dd></div>
               ))}
-              {speed !== undefined && <div><dt>Speed</dt><dd>{formatValue(speed, 'km/s')}</dd></div>}
-              {distance !== null && <div><dt>Distance to arrival</dt><dd>{formatValue(distance, 'km')}</dd></div>}
-              {sail && <div><dt>Distance from Sun</dt><dd>{formatValue(sail.solarDistanceAu, 'AU')}</dd></div>}
+              {distanceMetric && <div><dt>{distanceMetric[0]}</dt><dd>{readableReadout(distanceMetric)[1]}</dd></div>}
             </dl>
+            {exactTelemetry.length > 0 && (
+              <details className="spacecraft-section">
+                <summary>Exact telemetry</summary>
+                <div className="spacecraft-section-body"><Readouts rows={exactTelemetry} /></div>
+              </details>
+            )}
           </div>
         </details>
 

@@ -121,6 +121,76 @@ async (page) => {
   await command(order('Feather sail now'), 'feather-sail', 'ship-sundiver')
   await visible(status.filter({ hasText: /sail feathered/i }))
 
+// Exercise an extreme duration ratio without calculating an artificial trajectory in the game.
+  const second = 10_000_000n
+  const day = 86_400n * second
+  const departure = 3500n * day
+  const braking = departure + 400n * day + 38n * second
+  const arrival = braking + 19n * second
+  let displayedDistanceKm = 0.042
+  await page.route('**/api/lab', async (route) => {
+    const response = await route.fetch()
+    const state = await response.json()
+    state.world.elapsedTicks = (departure + 250n * day).toString()
+    state.world.ship.arrivalTicks = arrival.toString()
+    state.world.ship.remainingDistanceKm = displayedDistanceKm
+    Object.assign(state.world.trajectory, {
+      departureTicks: departure.toString(),
+      arrivalTicks: arrival.toString(),
+      travelSeconds: 400 * 86_400 + 57,
+      burnSchedule: [
+        { phase: 'Departure', startTicks: departure.toString(), durationSeconds: 38, propellantKg: 120 },
+        { phase: 'Braking', startTicks: braking.toString(), durationSeconds: 19, propellantKg: 60 },
+      ],
+    })
+    await route.fulfill({ response, json: state })
+  })
+  const distanceValue = inspector.locator('.spacecraft-telemetry div')
+    .filter({ has: page.getByText('Distance to arrival', { exact: true }) }).locator('dd')
+  for (const [distance, unit] of [[0.042, 'm'], [214825.53, 'km'], [120000000, 'AU']]) {
+    displayedDistanceKm = distance
+    await page.reload()
+    await visible(distanceValue)
+    check((await distanceValue.innerText()).match(new RegExp('\\s' + unit + '$')),
+      `Expected ${unit} for ${distance} km`)
+  }
+
+  await checkWidth(320)
+  await checkWidth(430)
+  await checkWidth(402)
+  const rail = timeline.locator('.spacecraft-phase-rail')
+  await visible(rail)
+  check(await rail.locator('.spacecraft-phase-card[aria-current="step"]').getByText('Transfer coast', { exact: true }).isVisible(),
+    'The middle of a long voyage must mark the transfer coast as current')
+  const burnTimes = await rail.locator('time[datetime]').evaluateAll((nodes) => nodes.map((node) => node.dateTime))
+  check(burnTimes.includes('PT38S') && burnTimes.includes('PT19S'),
+    'Both short burns must have readable duration labels on the long voyage')
+  await rail.scrollIntoViewIfNeeded()
+  const readOffset = () => rail.evaluate((element) => element.scrollLeft)
+  const nowOffset = await readOffset()
+  const bounds = await rail.boundingBox()
+  check(bounds && nowOffset > 0, 'The current card must be automatically centered with room to scrub')
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  const x = Math.round(bounds.x + bounds.width * 0.72)
+  const y = Math.round(bounds.y + bounds.height * 0.45)
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 40, y }] })
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - 112, y }] })
+  check(await readOffset() > nowOffset + 30, 'A finger swipe should browse towards the braking burn')
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await page.waitForFunction((offset) =>
+    Math.abs(document.querySelector('.spacecraft-phase-rail').scrollLeft - offset) < 4, nowOffset)
+  await cdp.detach()
+  await rail.press('ArrowRight')
+  check(await readOffset() > nowOffset, 'Keyboard navigation should also browse the next phase')
+  await rail.press('Home')
+  await page.waitForFunction((offset) =>
+    Math.abs(document.querySelector('.spacecraft-phase-rail').scrollLeft - offset) < 4, nowOffset)
+  await timeline.screenshot({ path: 'output/playwright/inspector-long-voyage-phone.png' })
+
+
   check(errors.length === 0, errors.join(', '))
   return 'SPACECRAFT_INSPECTOR_BROWSER_OK'
 }

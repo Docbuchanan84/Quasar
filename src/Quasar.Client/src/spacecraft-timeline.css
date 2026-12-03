@@ -1,0 +1,120 @@
+.spacecraft-inspector .spacecraft-timeline {
+  gap: 7px;
+}
+
+.spacecraft-timeline-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+
+.spacecraft-phase-now {
+  color: var(--inspector-mint);
+  font-weight: 600;
+}
+
+.spacecraft-phase-rail {
+  --phase-width: 8.5rem;
+  --phase-gap: 7px;
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-x: contain;
+  user-select: none;
+  cursor: grab;
+  border-radius: 4px;
+}
+
+.spacecraft-phase-rail:active {
+  cursor: grabbing;
+}
+
+.spacecraft-phase-rail:focus-visible {
+  outline: 2px solid var(--inspector-mint);
+  outline-offset: 1px;
+}
+
+.spacecraft-phase-rail ol {
+  display: flex;
+  gap: var(--phase-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Give both end cards room to center in the viewport. */
+.spacecraft-phase-rail ol::before,
+.spacecraft-phase-rail ol::after {
+  content: '';
+  flex: 0 0 max(0px, calc((100% - var(--phase-width)) / 2 - var(--phase-gap)));
+}
+
+.spacecraft-phase-card {
+  display: grid;
+  align-content: start;
+  grid-template-rows: auto auto 4px;
+  gap: 3px;
+  flex: 0 0 var(--phase-width);
+  padding: 6px 7px;
+  border: 1px solid var(--inspector-border);
+  border-top: 2px solid var(--inspector-track);
+  border-radius: 4px;
+  color: var(--inspector-muted);
+  background: var(--inspector-surface);
+}
+
+.spacecraft-phase-card.powered {
+  border-top-color: var(--inspector-mint);
+}
+
+.spacecraft-phase-card.brake {
+  border-top-color: var(--inspector-brake);
+}
+
+.spacecraft-phase-card[aria-current='step'] {
+  color: #eff7fb;
+  border-inline-color: var(--inspector-mint);
+  border-bottom-color: var(--inspector-mint);
+}
+
+.spacecraft-phase-card time {
+  font-variant-numeric: tabular-nums;
+}
+
+.spacecraft-phase-card progress {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--inspector-track);
+  accent-color: var(--inspector-mint);
+}
+
+.spacecraft-phase-card progress::-webkit-progress-bar {
+  background: var(--inspector-track);
+}
+
+.spacecraft-phase-card progress::-webkit-progress-value {
+  background: var(--inspector-mint);
+}
+
+.spacecraft-phase-card progress::-moz-progress-bar {
+  background: var(--inspector-mint);
+}
+
+.spacecraft-phase-help {
+  color: var(--inspector-muted);
+}
+
+.spacecraft-phase-keyboard-help {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -1,21 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { type SailFlyby, type SailPreview, type SailStatus } from './lab'
+import { formatReadout } from './inspectorTelemetry'
 
 function Encounters({ label, flybys }: { label: string; flybys: SailFlyby[] }) {
   return (
     <div>
       <strong>{label}</strong>
       {flybys.length === 0 && <p>No flyby in this preview.</p>}
-      {flybys.map((flyby, index) => (
-        <p key={`${flyby.bodyId}-${index}`}>
-          {flyby.bodyName} · {flyby.closestAltitudeKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km closest altitude
-          {flyby.solarSpeedChangeKmPerSecond !== null && (
-            <> · {flyby.solarSpeedChangeKmPerSecond.toLocaleString(undefined, {
-              maximumFractionDigits: 2, minimumFractionDigits: 2, signDisplay: 'always',
-            })} km/s solar-relative speed change</>
-          )}
-        </p>
-      ))}
+      {flybys.map((flyby, index) => {
+        const altitude = flyby.closestAltitudeKm
+        const speedChange = flyby.solarSpeedChangeKmPerSecond
+        return (
+          <p key={`${flyby.bodyId}-${index}`}>
+            {flyby.bodyName} · {Math.round(Math.abs(altitude) * 1_000) < 1_000 ? formatReadout(altitude * 1000, 'm', 0)
+              : formatReadout(altitude, 'km', 1)} closest altitude
+            {speedChange !== null && (
+              <> · {formatReadout(speedChange, 'km/s', 2, 'exceptZero')} solar-relative speed change</>
+            )}
+          </p>
+        )
+      })}
     </div>
   )
 }
