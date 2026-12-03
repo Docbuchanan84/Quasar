@@ -13,6 +13,8 @@ public sealed record LabObject(string Id, string Name, string Kind, Position3 Po
     public Position3? MapHeading { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? MapThrusting { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CommittedFlightPlan? FlightPlan { get; init; }
 }
 public sealed record LabEvent(long Sequence,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks, string Kind, string ObjectId, string Message)
@@ -153,7 +155,8 @@ public sealed partial class SystemLab
             Navigation = movement.NavigationOf(id),
             ShipStatus = shipStatus,
             MapHeading = heading,
-            MapThrusting = thrusting
+            MapThrusting = thrusting,
+            FlightPlan = movement.FlightPlanOf(id)
         };
     }
 

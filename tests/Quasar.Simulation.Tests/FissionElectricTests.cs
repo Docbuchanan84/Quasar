@@ -65,6 +65,10 @@ public sealed class FissionElectricTests
         var waiting = lab.Snapshot().Objects.Single(body => body.Id == SystemLab.SurveyorId);
         Assert.Equal(6000, waiting.ShipStatus!.Propulsion!.AvailablePropellantKg);
         Assert.False(waiting.MapThrusting);
+        var schedule = Assert.IsType<CommittedFlightPlan>(waiting.FlightPlan);
+        Assert.Equal(new("initial-coast", start, ignition), schedule.Phases[0]);
+        Assert.Equal("departure-burn", schedule.Phases[1].Kind);
+        Assert.Null(lab.Snapshot().Trajectory);
         AdvanceTo(ignition);
         Assert.True(lab.Snapshot().Objects.Single(body => body.Id == SystemLab.SurveyorId).MapThrusting);
         var arrival = long.Parse(course.ArrivalTicks);

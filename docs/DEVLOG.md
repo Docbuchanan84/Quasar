@@ -1,5 +1,14 @@
 # Development log
 
+## 2026-12-02 — Flight plans for all spacecraft
+
+- The shared ship inspector reads the selected ship's committed timeline.
+  Powered courses show burns and coasts, while sail courses show feathered
+  coasts, scheduled trims and the flyby.
+- The snapshot exposes exact phase boundaries and propulsion-specific details
+  from active flight state. Arrival, cancellation and reload follow the current
+  committed course.
+
 ## 2026-12-02 — Ship inspector readouts and flight plan
 
 - Distance to arrival follows the scale of the transfer, using metres,

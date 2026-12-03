@@ -67,6 +67,10 @@ public sealed class SystemLabTests(ITestOutputHelper output)
         var plan = large.PreviewTravel("planet-nereid");
         Assert.Equal(p, plan.InitialState.PositionKm);
         Assert.True(large.Snapshot().Trajectory!.RequiredDeltaVKmPerSecond > 0);
+        var committed = Assert.IsType<CommittedFlightPlan>(Ship(large.Snapshot()).FlightPlan);
+        Assert.Equal("body-center", committed.ArrivalKind);
+        Assert.Equal(new("coast", 0, committed.ArrivalTicks), Assert.Single(committed.Phases));
+        Assert.Null(committed.PropellantAtArrivalKg);
     }
 
     [Theory]

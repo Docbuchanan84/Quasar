@@ -270,8 +270,8 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
         {plotReason && <p id={reasonId} className="spacecraft-guard">{plotReason}</p>}
 
         {telemetry.length > 0 && <Readouts rows={telemetry} telemetry />}
-        {isPathfinder && navigation?.hasCourse && arrivalTicks && world.trajectory && (
-          <SpacecraftTimeline trajectory={world.trajectory} arrivalTicks={arrivalTicks} elapsedTicks={world.elapsedTicks} />
+        {ship.flightPlan && (
+          <SpacecraftTimeline plan={ship.flightPlan} elapsedTicks={world.elapsedTicks} />
         )}
         {propulsion && <MassBar propulsion={propulsion} resource={resource} />}
 

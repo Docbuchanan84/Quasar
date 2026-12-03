@@ -21,14 +21,17 @@
   position: relative;
   min-width: 0;
   overflow: hidden;
+  border-radius: 4px;
+}
+
+.spacecraft-phase-rail[tabindex] {
   touch-action: pan-y pinch-zoom;
   overscroll-behavior-x: contain;
   user-select: none;
   cursor: grab;
-  border-radius: 4px;
 }
 
-.spacecraft-phase-rail:active {
+.spacecraft-phase-rail[tabindex]:active {
   cursor: grabbing;
 }
 
@@ -74,13 +77,27 @@
   border-top-color: var(--inspector-brake);
 }
 
+.spacecraft-phase-card.trim {
+  border-top-color: var(--timeline-trim-color);
+}
+
+.spacecraft-timeline .spacecraft-timeline-segment.trim,
+.spacecraft-timeline .spacecraft-timeline-burn-tick.trim {
+  background: var(--timeline-trim-color);
+}
+
 .spacecraft-phase-card[aria-current='step'] {
   color: #eff7fb;
   border-inline-color: var(--inspector-mint);
   border-bottom-color: var(--inspector-mint);
 }
 
-.spacecraft-phase-card time {
+.spacecraft-phase-timing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 5px;
   font-variant-numeric: tabular-nums;
 }
 

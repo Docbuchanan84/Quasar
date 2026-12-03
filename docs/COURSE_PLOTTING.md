@@ -15,6 +15,19 @@ shorter distance. View estimated arrival and propulsion use in the comparison.
 Open **Maneuvers and navigation** to inspect the details. Installed propulsion
 supplies the planner and supported arrival options through one course contract.
 
+## Committed flight plan
+
+After **Issue Order**, select the spacecraft to see its phases in **Flight
+plan**. The overview is to scale. Swipe the phase cards to read individual
+durations and release to return to the current phase. Powered courses show
+scheduled burns and coasts. Sail courses show feathered coasts and any
+scheduled trims, with flyby as the arrival event.
+
+The selected spacecraft's optional `flightPlan` in `GET /api/lab` supplies
+ordered phase boundaries as exact simulation tick strings, the arrival
+condition, and propulsion-specific details where available. The server
+derives these timings from the committed course.
+
 ## Rocket courses
 
 The rocket panel shows the arrival condition and error, burn start times and

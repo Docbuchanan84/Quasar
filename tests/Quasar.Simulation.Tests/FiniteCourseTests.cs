@@ -36,6 +36,14 @@ public class FiniteCourseTests
         var initial = lab.ShipStateAt(0);
         lab.CommitTravel(course);
         Assert.Equal(initial, lab.ShipStateAt(0));
+        var flightPlan = Assert.IsType<CommittedFlightPlan>(lab.Snapshot().Objects.Single(body => body.Id == SystemLab.ShipId).FlightPlan);
+        Assert.Equal(course.DepartureTicks, flightPlan.StartTicks);
+        Assert.Equal(course.ArrivalTicks, flightPlan.ArrivalTicks);
+        Assert.Equal("approach", flightPlan.ArrivalKind);
+        Assert.Equal(finite.RemainingPropellantKg, flightPlan.PropellantAtArrivalKg);
+        Assert.Contains(new FlightPlanPhase("departure-burn", finite.Departure.StartTicks, finite.Departure.EndTicks), flightPlan.Phases);
+        Assert.Contains(new FlightPlanPhase("coast", finite.Departure.EndTicks, finite.Braking.StartTicks), flightPlan.Phases);
+        Assert.Equal(new("braking-burn", finite.Braking.StartTicks, finite.Braking.EndTicks), flightPlan.Phases[^1]);
         var afterArrivalTicks = course.ArrivalTicks + TimeSpan.FromDays(1).Ticks;
         var predictedCoast = lab.TargetStateAt("spacecraft", SystemLab.ShipId, afterArrivalTicks);
 
@@ -69,6 +77,7 @@ public class FiniteCourseTests
         Assert.Equal(finite.RemainingPropellantKg, restored.Snapshot().Ship.Propulsion!.AvailablePropellantKg);
         Assert.Equal(predictedCoast, restored.TargetStateAt("spacecraft", SystemLab.ShipId, afterArrivalTicks));
         Assert.Null(restored.Snapshot().Trajectory);
+        Assert.Null(restored.Snapshot().Objects.Single(body => body.Id == SystemLab.ShipId).FlightPlan);
         Assert.Equal("Coasting", RoundTrip(restored).Snapshot().Ship.Status);
         AssertOlderV6ArrivalRestores(restored, "Pathfinder completed braking at the approach point and resumed a gravitational coast.");
     }
@@ -90,7 +99,9 @@ public class FiniteCourseTests
         lab.CancelTravel();
         Assert.Equal(state, lab.ShipStateAt(lab.ElapsedTicks));
         Assert.Equal(fuel, lab.Snapshot().Ship.Propulsion!.AvailablePropellantKg);
-        Assert.Null(RoundTrip(lab).Snapshot().Trajectory);
+        var cleared = RoundTrip(lab).Snapshot();
+        Assert.Null(cleared.Trajectory);
+        Assert.Null(cleared.Objects.Single(body => body.Id == SystemLab.ShipId).FlightPlan);
     }
 
     [Theory]
