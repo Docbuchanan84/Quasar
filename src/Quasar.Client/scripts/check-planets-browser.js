@@ -12,9 +12,11 @@ async (page) => {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
 
+  const hadCampaign = !!(await snapshot('/api/campaigns/status')).campaign
   await button('New Game').click()
   await label('Campaign name').fill('Planetary maps smoke')
   await button('Create Campaign').click()
+  if (hadCampaign) await button('Start New Game').click()
   await button('Earth').click()
   const openWorkspace = page.getByRole('link', { name: 'Open planetary workspace' })
   await visible(openWorkspace)
@@ -23,6 +25,11 @@ async (page) => {
   await openWorkspace.click()
   await visible(page.getByRole('heading', { name: 'Earth', exact: true }))
   check((await snapshot()).instanceId === system.instanceId, 'Workspace changed campaigns')
+  let systemPolls = 0
+  const countSystemPolls = (request) => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/lab') systemPolls++
+  }
+  page.on('request', countSystemPolls)
 
   const map = (view) => page.locator(`canvas[aria-label="${view === '2D' ? '2D planetary reference map' : '3D planetary reference globe'}"]`)
   const tap = async (view, point) => {
@@ -95,12 +102,10 @@ async (page) => {
   check(aircraft.heightKm === 3 && aircraft.movement && ground.movement, 'Vehicle orders or altitude were not stored')
   await label('Advance interval').selectOption('Real time')
   await label('Processing mode').selectOption('Continuous')
+  const clockBefore = await page.locator('.clock strong').innerText()
   await button('▶ Play').click()
   await visible(button('■ Stop'))
-  await page.waitForFunction(async ({ path, before }) => {
-    const next = await (await fetch(path)).json()
-    return BigInt(next.elapsedTicks) > BigInt(before) + 5_000_000n
-  }, { path: workspacePath, before: ordered.elapsedTicks })
+  await page.waitForFunction((before) => document.querySelector('.clock strong')?.textContent !== before, clockBefore)
   await button('■ Stop').click()
   await visible(button('▶ Play'))
   const paused = await snapshot()
@@ -116,6 +121,8 @@ async (page) => {
   check(arrived.entities.every((entity) => !entity.movement), 'Movement stayed active after both destinations were reached')
   check(Math.abs(arrived.entities.find((entity) => entity.id === ground.id).longitudeDegrees + 179.5) < 1e-8,
     'Ground fixture did not arrive across the longitude seam')
+  page.off('request', countSystemPolls)
+  check(systemPolls === 0, 'The planetary workspace polled the full system snapshot')
   check((await snapshot('/api/lab')).world.elapsedTicks === arrived.elapsedTicks, 'System and planetary elapsed time diverged')
 
   await page.reload()

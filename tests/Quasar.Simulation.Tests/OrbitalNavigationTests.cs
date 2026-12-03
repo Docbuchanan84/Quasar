@@ -74,7 +74,7 @@ public sealed class OrbitalNavigationTests
         Assert.Equal(uninterrupted.ExportState().Spacecraft[0], restored.ExportState().Spacecraft[0]);
         AssertNear(prediction.State, restored.StateAt("test", future));
 
-        var legacy = Create(false).ExportState() with { FormatVersion = 4 };
+        var legacy = Create(false).ExportState().ForLegacyCheckpoint(4);
         Assert.Empty(MovementExecution.RestoreState(legacy).Advance(TimeSpan.FromDays(30)));
     }
 

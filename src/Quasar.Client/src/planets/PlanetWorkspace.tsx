@@ -198,7 +198,7 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
                 <legend>{draft.operation === 'move' ? 'Movement destination' : draft.operation === 'place' ? 'Placement' : 'New position'}</legend>
                 {draft.operation === 'place' && (
                   <label>Fixture type
-                    <select value={draft.kind} onChange={(event) => {
+                    <select aria-label="Fixture type" value={draft.kind} onChange={(event) => {
                       const kind = event.target.value as FixtureKind
                       setDraft({ ...draft, kind, height: kind === 'atmosphericVehicle' ? '1' : '0' })
                     }}>
