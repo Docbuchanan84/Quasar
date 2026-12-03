@@ -1,5 +1,23 @@
 # Development log
 
+## 2026-12-03 — Planets 0.1
+
+- Extended the existing Sol catalogue with sourced physical definitions for
+  38 natural bodies. All eight planets have reference geometry, rotation, and
+  selected environmental facts. The additional data leaves the existing
+  flight radius, gravity parameters, orbital elements, and system snapshot intact.
+- Earth and Mars have a shared 2D and 3D workspace for a stationary
+  installation, a ground vehicle, and an atmospheric vehicle. The fixtures use
+  the campaign clock and report both body-relative and inertial state.
+- Checkpoint v13 preserves physical definitions and active fixture orders.
+  Stock Sol saves in v1–12 can load with the new metadata and their original
+  motion. A verified pre-upgrade copy is needed to roll back to a v12 binary.
+- This release includes the previously hosted ship-heading, inspector, and
+  committed-flight-plan changes reviewed in #61–63. See the [planetary guide](PLANETS.md)
+  for controls, source conventions, and compatibility, and
+  [issue #64](https://github.com/Docbuchanan84/Quasar/issues/64) for verification
+  and deployment evidence.
+
 ## 2026-12-02 — Flight plans for all spacecraft
 
 - The shared ship inspector reads the selected ship's committed timeline.
