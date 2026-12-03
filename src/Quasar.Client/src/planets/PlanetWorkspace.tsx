@@ -10,10 +10,17 @@ import {
   type BodyDefinition, type Coordinate, type FixtureKind, type MapDatum, type PlanetaryEntity, type PlanetarySnapshot,
 } from './planetary'
 import { useBodyDefinition } from './useBodyDefinition'
+import earthTexture from './textures/earth.webp'
+import marsTexture from './textures/mars.webp'
 import './planets.css'
 
 const Map2D = lazy(() => import('./PlanetMap2d'))
 const Map3D = lazy(() => import('./PlanetMap3d'))
+
+const surfaceTextures = new Map([
+  ['planet-earth', earthTexture],
+  ['planet-mars', marsTexture],
+])
 
 type PlanetaryCommand = (operation: string, fields?: Record<string, unknown>, expected?: SessionVersion,
   onSnapshot?: (result: PlanetarySnapshot) => void) => Promise<boolean>
@@ -93,6 +100,7 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
   const stale = !!draft && (draft.revision !== snapshot.revision || draft.instanceId !== snapshot.instanceId)
   const target = draft ? draftPoint(draft) : picked ?? orderTarget
   const MapView = view === '2d' ? Map2D : Map3D
+  const textureUrl = surfaceTextures.get(definition.bodyId)
 
   function select(id: string) {
     setSelectedId(id)
@@ -150,13 +158,16 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
         <div className="map-viewport">
           <MapBoundary key={view}>
             <Suspense fallback={<p className="loading">Loading planetary map…</p>}>
-              <MapView datum={datum} entities={snapshot.entities} selectedId={selectedId} target={target}
-                choosingPoint={!!draft} onSelect={select} onPoint={pick} />
+              <MapView datum={datum} textureUrl={textureUrl} entities={snapshot.entities} selectedId={selectedId}
+                target={target} choosingPoint={!!draft} onSelect={select} onPoint={pick} />
             </Suspense>
           </MapBoundary>
         </div>
         <div className="map-footer planetary-map-footer">
           <span>{view === '2d' ? 'Equirectangular · north up · grid every 30°' : 'Reference ellipsoid · grid every 30°'}</span>
+          {textureUrl && <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noreferrer">
+            Imagery by Solar System Scope (CC BY 4.0)
+          </a>}
           {target && (
             <output data-testid="point-coordinates">{formatCoordinate(target)}</output>
           )}

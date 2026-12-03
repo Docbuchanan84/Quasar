@@ -211,5 +211,17 @@ export function formatTime(ticks: number | string) {
       '0',
     )} ${[(seconds / 3600n) % 24n, (seconds / 60n) % 60n, seconds % 60n].map((v) => v.toString().padStart(2, '0')).join(':')}`
 }
-export const objectColor = (kind: string) =>
-  kind === 'star' ? '#efc46b' : kind === 'planet' ? '#7ab6d5' : kind === 'station' ? '#e99dcd' : kind === 'spacecraft' ? '#87e4bd' : '#b6bccf'
+const planetColors = new Map([
+  ['planet-mercury', '#aaa5a0'],
+  ['planet-venus', '#f3e6bf'],
+  ['planet-earth', '#5d9df0'],
+  ['planet-mars', '#e17b5e'],
+  ['planet-jupiter', '#cba183'],
+  ['planet-saturn', '#dfc898'],
+  ['planet-uranus', '#9ed5d3'],
+  ['planet-neptune', '#8ababf'],
+])
+
+export const objectColor = ({ id, kind }: Pick<LabObject, 'id' | 'kind'>) =>
+  kind === 'star' ? '#efc46b' : kind === 'planet' ? planetColors.get(id) ?? '#7ab6d5'
+    : kind === 'station' ? '#e99dcd' : kind === 'spacecraft' ? '#87e4bd' : '#b6bccf'

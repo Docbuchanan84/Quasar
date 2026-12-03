@@ -29,10 +29,24 @@ coordinates. [Issue #64](https://github.com/Docbuchanan84/Quasar/issues/64)
 
 The 2D view is north-up and equirectangular. Longitude wraps at the antimeridian.
 The 3D view shows the same reference ellipsoid and intersects it analytically when
-picking a point. The reference grid shows coordinates. Both views provide zoom
-and reset buttons. Drag to pan the map, drag to orbit the globe, and use pinch
-zoom on a touch screen. Use **← System Lab** to return. Authored terrain, imagery,
-weather, launch, landing, and vehicle dynamics remain separate work.
+picking a point. Both views show the same Earth or Mars imagery underneath the
+coordinate grid and fixtures. Both views provide zoom and reset buttons. Drag
+to pan the map, drag to orbit the globe, and use pinch zoom on a touch screen.
+Use **← System Lab** to return. Terrain elevation, weather, launch, landing, and
+vehicle dynamics remain separate work.
+
+### Map imagery and system colors
+
+The Earth day map and Mars map are by [Solar System Scope (INOVE)](https://www.solarsystemscope.com/textures/)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Quasar
+re-encodes the original 2048 × 1024 images as WebP and serves them with the
+client. The map is illustrative. Placement and picking use the coordinate datum.
+If the image is unavailable, the reference grid is still usable.
+
+Both system maps and the object tree use a shared palette based on visible
+appearance. Earth is blue, Mars is rusty red, and Neptune is a slightly bluer
+shade of blue-green than Uranus. The colors are chosen for legibility at
+system-map scale. [Oxford study on Uranus and Neptune](https://doi.org/10.1093/mnras/stad3761).
 
 Earth and Mars support all three fixtures. The other bodies have physical
 inspection where data are available. Jupiter, Saturn, Uranus, and Neptune use

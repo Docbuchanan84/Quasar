@@ -330,7 +330,7 @@ export default function SystemMap(props: MapProps) {
           }
         }
         for (const object of objects) {
-          const color = objectColor(object.kind)
+          const color = objectColor(object)
           let symbol = symbols.get(object.id)
           if (!symbol) {
             symbol = {

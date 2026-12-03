@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Application, Graphics } from 'pixi.js'
+import { Application, Graphics, ImageSource, Sprite, Texture } from 'pixi.js'
 import { MapGesture, wheelPixels } from '../mapGestures'
 import { PlanetMapControls, type MapAction } from './PlanetMapControls'
 import { projectCoordinate, unprojectCoordinate, wrapLongitude } from './planetProjection'
@@ -21,6 +21,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
   const redraw = useRef(() => {})
   const action = useRef<(action: MapAction) => void>(() => {})
   const [error, setError] = useState(false)
+  const { textureUrl } = props
 
   useEffect(() => {
     current.current = props
@@ -32,6 +33,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
     const app = new Application()
     let disposed = false
     let destroy = () => {}
+    let texture: Texture | undefined
     const initialize = async () => {
       await app.init({ background: '#0a141d', antialias: true, resolution: Math.min(devicePixelRatio, 2),
         autoDensity: true, preference: 'webgl' })
@@ -44,6 +46,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const canvas = app.canvas
       canvas.setAttribute('aria-label', '2D planetary reference map')
       element.appendChild(canvas)
+      const tiles: Sprite[] = []
       const graphics = new Graphics()
       app.stage.addChild(graphics)
       const gesture = new MapGesture()
@@ -59,6 +62,14 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         return { width, size, x: width / 2 + panX * size, y: height / 2 + panY * size }
       }
 
+      // A dark outline keeps the grid readable on ice and desert as well as ocean.
+      const gridLine = (fromX: number, fromY: number, toX: number, toY: number, major: boolean) => {
+        graphics.moveTo(fromX, fromY).lineTo(toX, toY)
+          .stroke({ color: 0x0a141d, alpha: 0.55, width: 3 })
+        graphics.moveTo(fromX, fromY).lineTo(toX, toY)
+          .stroke({ color: 0xa0c5d6, alpha: major ? 0.85 : 0.5, width: 1 })
+      }
+
       const render = () => {
         if (document.hidden) return
         graphics.clear()
@@ -69,17 +80,25 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           const cx = x + tile * size
           const left = cx - size / 2
           const top = y - size / 4
-          if (left > width || left + size < 0) continue
-          graphics.rect(left, top, size, size / 2).fill(0x152d3d).stroke({ color: 0x4b6a7c })
+          const visible = left <= width && left + size >= 0
+          const surface = tiles[tile + 2]
+          if (surface) {
+            surface.visible = visible
+            surface.position.set(left, top)
+            surface.width = size
+            surface.height = size / 2
+          }
+          if (!visible) continue
+          graphics.rect(left, top, size, size / 2)
+          if (!surface) graphics.fill(0x152d3d)
+          graphics.stroke({ color: 0x7195a8 })
           for (let column = -5; column <= 5; column++) {
             const gx = cx + column * size / 12
-            graphics.moveTo(gx, top).lineTo(gx, top + size / 2)
-              .stroke({ color: column === 0 ? 0x6d9cae : 0x38596c, width: 1 })
+            gridLine(gx, top, gx, top + size / 2, column === 0)
           }
           for (let row = -2; row <= 2; row++) {
             const gy = y + row * size / 12
-            graphics.moveTo(left, gy).lineTo(left + size, gy)
-              .stroke({ color: row === 0 ? 0x6d9cae : 0x38596c, width: 1 })
+            gridLine(left, gy, left + size, gy, row === 0)
           }
         }
         // Render symbols after all neighbouring tiles so seam markers remain selectable on both sides.
@@ -104,6 +123,20 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         app.render()
       }
       redraw.current = render
+      if (textureUrl) {
+        const image = new Image()
+        image.src = textureUrl
+        void image.decode().then(() => {
+          if (disposed) return
+          texture = new Texture({ source: new ImageSource({ resource: image, autoGenerateMipmaps: true }) })
+          for (let i = 0; i < 5; i++) {
+            const sprite = new Sprite(texture)
+            tiles.push(sprite)
+            app.stage.addChildAt(sprite, i)
+          }
+          render()
+        }, () => { /* The reference grid remains usable if imagery is unavailable. */ })
+      }
 
       const pan = (dx: number, dy: number) => {
         const { size } = frame()
@@ -190,8 +223,9 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       redraw.current = () => {}
       action.current = () => {}
       destroy()
+      texture?.destroy(true)
     }
-  }, [])
+  }, [textureUrl])
 
   return (
     <>
