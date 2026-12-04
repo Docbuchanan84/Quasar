@@ -1,5 +1,34 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 authored system scopes and frames
+
+- Routed Sol, Helios and modified legacy catalogues through a shared authored
+  system definition. Each catalogue keeps its original orbit, gravity, figure,
+  and terrain inputs. Scenario creation still owns starting ships and trials.
+- Added a Sol-centred three-dimensional frame that retains fine local offsets
+  and velocities independently of stellar generation bounds. The built-in
+  Sol catalogue uses its existing J2000 ecliptic basis. Historical Helios and
+  modified legacy catalogues remain unplaced without an explicit frame.
+- Tested legacy restores, cross-system body references, moving far-field
+  transforms, and Earth body-fixed velocity. See the
+  [authored system contract](AUTHORED_SYSTEMS.md) and
+  [Phase C issue](https://github.com/Docbuchanan84/Quasar/issues/73).
+
+## 2026-12-04 — Universe Generation 0.1 deterministic identities
+
+- Added a headless universe manifest with a canonical seed, Sol-centered
+  generation coverage, exact recipe and artifact pins, and separate scoped
+  authored and generated catalogue identities.
+- Published the version 1 byte encoding and deterministic, indexed random
+  streams in the [identity contract](UNIVERSE_IDENTITY.md). Independent
+  golden vectors and concurrent reordered requests exercise reproducibility.
+- Benchmarked 10,000 operations per stage on the development PC. Median
+  system ID derivation took 15.728 ms and prepared-stream draws took 4.012 ms.
+  The benchmark isolates these operations from catalogue generation.
+- Phase B tracks [issue #72](https://github.com/Docbuchanan84/Quasar/issues/72).
+  The authored catalogue adapter and shared-clock demonstration are subsequent
+  increments.
+
 ## 2026-12-04 — Universe Generation phase A baseline
 
 - Added opt-in movement work counters and a fixed-fleet experiment with

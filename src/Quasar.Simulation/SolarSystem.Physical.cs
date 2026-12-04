@@ -24,6 +24,11 @@ internal static partial class SolarSystem
         return saved.Select(AttachPhysicalDefinition);
     }
 
+    internal static bool HasStockOrbits(IReadOnlyDictionary<string, CelestialBody> catalogue) =>
+        catalogue.Count == OrbitalBodies.Length && OrbitalBodies.All(stock =>
+            catalogue.TryGetValue(stock.Id, out var body) &&
+            (body.Physical is null ? body : body with { Physical = null }) == stock);
+
     private static CelestialBody AttachPhysicalDefinition(CelestialBody body) =>
         PhysicalDefinitions.TryGetValue(body.Id, out var physical) ? body with { Physical = physical } : body;
 

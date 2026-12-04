@@ -17,12 +17,11 @@ public sealed partial class SystemLab
             throw new InvalidDataException("Missing simulation or inconsistent System Lab history sequence.");
         state.RequireSupportedVersion();
         var movement = MovementExecution.RestoreState(state.Simulation, enrichLegacySol: true);
+        var definition = AuthoredSystems.BindLegacyCatalogue(movement.Catalogue);
         var ships = state.Simulation.Spacecraft;
         if (!movement.ContainsSpacecraft(ShipId) || ships.Any(ship => movement.Catalogue.Bodies.ContainsKey(ship.Id)
                 || !SupportsLabShip(ship))
-            || !movement.Catalogue.Bodies.TryGetValue(
-                movement.Catalogue.Bodies.ContainsKey(SolarSystem.Sun) ? SolarSystem.Sun : LegacyPrimaryId, out var primary)
-            || primary.GravitationalParameterKm3PerSecond2 <= 0)
+            || definition.PrimaryBodyId is null)
             throw new InvalidDataException("The System Lab requires Pathfinder and a supported gravity primary.");
 
         ValidateHistoryIdentities(state, movement);
@@ -32,7 +31,7 @@ public sealed partial class SystemLab
             if (ship.Id == SailcraftId) ValidateSailHistory(state.Simulation, ship, movement, history);
             else ValidatePoweredHistory(state, ship, movement, history);
         }
-        var restored = new SystemLab(movement) { lastEventSequence = state.LastEventSequence };
+        var restored = new SystemLab(movement, definition) { lastEventSequence = state.LastEventSequence };
         if (!state.Geography.IsDefault) restored.Geography = new(movement.Catalogue.Bodies, state.Geography);
         restored.RestorePlanetaryEntities(state.PlanetaryEntities);
         restored.events.AddRange(state.History.Select(entry =>
