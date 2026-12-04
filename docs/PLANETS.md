@@ -1,4 +1,54 @@
-# Planets 0.1
+# Planetary workspace
+
+## Planets 0.2 geography
+
+Open a planet from its System Lab inspector to inspect geography. All eight
+Sol planets have an inspection workspace. Earth and Mars also support fixtures.
+The **Geography test world** link opens a fictional rocky body with an ocean,
+an inland lake, a river, and modeled geology.
+
+Select **Elevation colors**, **Shaded relief**, **Water and ice**, **Geology**, or
+**Resources** in either map. Contours use the selected DEM surface and a
+zoom-dependent interval or a supported manual interval. Major contours carry
+height labels. Select a point or enter coordinates and height to inspect the
+named elevation, ellipsoid height, local slope, clearance, water, subsurface
+profile, and atmosphere. The giant-planet profiles use height relative to one
+bar. The globe draws geography on the existing reference figure.
+
+Quasar evaluates a common continuous terrain field in C#. On Sol's rocky
+planets, [scientific data packs](PLANETARY_DATA.md) supply the survey posts and
+vertical references. The generator adds bounded terrain detail between the
+posts. On the test world the generator also defines the major landforms and
+hydrology. The inspector labels survey-derived, interpolated, modeled, and
+synthetic values. Visual tiles use a coarser sample of the field at small map
+scales. Zoom, request order, and cache eviction have no effect on gameplay
+queries. The host loads the installed packs locally and keeps the authored
+files out of campaign snapshots.
+
+With terrain present, select **Terrain-relative placement** for a new fixture
+or explicitly reposition a reference fixture. Ground vehicles sample a
+bounded great-circle leg on land. Aircraft keep their ordered ellipsoid
+altitude and check terrain or liquid-surface clearance at the model's sample
+scale. These trial orders use source-scale terrain, with the accepted ground
+height profile persisted for later replay. The v14 reader preserves every
+v13 anchor and fixed-height order. A missing pinned pack disables dependent
+terrain actions and retains accepted orders. See the
+[checkpoint contract](SIMULATION_STATE.md).
+
+Terrain coordinates use the body-fixed datum described below. For a point,
+height above the solid surface, depth below solid ground, clearance above the
+bed, and clearance above the liquid each have independent values when their
+reference surface is known. Water coverage is explicit. Major Earth river
+centrelines describe planning geometry. Ice and bathymetry carry their own
+coverage. The material catalogue reports source-informed Sol provinces and
+explicitly modeled or synthetic strata, grades, and deposits. In-place mass
+describes physical material. It describes material before extraction.
+
+To develop offline, install the packs using the reproduction commands in
+[planetary data](PLANETARY_DATA.md). Imports use Python tooling offline. The
+app and the simulation can read installed packs without network access.
+
+## Planets 0.1 reference geometry
 
 Planets 0.1 adds physical and environmental inspection to the existing System
 Lab and a playable reference-surface workspace for Earth and Mars. The C#
@@ -6,7 +56,7 @@ catalogue owns body identity, shape, rotation, and orbital state. Both planetary
 renderers read the same campaign and the same authoritative body-fixed
 coordinates. [Issue #64](https://github.com/Docbuchanan84/Quasar/issues/64)
 
-## Inspect a body and place a fixture
+### Reference fixture controls
 
 1. Select Earth or Mars in the system map or object list. Open the selected
    body's inspector and choose **Open planetary workspace**. The workspace can
@@ -32,8 +82,8 @@ The 3D view shows the same reference ellipsoid and intersects it analytically wh
 picking a point. Both views show the same Earth or Mars imagery underneath the
 coordinate grid and fixtures. Both views provide zoom and reset buttons. Drag
 to pan the map, drag to orbit the globe, and use pinch zoom on a touch screen.
-Use **← System Lab** to return. Terrain elevation, weather, launch, landing, and
-vehicle dynamics remain separate work.
+Use **← System Lab** to return. The reference ellipsoid remains available as a fixture mode. Weather, launch,
+landing, and detailed vehicle dynamics are outside the fixture model.
 
 ### Map imagery and system colors
 
@@ -74,9 +124,9 @@ rotating back. See the [celestial mechanics contract](CELESTIAL_MECHANICS.md).
 Ellipsoid height is measured along the reference normal. Reference shape
 support covers spheres and rotational ellipsoids. Deep interior points where
 geodetic coordinates are ambiguous and triaxial geodetic transformations are
-outside the implemented conversion. Local terrain height and environmental
-conditions are unavailable in 0.1. The display identifies global samples such as
-mean-radius Martian pressure and temperature at a giant planet's 1-bar level.
+outside the implemented conversion. The 0.1 reference mode keeps terrain height and local environmental values
+separate from the radius and reference observations. Planets 0.2 resolves
+local values through the geography service.
 
 An order uses a great-circle arc of ellipsoid-normal directions and samples it
 onto the declared ellipsoid at fixed height. Its clock uses the corresponding
@@ -146,7 +196,10 @@ for the pinned Earth binary. The sampling epoch is
 | `GET /api/lab/celestial/{bodyId}/definition` | Body properties and provenance, orbital summary, and placement capability for inspection. |
 | `GET /api/lab/planets/{bodyId}` | The selected world's fixture samples and shared clock and session version. |
 | `GET /api/lab/planets/{bodyId}/entities/{entityId}/state?atTicks=<ticks>` | Geodetic state, body-fixed position and velocity, and inertial position and velocity at the requested tick. |
-| `POST /api/lab/planets/{bodyId}/commands` | Explicit `place`, `reposition`, or `move` with the current host instance, revision, browser identity, and operation data. |
+| `POST /api/lab/planets/{bodyId}/commands` | Explicit `place`, `reposition`, or `move` with the current host instance, revision, browser identity, and operation data. Set `terrainRelative` for terrain-aware actions. |
+| `GET /api/lab/planets/{bodyId}/geography` | Pinned geography version, coverage and source resolution. |
+| `GET /api/lab/planets/{bodyId}/geography/point` | Point and bounded depth profile using `latitudeDegrees`, `longitudeDegrees`, optional `heightKm` and `depthKm`. |
+| `GET /api/lab/planets/{bodyId}/geography/tiles/{level}/{x}/{y}` | Visible scalar grids and overlay features. Use the metadata `version` in the query string for a pinned response. At level n, there are 2^(n+1) longitude tiles and 2^n latitude tiles. |
 
 The fixture commands share the host session's same-origin rules, validation,
 revision check, and campaign save path. A stale revision or active clock rejects
@@ -154,7 +207,7 @@ an edit. Read responses reflect authoritative ticks. JSON response timestamps us
 decimal strings so JavaScript can retain every tick. The spacecraft and existing
 system map APIs remain available through their current routes.
 
-Version 13 checkpoints carry physical definitions and planetary fixture
+Version 13 introduced physical definitions and planetary fixture
 identities, datum IDs, dimensions, anchors, headings, and active movement
 inputs. The host checks this state during detached restore and reconstructs the
 analytical path. Legacy v1–v12 checkpoints stay readable. A full match to the
@@ -164,7 +217,7 @@ and clock carry through. Legacy campaigns begin with zero planetary fixtures.
 See [simulation checkpoints](SIMULATION_STATE.md).
 
 Before release, protect a verified copy of the full existing save directory
-with the current host stopped. Exercise the previous format and v13 on a
-disposable copy. A v12 binary cannot open a new v13 save. Rollback uses the
-pre-release application and save pair and archives any v13 progress separately.
+with the current host stopped. Exercise v13 and v14 on a disposable copy.
+Rollback pairs the previous application with its v13 saves and archives any
+v14 progress separately.
 [Campaign release and rollback](HOSTING.md#campaign-release-and-rollback)

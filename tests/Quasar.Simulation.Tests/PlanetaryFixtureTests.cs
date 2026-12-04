@@ -136,7 +136,7 @@ public sealed class PlanetaryFixtureTests
     {
         var lab = new SystemLab();
         var legacy = lab.ExportState();
-        legacy = legacy with { Simulation = legacy.Simulation.ForLegacyCheckpoint(12) };
+        legacy = legacy with { Simulation = legacy.Simulation.ForLegacyCheckpoint(12), Geography = default };
         var migrated = SystemLab.RestoreState(SimulationStateJson.Deserialize(SimulationStateJson.Serialize(legacy)));
         Assert.Empty(migrated.PlanetaryEntitiesAt(Earth, lab.ElapsedTicks));
         Assert.Equal(lab.Snapshot().Objects, migrated.Snapshot().Objects);

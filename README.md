@@ -76,6 +76,14 @@ reference map, switch between 2D and 3D, and issue a destination order to a
 vehicle. The system and planetary views share one campaign and clock. See the
 [planetary guide](docs/PLANETS.md) for controls, physical data, and limitations.
 
+## Inspect planetary geography
+
+Choose **Open planetary workspace** in a planet's System Lab inspector. Explore
+terrain, water, rock, resources, and atmospheric profiles in the linked 2D
+map and 3D globe. The **Geography test world** demonstrates detailed generated
+terrain. The [planetary data guide](docs/PLANETARY_DATA.md) explains how to
+install the local scientific packs for Mercury, Venus, Earth, and Mars.
+
 ## Run and verify
 
 Use PowerShell 7:

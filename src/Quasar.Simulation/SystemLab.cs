@@ -128,6 +128,7 @@ public sealed partial class SystemLab
         this.movement = movement;
         celestialPositions = movement.Catalogue;
         planner = new(celestialPositions);
+        Geography = new(celestialPositions.Bodies);
     }
 
     public LabSnapshot Snapshot()

@@ -82,6 +82,77 @@ public sealed class CampaignHttpTests : IDisposable
     }
 
     [Fact]
+    public async Task GeographyReadsStayOutsideCampaignStateAndPreparedTerrainLegSurvivesMissingPack()
+    {
+        using var pack = new PlanetaryGeographyTests.TestMarsPack();
+        const string mars = Lab + "/planets/planet-mars";
+        const string geography = mars + "/geography";
+        var clientId = Guid.NewGuid();
+        string fixture;
+        string storedEntities;
+        await using (var host = await Start(geographyRoot: pack.Root))
+        {
+            await host.Create("Terrain fixture restart");
+            var initial = await host.Get(mars);
+            var meta = await host.Get(geography);
+            Assert.True(meta.GetProperty("hasTerrain").GetBoolean());
+            var version = meta.GetProperty("version").GetString();
+            var point = await host.Get(geography + "/point?latitudeDegrees=22.5&longitudeDegrees=-112.5&version=" + version);
+            Assert.Equal("surveyDerived", point.GetProperty("evidence").GetString());
+            Assert.Equal(1.38, point.GetProperty("ellipsoidHeightKm").GetDouble());
+            Assert.Equal(initial.GetProperty("instanceId").GetString(), point.GetProperty("instanceId").GetString());
+            var tile = await host.Get(geography + "/tiles/0/0/0?version=" + version);
+            Assert.Equal(1089, tile.GetProperty("heightsMetres").GetArrayLength());
+            await host.Get(geography + "/tiles/0/2/0", HttpStatusCode.BadRequest);
+            await host.Get(geography + "/tiles/0/0/0?version=old", HttpStatusCode.Conflict);
+            var giant = await host.Get(Lab + "/planets/planet-jupiter/geography/point?latitudeDegrees=0&longitudeDegrees=0");
+            Assert.Equal("notApplicable", giant.GetProperty("evidence").GetString());
+            Assert.Equal(100000, giant.GetProperty("atmosphere").GetProperty("pressurePa").GetDouble());
+            var showcase = await host.Get(Lab + "/celestial/planet-geography-test/definition");
+            Assert.Equal("quasar-showcase-sphere-v1", showcase.GetProperty("shape").GetProperty("datumId").GetString());
+            Assert.Equal(initial.GetRawText(), (await host.Get(mars)).GetRawText());
+
+            var placed = await host.Post(mars + "/commands", initial, new
+            {
+                operation = "place",
+                clientId,
+                kind = "groundVehicle",
+                terrainRelative = true,
+                latitudeDegrees = 22.5,
+                longitudeDegrees = -112.5,
+                heightKm = 0,
+            });
+            var entity = placed.GetProperty("entities")[0];
+            Assert.True(entity.GetProperty("terrainRelative").GetBoolean());
+            Assert.Equal(1.38, entity.GetProperty("heightKm").GetDouble());
+            fixture = entity.GetProperty("id").GetString()!;
+            var request = new
+            {
+                operation = "move",
+                clientId,
+                entityId = fixture,
+                terrainRelative = true,
+                latitudeDegrees = 22.47,
+                longitudeDegrees = -112.31,
+                speedKmPerSecond = 0.005,
+            };
+            await host.Post(mars + "/commands", placed, request with { terrainRelative = false }, HttpStatusCode.Conflict);
+            var order = await host.Post(mars + "/commands", placed, request);
+            await host.Post(mars + "/commands", placed, request, HttpStatusCode.Conflict);
+            Assert.Equal(JsonValueKind.Object, order.GetProperty("entities")[0].GetProperty("movement").ValueKind);
+            await host.Advance(30);
+            var beforeSave = await host.Get(mars);
+            storedEntities = beforeSave.GetProperty("entities").GetRawText();
+            await host.Post("/api/campaigns/save-named", beforeSave, new { label = "Terrain order" }, HttpStatusCode.Created);
+        }
+        await using var reopened = await Start(geographyRoot: Path.Combine(root, "missing-geography"));
+        var state = await reopened.Get(mars);
+        Assert.False((await reopened.Get(geography)).GetProperty("hasTerrain").GetBoolean());
+        Assert.Equal(storedEntities, state.GetProperty("entities").GetRawText());
+        Assert.Equal(fixture, state.GetProperty("entities")[0].GetProperty("id").GetString());
+    }
+
+    [Fact]
     public async Task DesignedTorchPreservesCampaignFuelAndFliesAfterRestart()
     {
         const string designer = "/api/torch-designer";
@@ -157,7 +228,7 @@ public sealed class CampaignHttpTests : IDisposable
             fixture.OrderTravel(SolarSystem.Earth);
             var state = fixture.ExportState();
             legacy = new SqliteCampaignStore(root).CreateCampaign("Pathfinder", "test-v5",
-                state with { Simulation = state.Simulation.ForLegacyCheckpoint(5) });
+                state with { Simulation = state.Simulation.ForLegacyCheckpoint(5), Geography = default });
         }
 
         await using (var host = await Start())
@@ -701,12 +772,12 @@ public sealed class CampaignHttpTests : IDisposable
         Assert.Empty((await host.Get("/api/campaigns")).EnumerateArray());
     }
 
-    private async Task<Host> Start(bool saveOnShutdown = false, string? dataRoot = null)
+    private async Task<Host> Start(bool saveOnShutdown = false, string? dataRoot = null, string? geographyRoot = null)
     {
         dataRoot ??= root;
         var settings = Path.Combine(dataRoot, "persistence.json");
         File.WriteAllText(settings, JsonSerializer.Serialize(new { autosave = new { enabled = false }, saveOnShutdown }));
-        return await Host.Start(dataRoot, settings);
+        return await Host.Start(dataRoot, settings, geographyRoot);
     }
 
     private string Database(Guid id, string? dataRoot = null) => Path.Combine(dataRoot ?? root, id.ToString("N") + ".db");
@@ -732,10 +803,11 @@ public sealed class CampaignHttpTests : IDisposable
         private readonly Guid browser = Guid.NewGuid();
         public HttpClient Client { get; } = client;
 
-        public static async Task<Host> Start(string root, string settings)
+        public static async Task<Host> Start(string root, string settings, string? geographyRoot = null)
         {
             var app = QuasarHost.Build(["--urls", "http://127.0.0.1:0", "--contentRoot", root,
-                "--Persistence:DataRoot", root, "--Persistence:SettingsFile", settings, "--Logging:LogLevel:Default", "Warning"]);
+                "--Persistence:DataRoot", root, "--Persistence:SettingsFile", settings, "--Logging:LogLevel:Default", "Warning",
+                "--Quasar:Geography:DataRoot", geographyRoot ?? Path.Combine(root, "test-geography")]);
             try
             {
                 await app.StartAsync();

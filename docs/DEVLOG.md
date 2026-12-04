@@ -1,5 +1,31 @@
 # Development log
 
+## 2026-12-04 — Planets 0.2 geography
+
+- Added data-backed procedural terrain for Mercury, Venus, Earth, and Mars,
+  a reproducible fictional test world, and representative giant-planet profiles.
+  Planetary workspaces share C# geography and expose it in both map views.
+- Added terrain, water, ice, geological units, resources, point and depth
+  inspection, and adaptive contours. See the [planetary guide](PLANETS.md) for
+  controls and the [data guide](PLANETARY_DATA.md) for source packs and coverage.
+- Checkpoint v14 records geography identity and terrain-relative movement
+  profiles while retaining existing fixture anchors and active orders. Source
+  packs stay outside Git and campaign state.
+- Verified 833 survey blocks across the four local packs, about 250 MB
+  combined. Rebuilding Mars reproduced the pack manifest and its tile hashes.
+- `scripts/Benchmark-PlanetaryGeography.cs` opened 10,000 definitions in
+  8.65 ms with zero eagerly decoded blocks on the development PC. After a
+  broad five-world sweep, the decoded cache was 63.88 MiB. The active-set point
+  query p95 was 0.021 ms warm and 3.324 ms with Quasar's decoded cache empty.
+  The test allowed the OS to cache files. Four concurrent readers and a paced
+  clock were also exercised. These are headless results.
+- The disposable four-pack host passed the planetary browser scenario in
+  desktop Chromium and at a 402 × 681 CSS px emulated touch viewport. It
+  exercised all eight planet workspaces, the 3D drape, and a Mars terrain
+  order. Physical iPhone measurements are pending.
+- See [issue #67](https://github.com/Docbuchanan84/Quasar/issues/67) for the owner
+  brief and acceptance criteria.
+
 ## 2026-12-03 — Planet imagery and system-map colors
 
 - The Earth and Mars workspaces load body-specific imagery in the 2D map and

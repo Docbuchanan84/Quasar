@@ -7,7 +7,7 @@ public sealed partial class SystemLab
     /// <summary>Capture a checkpoint on the simulation writer without changing time or movement.</summary>
     public SystemLabState ExportState() => new(movement.ExportState(), lastEventSequence,
         [.. events.Select(entry => new LabHistoryEntry(entry.Sequence, entry.AtTicks, entry.Kind, entry.ObjectId, entry.Message))],
-        ExportPlanetaryEntities());
+        ExportPlanetaryEntities(), Geography.Definitions);
 
     /// <summary>Restore into a detached lab. The caller can adopt it after all checks pass.</summary>
     public static SystemLab RestoreState(SystemLabState state)
@@ -33,6 +33,7 @@ public sealed partial class SystemLab
             else ValidatePoweredHistory(state, ship, movement, history);
         }
         var restored = new SystemLab(movement) { lastEventSequence = state.LastEventSequence };
+        if (!state.Geography.IsDefault) restored.Geography = new(movement.Catalogue.Bodies, state.Geography);
         restored.RestorePlanetaryEntities(state.PlanetaryEntities);
         restored.events.AddRange(state.History.Select(entry =>
             new LabEvent(entry.Sequence, entry.AtTicks, RestoredEventKind(entry), entry.ObjectId, entry.Message)));

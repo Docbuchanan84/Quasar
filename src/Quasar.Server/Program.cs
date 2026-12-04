@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Lib.Net.Http.WebPush;
 using Quasar.Server.Notifications;
 using Quasar.Server.Persistence;
+using Quasar.Simulation;
 
 namespace Quasar.Server;
 
@@ -17,15 +18,27 @@ public static class QuasarHost
         var paths = PersistencePaths.Resolve(builder.Environment, builder.Configuration);
         var settings = PersistenceSettings.Read(paths.SettingsFile);
         builder.Services.AddSingleton(settings);
+        var geographyRoot = builder.Configuration["Quasar:Geography:DataRoot"]
+            ?? Environment.GetEnvironmentVariable("QUASAR_GEOGRAPHY_DATA")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Quasar", "geography");
+        builder.Services.AddSingleton(sp => new PlanetarySurveyPacks(geographyRoot, problem =>
+            sp.GetRequiredService<ILogger<PlanetarySurveyPacks>>().LogWarning("{Problem}", problem)));
+        builder.Services.AddSingleton<PlanetaryGeographyWork>();
+        builder.Services.AddResponseCompression();
         builder.Services.AddSingleton<ICampaignStore>(new SqliteCampaignStore(paths.DataRoot, settings.Autosave.RecoveryCheckpoints));
         builder.Services.AddSingleton(sp => new LabSession(startWithWorld: false, clock: sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(sp => new CampaignLifecycle(sp.GetRequiredService<LabSession>(),
             sp.GetRequiredService<ICampaignStore>(), settings, sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<ILogger<CampaignLifecycle>>(), paths.DataRoot));
+            sp.GetRequiredService<ILogger<CampaignLifecycle>>(), paths.DataRoot, sp.GetRequiredService<PlanetarySurveyPacks>()));
         builder.Services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.RespectRequiredConstructorParameters = true;
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<CheckpointKind>(JsonNamingPolicy.CamelCase));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GeographyEvidence>(JsonNamingPolicy.CamelCase));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<PlanetaryWaterCoverage>(JsonNamingPolicy.CamelCase));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<PlanetaryLiquid>(JsonNamingPolicy.CamelCase));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<PlanetaryMaterialPhase>(JsonNamingPolicy.CamelCase));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<CompositionBasis>(JsonNamingPolicy.CamelCase));
         });
         builder.Services.AddHostedService<CampaignRunner>();
         builder.Services.AddSingleton(new ArrivalSubscriptionStore(Path.Combine(paths.DataRoot, "arrival-notifications.json")));
@@ -64,6 +77,10 @@ public static class QuasarHost
             try { await next(context); }
             catch (CampaignUnavailableException error) { await CampaignEndpoints.Unavailable(error).ExecuteAsync(context); }
         });
+        app.UseWhen(context => HttpMethods.IsGet(context.Request.Method)
+            && context.Request.Path.StartsWithSegments("/api/lab/planets")
+            && context.Request.Path.Value?.Contains("/geography/", StringComparison.Ordinal) == true,
+            branch => branch.UseResponseCompression());
         app.UseDefaultFiles();
         app.UseStaticFiles();
 
@@ -174,6 +191,7 @@ public static class QuasarHost
         });
 
         app.MapPlanetaryWorkspace();
+        app.MapPlanetaryGeography();
         app.MapCampaignEndpoints();
         app.MapArrivalNotificationEndpoints();
         app.MapTorchDesigner();

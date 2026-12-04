@@ -1,5 +1,18 @@
 # Quasar decision record
 
+## Approved direction and implemented model — Planets 0.2 (2026-12-04)
+
+Use the same headless procedural terrain system for known and fictional bodies.
+Scientific terrain for Sol supplies survey constraints, while the generator
+supplies finer gameplay detail. The game exposes the evidence behind both.
+
+The first implementation uses local, independently compressed geographic
+blocks prepared offline. It keeps each campaign's geography definition fixed
+and renders a bounded visible sample in the existing PixiJS and Babylon.js
+views. A pressure-level world keeps its vertical atmospheric reference. Save
+v14 pins geography and retains terrain-aware ground leg heights. See the
+[workspace guide](PLANETS.md) and [issue #67](https://github.com/Docbuchanan84/Quasar/issues/67).
+
 ## Approved — Planets 0.1 foundation (2026-12-03)
 
 Use the existing celestial identities, ephemeris, and campaign clock for

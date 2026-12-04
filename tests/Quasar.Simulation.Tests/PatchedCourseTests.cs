@@ -211,7 +211,7 @@ public sealed class PatchedCourseTests
             Propulsion = version < 3 ? null : ship.Propulsion,
             FreeCoast = ship.FreeCoast! with { AutomaticPrimary = version >= 5 }
         };
-        var restored = SystemLab.RestoreState(state with { Simulation = state.Simulation.ForLegacyCheckpoint(version) with { Spacecraft = [ship] } });
+        var restored = SystemLab.RestoreState(state with { Simulation = state.Simulation.ForLegacyCheckpoint(version) with { Spacecraft = [ship] }, Geography = default });
         Assert.Equal(ship.Propulsion, restored.ExportState().Simulation.Spacecraft[0].Propulsion);
         Assert.Equal(ship.FreeCoast.InitialRelativeState.ToRuntime(),
             OrbitalNavigation.ToLocal(SolarSystem.CreateCatalogue(), ship.PrimaryBodyId, 0, restored.ShipStateAt(0)));

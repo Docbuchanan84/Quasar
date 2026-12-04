@@ -73,7 +73,8 @@ public sealed class SqliteCampaignStoreTests : IDisposable
         if (version == 3) ship = ship with { FreeCoast = ship.FreeCoast! with { AutomaticPrimary = false } };
         var state = exported with
         {
-            Simulation = exported.Simulation.ForLegacyCheckpoint(version) with { Spacecraft = [ship] }
+            Simulation = exported.Simulation.ForLegacyCheckpoint(version) with { Spacecraft = [ship] },
+            Geography = default
         };
 
         var save = store.SaveNamed(campaign.Id, 0, "Original", Build, state);
@@ -100,7 +101,8 @@ public sealed class SqliteCampaignStoreTests : IDisposable
         var ship = state.Simulation.Spacecraft[0];
         var legacy = state with
         {
-            Simulation = state.Simulation.ForLegacyCheckpoint(2) with { Spacecraft = [ship with { Propulsion = null, FreeCoast = ship.FreeCoast! with { AutomaticPrimary = false } }] }
+            Simulation = state.Simulation.ForLegacyCheckpoint(2) with { Spacecraft = [ship with { Propulsion = null, FreeCoast = ship.FreeCoast! with { AutomaticPrimary = false } }] },
+            Geography = default
         };
         var previous = store.SaveRecovery(campaign.Id, 0, Build, legacy);
         var current = store.SaveRecovery(campaign.Id, 1, Build, state);

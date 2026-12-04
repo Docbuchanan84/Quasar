@@ -22,13 +22,15 @@ export default function CelestialInspector({ object, instanceId, online }: {
     </div>
   )
 
-  const { orbit, facts, placement } = definition
+  const { orbit, facts, placement, shape } = definition
   const canPlace = Object.values(placement).some(Boolean)
+  const canInspect = shape?.datumId && shape.equatorialRadiusKm && shape.polarRadiusKm
   return (
     <div className="celestial-details">
-      {canPlace ? (
+      {canInspect && (
         <a className="planet-link" href={workspaceLink(object.id)}>Open planetary workspace</a>
-      ) : <p className="muted">Planetary placement unavailable for this body.</p>}
+      )}
+      {!canPlace && <p className="muted">Planetary placement unavailable for this body.</p>}
       <h3>Physical and environmental properties</h3>
       <dl>
         {facts.map((fact, index) => (

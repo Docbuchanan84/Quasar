@@ -1,18 +1,99 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Engine } from '@babylonjs/core/Engines/engine'
+import type { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera'
 import { Scene } from '@babylonjs/core/scene'
 import { Color3, Color4, Matrix, Vector3 } from '@babylonjs/core/Maths/math'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture'
 import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer'
-import type { Mesh } from '@babylonjs/core/Meshes/mesh'
+import { Mesh } from '@babylonjs/core/Meshes/mesh'
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import '@babylonjs/core/Culling/ray'
 import { MapGesture } from '../mapGestures'
 import { createSpaceCamera, scaleCameraPan, stopCamera } from '../spaceCamera'
 import { PlanetMapControls, type MapAction } from './PlanetMapControls'
-import { globeCoordinate, globePoint, globeRayHit } from './planetProjection'
+import { globeCoordinate, globePoint, globeRayHit, wrapLongitude } from './planetProjection'
 import { fixtureKinds, type PlanetMapProps } from './planetary'
+import { tileBounds, type TerrainView, type TerrainVisual } from './terrainTiles'
+
+function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: number) {
+  const bounds = tileBounds(visual.tile)
+  const name = `terrain-${visual.tile.level}-${visual.tile.x}-${visual.tile.y}`
+  const mesh = new Mesh(name, scene)
+  const material = new StandardMaterial(name, scene)
+  material.disableLighting = true
+  material.backFaceCulling = false
+  material.diffuseColor = Color3.Black()
+  material.specularColor = Color3.Black()
+  material.emissiveColor = Color3.Black()
+  const texture = new DynamicTexture(name, visual.canvas, scene, false, Texture.BILINEAR_SAMPLINGMODE)
+  texture.hasAlpha = true
+  texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE
+  texture.update(false)
+  material.diffuseTexture = material.emissiveTexture = texture
+  material.useAlphaFromDiffuseTexture = true
+  mesh.material = material
+  mesh.isPickable = false
+
+  const positions: number[] = []
+  const indices: number[] = []
+  const uvs: number[] = []
+  // The overlay follows the reference figure and stays above the globe's chordal mesh.
+  const divisions = Math.max(2, Math.ceil((bounds.east - bounds.west) / 3))
+  for (let row = 0; row <= divisions; row++) {
+    const v = row / divisions
+    for (let column = 0; column <= divisions; column++) {
+      const u = column / divisions
+      const point = globePoint({
+        latitudeDegrees: bounds.north + v * (bounds.south - bounds.north),
+        longitudeDegrees: bounds.west + u * (bounds.east - bounds.west),
+      }, polarRatio, 0.001)
+      positions.push(point.x, point.y, point.z)
+      uvs.push(u, v)
+      if (column < divisions && row < divisions) {
+        const topLeft = row * (divisions + 1) + column
+        const bottomLeft = topLeft + divisions + 1
+        indices.push(topLeft, bottomLeft, topLeft + 1, topLeft + 1, bottomLeft, bottomLeft + 1)
+      }
+    }
+  }
+  const data = new VertexData()
+  data.positions = positions
+  data.indices = indices
+  data.uvs = uvs
+  data.applyToMesh(mesh)
+  return mesh
+}
+
+function visibleTerrain(scene: Scene, camera: ArcRotateCamera, width: number, height: number, polarRatio: number): TerrainView {
+  const distance = Math.hypot(camera.position.x, camera.position.y, camera.position.z / polarRatio)
+  const fullMapPixels = Math.PI * height / (Math.max(0.02, distance - 1) * Math.tan(camera.fov / 2))
+  const identity = Matrix.Identity()
+  const points = [0, 0.5, 1].flatMap((v) => [0, 0.5, 1].map((u) => {
+    const ray = scene.createPickingRay(u * width, v * height, identity, camera)
+    const hit = globeRayHit(ray.origin, ray.direction, polarRatio)
+    return hit ? globeCoordinate(hit.point, polarRatio) : null
+  }))
+  if (points.every((point) => point !== null)) {
+    const centerLongitude = points[4].longitudeDegrees
+    const offsets = points.map((point) => wrapLongitude(point.longitudeDegrees - centerLongitude))
+    const westOffset = Math.min(...offsets), eastOffset = Math.max(...offsets)
+    const north = Math.max(...points.map((point) => point.latitudeDegrees))
+    const south = Math.min(...points.map((point) => point.latitudeDegrees))
+    const margin = 0.25 + 0.12 * Math.max(eastOffset - westOffset, north - south)
+    return { fullMapPixels, bounds: { west: westOffset + centerLongitude - margin, east: eastOffset + centerLongitude + margin,
+      north: Math.min(90, north + margin), south: Math.max(-90, south - margin) } }
+  }
+  const eye = globeCoordinate(camera.position, polarRatio)
+  const angle = Math.acos(1 / Math.max(1, distance)) * 180 / Math.PI + 3
+  const touchesPole = Math.abs(eye.latitudeDegrees) + angle >= 90
+  const extent = touchesPole ? 180 : Math.asin(Math.min(1,
+    Math.sin(angle * Math.PI / 180) / Math.cos(eye.latitudeDegrees * Math.PI / 180))) * 180 / Math.PI
+  return { fullMapPixels, bounds: { west: eye.longitudeDegrees - extent, east: eye.longitudeDegrees + extent,
+    north: Math.min(90, eye.latitudeDegrees + angle), south: Math.max(-90, eye.latitudeDegrees - angle) } }
+}
 
 export default function PlanetMap3d(props: PlanetMapProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -22,8 +103,11 @@ export default function PlanetMap3d(props: PlanetMapProps) {
   const [error, setError] = useState(false)
   const { datum, textureUrl } = props
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current = props
+  }, [props])
+
+  useEffect(() => {
     sync.current()
   }, [props])
 
@@ -103,6 +187,8 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       const grid = MeshBuilder.CreateLineSystem('coordinate-grid', { lines: gridLines, useVertexAlpha: false }, scene)
       grid.isPickable = false
       grid.color = Color3.FromHexString('#587e93')
+      grid.renderingGroupId = 1
+      scene.setRenderingAutoClearDepthStencil(1, false)
 
       const markers = new Map<string, Mesh>()
       const materials = new Map(fixtureKinds.map((fixture) => [fixture.kind, material(fixture.kind, fixture.color)]))
@@ -110,8 +196,16 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       const target = MeshBuilder.CreateSphere('picked-coordinate', { diameter: 0.042, segments: 8 }, scene)
       target.material = material('picked-coordinate', 0xf0f6fa)
       target.isPickable = false
+      target.renderingGroupId = 1
+      let terrainMeshes: Mesh[] = []
+      let activeVisuals: TerrainVisual[] | undefined
       const syncMarkers = () => {
-        const { entities, selectedId, target: point } = current.current
+        const { entities, selectedId, target: point, terrain } = current.current
+        if (terrain.visuals !== activeVisuals) {
+          activeVisuals = terrain.visuals
+          for (const patch of terrainMeshes) patch.dispose(false, true)
+          terrainMeshes = activeVisuals.map((visual) => makeTerrainPatch(scene, visual, polarRatio))
+        }
         const ids = new Set(entities.map((entity) => entity.id))
         for (const [id, marker] of markers) {
           if (!ids.has(id)) { marker.dispose(); markers.delete(id) }
@@ -124,6 +218,7 @@ export default function PlanetMap3d(props: PlanetMapProps) {
               marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 0, size: 0.048 }, scene)
             else marker = MeshBuilder.CreateSphere(entity.id, { diameter: 0.07, segments: 8 }, scene)
             marker.metadata = { entityId: entity.id }
+            marker.renderingGroupId = 1
             markers.set(entity.id, marker)
           }
           const selected = selectedId === entity.id
@@ -192,7 +287,22 @@ export default function PlanetMap3d(props: PlanetMapProps) {
         if (control === 'reset') reset()
         else camera.radius = Math.max(1.12, Math.min(24, camera.radius * (control === 'zoomIn' ? 0.75 : 1 / 0.75)))
       }
-      const renderScene = () => scene.render()
+      let lastTerrainView = -Infinity
+      let lastTerrainCamera = ''
+      const renderScene = () => {
+        scene.render()
+        const { terrain } = current.current
+        const now = performance.now()
+        if (terrain.enabled && now - lastTerrainView >= 120) {
+          lastTerrainView = now
+          const signature = `${camera.alpha}:${camera.beta}:${camera.radius}:${camera.target.x}:${camera.target.y}:${camera.target.z}:${canvas.clientWidth}:${canvas.clientHeight}`
+          if (lastTerrainCamera !== signature) {
+            lastTerrainCamera = signature
+            terrain.reportView(visibleTerrain(scene, camera, canvas.clientWidth, canvas.clientHeight, polarRatio))
+          }
+        }
+        if (!terrain.enabled) lastTerrainCamera = ''
+      }
       const visibility = () => {
         if (document.hidden) { cancel(); renderer.stopRenderLoop(renderScene) }
         else if (!contextLost) renderer.runRenderLoop(renderScene)

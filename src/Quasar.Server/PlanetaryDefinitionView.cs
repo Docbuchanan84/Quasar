@@ -28,7 +28,7 @@ public sealed record PlanetaryDefinitionView(string InstanceId, string BodyId, s
         var flags = physical?.Placement ?? BodyPlacementCapabilities.None;
         var ground = flags.HasFlag(BodyPlacementCapabilities.Ground);
         var shape = physical?.Shape?.Observation?.Value;
-        var shapeView = shape is null ? null : new PlanetaryShapeView(shape.DatumId, shape.Kind switch
+        var shapeView = shape is null ? null : new PlanetaryShapeView(PlanetaryGeography.InspectionDatum(body.Id, shape), shape.Kind switch
         {
             ReferenceSurfaceKind.SolidSurface => "solid",
             ReferenceSurfaceKind.AtmosphericPressureLevel => "pressureLevel",
@@ -121,7 +121,10 @@ public sealed partial class LabSession
         lock (gate)
         {
             instance = instanceId;
-            catalogue = RequireWorld().PlanetaryBodies;
+            var lab = RequireWorld();
+            if (bodyId == PlanetaryGeography.ShowcaseId)
+                return PlanetaryDefinitionView.From(instance, lab.Geography.ShowcaseProperties());
+            catalogue = lab.PlanetaryBodies;
         }
         return PlanetaryDefinitionView.From(instance, catalogue.GetBodyProperties(bodyId));
     }

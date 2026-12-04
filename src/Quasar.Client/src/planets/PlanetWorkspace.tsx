@@ -5,10 +5,13 @@ import { formatTime } from '../lab'
 import MapBoundary from '../MapBoundary'
 import SimulationClock from '../SimulationClock'
 import { useVersionedLabSession } from '../useLabSession'
+import { GeographyControls, GeographyPointDetails, GeographyPointInput } from './PlanetGeographyInspector'
+import { useGeographyMetadata, useGeographyPoint, useTerrainDisplay, type InspectionLocation } from './planetGeography'
 import {
-  activeMovement, fixtureKinds, formatCoordinate, formatNumber, planetPath, systemLink,
+  activeMovement, fixtureKinds, formatCoordinate, formatNumber, planetPath, systemLink, workspaceLink,
   type BodyDefinition, type Coordinate, type FixtureKind, type MapDatum, type PlanetaryEntity, type PlanetarySnapshot,
 } from './planetary'
+import type { TerrainStyle } from './terrainTiles'
 import { useBodyDefinition } from './useBodyDefinition'
 import earthTexture from './textures/earth.webp'
 import marsTexture from './textures/mars.webp'
@@ -40,6 +43,7 @@ type Draft = SessionVersion & {
   height: string
   heading: string
   speedMetres: string
+  terrainRelative: boolean
 }
 
 function mapDatum(shape: BodyDefinition['shape']): MapDatum | null {
@@ -68,6 +72,7 @@ function FixtureDetails({ entity, elapsedTicks }: { entity: PlanetaryEntity; ela
       <dl>
         <div><dt>Latitude, longitude</dt><dd data-testid="fixture-coordinates">{formatCoordinate(entity)}</dd></div>
         <div><dt>Ellipsoid height</dt><dd>{formatNumber(entity.heightKm, 6)} km</dd></div>
+        <div><dt>Placement reference</dt><dd>{entity.terrainRelative ? 'Local terrain' : 'Reference ellipsoid'}</dd></div>
         <div><dt>Heading</dt><dd>{formatNumber(entity.headingDegrees)}°</dd></div>
         <div><dt>Dimensions</dt><dd>{[lengthMetres, widthMetres, heightMetres].map((value) => formatNumber(value)).join(' × ')} m</dd></div>
         <div><dt>Body-relative speed</dt><dd>{formatNumber(entity.speedKmPerSecond * 1000)} m/s</dd></div>
@@ -80,17 +85,20 @@ function FixtureDetails({ entity, elapsedTicks }: { entity: PlanetaryEntity; ela
   )
 }
 
-function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
+function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, command }: {
   definition: BodyDefinition
   datum: MapDatum
   snapshot: PlanetarySnapshot
   disabled: boolean
+  online: boolean
   command: PlanetaryCommand
 }) {
   const [view, setView] = useState<'2d' | '3d'>('2d')
   const [selectedId, setSelectedId] = useState('')
-  const [picked, setPicked] = useState<Coordinate | null>(null)
+  const [picked, setPicked] = useState<InspectionLocation | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [style, setStyle] = useState<Omit<TerrainStyle, 'intervalMetres'>>({ layer: 'imagery', contours: false, bathymetry: false })
+  const [interval, setInterval] = useState<number | null>(null)
   const selected = snapshot.entities.find((entity) => entity.id === selectedId)
   const selectedMovement = selected && activeMovement(selected, snapshot.elapsedTicks)
   const orderTarget = selectedMovement ? { latitudeDegrees: selectedMovement.destinationLatitudeDegrees,
@@ -101,6 +109,12 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
   const target = draft ? draftPoint(draft) : picked ?? orderTarget
   const MapView = view === '2d' ? Map2D : Map3D
   const textureUrl = surfaceTextures.get(definition.bodyId)
+  const geography = useGeographyMetadata(definition.bodyId, snapshot.instanceId, online)
+  const metadata = geography?.value
+  const pointLocation = picked ?? (paused ? selected : null) ?? null
+  const point = useGeographyPoint(definition.bodyId, snapshot.instanceId, metadata?.version, pointLocation, online)
+  const terrain = useTerrainDisplay(definition.bodyId, metadata, online, datum.equatorialRadiusKm, style, interval)
+  const pressureReference = datum.kind === 'pressureLevel'
 
   function select(id: string) {
     setSelectedId(id)
@@ -113,21 +127,24 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
       setDraft({ ...draft, latitude: String(point.latitudeDegrees), longitude: String(point.longitudeDegrees) })
     } else {
       setSelectedId('')
-      setPicked(point)
+      setPicked({ ...point, heightKm: picked?.heightKm ?? 0, depthKm: picked?.depthKm })
     }
   }
 
   function openDraft(operation: Draft['operation']) {
     const entity = operation === 'place' ? undefined : selected
-    const kind = entity?.kind ?? supportedKinds[0].kind
+    const kind = entity?.kind ?? supportedKinds[0]?.kind
+    if (!kind) return
     const point = operation === 'move' ? null : entity ?? picked
+    const terrainRelative = entity?.terrainRelative ?? (entity ? false : !!metadata?.hasTerrain)
     setDraft({
       operation, kind, entityId: entity?.id ?? '', instanceId: snapshot.instanceId, revision: snapshot.revision,
       latitude: point ? String(point.latitudeDegrees) : '',
       longitude: point ? String(point.longitudeDegrees) : '',
-      height: String(entity?.heightKm ?? (kind === 'atmosphericVehicle' ? 1 : 0)),
+      height: String(kind === 'atmosphericVehicle' ? (terrainRelative ? 1 : entity?.heightKm ?? 1) : 0),
       heading: String(entity?.headingDegrees ?? 0),
       speedMetres: String(kind === 'groundVehicle' ? 10 : 100),
+      terrainRelative,
     })
   }
 
@@ -139,7 +156,7 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
     const dynamics = draft.operation === 'move'
       ? { speedKmPerSecond: Number(draft.speedMetres) / 1000 }
       : { heightKm: draft.kind === 'atmosphericVehicle' ? Number(draft.height) : 0, headingDegrees: Number(draft.heading) }
-    const succeeded = await command(draft.operation, { ...point, ...placement, ...dynamics }, draft, (result) => {
+    const succeeded = await command(draft.operation, { ...point, ...placement, ...dynamics, terrainRelative: draft.terrainRelative }, draft, (result) => {
       if (result.editedEntityId) select(result.editedEntityId)
     })
     if (succeeded) setDraft(null)
@@ -155,10 +172,15 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
             <button type="button" aria-pressed={view === '3d'} onClick={() => setView('3d')}>3D</button>
           </div>
         </div>
+        {metadata?.hasTerrain && (
+          <GeographyControls metadata={metadata} style={style} onStyle={setStyle} manualInterval={interval}
+            onInterval={setInterval} intervalMetres={terrain.intervalMetres} minContour={terrain.minContour}
+            loading={terrain.loading} error={terrain.error} retry={terrain.retry} />
+        )}
         <div className="map-viewport">
           <MapBoundary key={view}>
             <Suspense fallback={<p className="loading">Loading planetary map…</p>}>
-              <MapView datum={datum} textureUrl={textureUrl} entities={snapshot.entities} selectedId={selectedId}
+              <MapView datum={datum} textureUrl={textureUrl} terrain={terrain.display} entities={snapshot.entities} selectedId={selectedId}
                 target={target} choosingPoint={!!draft} onSelect={select} onPoint={pick} />
             </Suspense>
           </MapBoundary>
@@ -173,13 +195,13 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
           )}
         </div>
         <div className="map-footer planetary-map-footer">
-          <span>Latitude north-positive · longitude east-positive · ellipsoid heights</span>
+          <span>Latitude north-positive · longitude east-positive · {pressureReference ? '1-bar reference level' : 'ellipsoid heights'}</span>
           <small>{datum.datumId}</small>
         </div>
       </section>
-      <aside className="inspector" aria-label="Planetary fixtures">
+      <aside className="inspector" aria-label="Planetary inspection and fixtures">
         <div className="details-body fixture-panel">
-          <h2>Fixtures</h2>
+          {(supportedKinds.length > 0 || !!snapshot.entities.length) && <h2>Fixtures</h2>}
           {snapshot.entities.length > 0 && (
             <ul className="fixture-roster">
               {snapshot.entities.map((entity, index) => (
@@ -191,8 +213,8 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
             </ul>
           )}
           {selected && <FixtureDetails entity={selected} elapsedTicks={snapshot.elapsedTicks} />}
-          {!paused && <p className="muted">Stop time to place or edit fixtures.</p>}
-          {!draft && (
+          {!paused && supportedKinds.length > 0 && <p className="muted">Stop time to place or edit fixtures.</p>}
+          {!draft && supportedKinds.length > 0 && (
             <div className="order-buttons">
               <button type="button" disabled={disabled || !paused} className="primary" onClick={() => openDraft('place')}>Place fixture</button>
               {selected && <button type="button" disabled={disabled || !paused} onClick={() => openDraft('reposition')}>Reposition</button>}
@@ -225,15 +247,27 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
                   <input type="number" step="any" required value={draft.longitude}
                     onChange={(event) => setDraft({ ...draft, longitude: event.target.value })} />
                 </label>
-                {draft.operation === 'move' ? (
-                  <label>Reference speed (m/s)
-                    <input type="number" min={0} step="any" required value={draft.speedMetres}
-                      onChange={(event) => setDraft({ ...draft, speedMetres: event.target.value })} />
+                {draft.operation !== 'move' && metadata?.hasTerrain && (
+                  <label className="geography-check">
+                    <input type="checkbox" checked={draft.terrainRelative} onChange={(event) => setDraft({
+                      ...draft, terrainRelative: event.target.checked,
+                      height: draft.kind === 'atmosphericVehicle' ? '1' : '0',
+                    })} />
+                    Place relative to terrain
                   </label>
+                )}
+                {draft.operation === 'move' ? (
+                  <>
+                    {draft.terrainRelative && <p>The host checks this route against terrain.</p>}
+                    <label>Reference speed (m/s)
+                      <input type="number" min={0} step="any" required value={draft.speedMetres}
+                        onChange={(event) => setDraft({ ...draft, speedMetres: event.target.value })} />
+                    </label>
+                  </>
                 ) : (
                   <>
                     {draft.kind === 'atmosphericVehicle' && (
-                      <label>Ellipsoid height (km)
+                      <label>{draft.terrainRelative ? 'Clearance above terrain (km)' : 'Ellipsoid height (km)'}
                         <input type="number" min={0} step="any" required value={draft.height}
                           onChange={(event) => setDraft({ ...draft, height: event.target.value })} />
                       </label>
@@ -249,6 +283,26 @@ function FixturesWorkspace({ definition, datum, snapshot, disabled, command }: {
               <button type="button" onClick={() => setDraft(null)} disabled={disabled && !stale}>Cancel edit</button>
             </form>
           )}
+          {supportedKinds.length === 0 && <p className="muted">Fixture placement is unavailable on {definition.name}.</p>}
+          <section className="geography-inspection" aria-label="Geography point inspector">
+            <h2>Point inspection</h2>
+            {geography?.error && <p role="status">{geography.error}</p>}
+            {metadata && !metadata.hasTerrain && !pressureReference && (
+              <p className="muted">Terrain is unavailable for this campaign.</p>
+            )}
+            {!pointLocation && <p className="muted">Tap the map to inspect a location.</p>}
+            {pointLocation && metadata && !point && online && <p role="status">Reading location…</p>}
+            {point?.error && <p role="status">{point.error}</p>}
+            {point?.value && <GeographyPointDetails point={point.value} pressureReference={pressureReference} />}
+            <details>
+              <summary>Enter coordinates</summary>
+              <GeographyPointInput key={picked ? `${picked.latitudeDegrees}:${picked.longitudeDegrees}:${picked.heightKm}:${picked.depthKm}` : 'coordinates'}
+                selected={pointLocation} isPressureReference={pressureReference} onInspect={(location) => {
+                  setSelectedId('')
+                  setPicked(location)
+                }} />
+            </details>
+          </section>
         </div>
       </aside>
     </div>
@@ -265,7 +319,6 @@ export default function PlanetWorkspace({ bodyId }: { bodyId: string }) {
   const body = useBodyDefinition(bodyId, snapshot?.instanceId ?? '', online)
   const shape = body.definition?.shape ?? null
   const datum = useMemo(() => mapDatum(shape), [shape])
-  const canPlace = body.definition && Object.values(body.definition.placement).some(Boolean)
   const disabled = !online || pending
 
   return (
@@ -278,6 +331,7 @@ export default function PlanetWorkspace({ bodyId }: { bodyId: string }) {
       </header>
       <nav aria-label="Planetary navigation" className="planet-navigation">
         <a href={systemLink(bodyId)} className="planet-link">← System Lab</a>
+        {bodyId !== 'planet-geography-test' && <a href={workspaceLink('planet-geography-test')} className="planet-link">Fictional terrain showcase</a>}
       </nav>
       <CampaignPanel status={status} online={online} pending={pending} message={session.campaignMessage} onAction={session.campaignAction} />
       {(notice || scopeNotice || !online) && (
@@ -291,10 +345,10 @@ export default function PlanetWorkspace({ bodyId }: { bodyId: string }) {
         <>
           <SimulationClock clock={snapshot} elapsedTicks={snapshot.elapsedTicks} disabled={disabled} pending={pending} command={command} />
           {body.definition ? (
-            canPlace && datum ? (
-              <FixturesWorkspace key={`${snapshot.instanceId}:${bodyId}`} definition={body.definition} datum={datum}
-                snapshot={snapshot} disabled={disabled} command={command} />
-            ) : <p className="muted">Planetary placement is unavailable on {body.definition.name}.</p>
+            datum ? (
+              <PlanetaryWorkspace key={`${snapshot.instanceId}:${bodyId}`} definition={body.definition} datum={datum}
+                snapshot={snapshot} disabled={disabled} online={online} command={command} />
+            ) : <p className="muted">Planetary inspection is unavailable on {body.definition.name}.</p>
           ) : (
             <div className="notice" role="status">
               {body.error ?? 'Loading body reference geometry…'}

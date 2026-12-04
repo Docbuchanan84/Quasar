@@ -15,11 +15,12 @@ SystemLab candidate = SystemLab.RestoreState(decoded);
 ```
 
 - `SystemLabState` contains `Simulation`, `LastEventSequence`, and ordered
-  `History` entries, with optional `PlanetaryEntities`. `SimulationState`
+  `History` entries, with optional `PlanetaryEntities` and `Geography`. `SimulationState`
   contains `FormatVersion`,
   `ElapsedTicks`, `Bodies`, and `Spacecraft`. The nested
   `Simulation.FormatVersion` versions the entire checkpoint. The current version
-  is `SimulationState.CurrentFormatVersion` (13). Version 13 adds optional
+  is `SimulationState.CurrentFormatVersion` (14). Version 14 adds pinned geography
+  definitions and optional terrain-aware fixture state. Version 13 adds optional
   body physical definitions and planetary fixture state. Version 12 adds an optional
   coast before the first burn of a finite course. Version 11 records whether a
   sail course uses the extended search horizon and trim limits. Earlier sail
@@ -35,7 +36,7 @@ SystemLab candidate = SystemLab.RestoreState(decoded);
   rocket-equation impulses on integer clock ticks without exceeding rated thrust.
   All patched paths and their boundaries are rebuilt and validated on load,
   including current primary, remaining fuel, and consumed history events.
-  Versions 1–12 remain readable with their original equipment and motion state.
+  Versions 1–13 remain readable with their original equipment and motion state.
   Version 6 adds finite courses.
   Version 5 records automatic
   primary selection on eligible free coasts. Older free coasts keep their
@@ -78,10 +79,16 @@ SystemLab candidate = SystemLab.RestoreState(decoded);
 - A planetary fixture stores its ID, body and datum IDs, dimensions, geodetic
   anchor and heading, anchor tick, and optional destination and reference speed.
   Restore validates the fixture against the saved body and rebuilds its path.
-  Loading a v1–v12 checkpoint in the System Lab adds new physical facts only
+  Terrain-relative ground orders include bounded, equally spaced ellipsoid heights.
+  The vertical velocity follows the derivative of that stored height profile.
+  A v13 fixture or active order retains its original height mode. Loading a v1–v12 checkpoint in the System Lab adds new physical facts only
   when the complete saved catalogue matches the shipped Sol orbital definitions.
   Legacy saves start with zero fixtures. The authoritative clock, ship state,
-  and flight history retain their saved values. See [Planets 0.1](PLANETS.md).
+  and flight history retain their saved values. See the [planetary guide](PLANETS.md).
+- A geography definition stores the body ID, seed, generator version, and the
+  ID and content hash of a pinned scientific pack when available. Terrain blocks
+  live outside the checkpoint. Restore remains usable with a missing pack and
+  marks the dependent point reads and new terrain commands unavailable.
 - Export is a detached immutable capture. Bodies and ships are exported in
   ordinal ID order. History, segments, and burns retain their execution order.
   Use the same single-writer synchronization as for world commands. Encoding can
@@ -113,7 +120,7 @@ bytes produced by `SimulationStateJson` alongside a signed 64-bit clock, a
 simulation format version, and a SHA-256 digest. It checks the size, digest,
 metadata, decoded format and clock, and detached `SystemLab.RestoreState`
 before returning a checkpoint. Storage schema and simulation format have
-separate versions. Version 12 readers reject v13 checkpoint payloads. Keep a
+separate versions. Version 13 readers reject v14 checkpoint payloads. Keep a
 verified pre-release application and save pair for rollback. The [host lifecycle](CAMPAIGN_LIFECYCLE.md) installs the
 validated candidate and starts it stopped.
 
