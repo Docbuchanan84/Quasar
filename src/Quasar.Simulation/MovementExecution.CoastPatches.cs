@@ -5,7 +5,7 @@ public sealed partial class MovementExecution
     private const double BoundaryToleranceKm = 1e-5;
     private const long SearchWindow = 30 * TimeSpan.TicksPerDay;
     private readonly record struct CoastSample(CelestialState Local, Vector3d RelativePosition);
-    private sealed record CoastPatch(long AtTicks, string Primary, TwoBodyTrajectory Coast);
+    internal sealed record CoastPatch(long AtTicks, string Primary, TwoBodyTrajectory Coast);
     private readonly record struct SphereBoundary(string BodyId, string NextPrimary, double RadiusKm, bool IsExit, double ChildAcceleration = 0);
 
     internal string PrimaryOf(string id) => spacecraft[id].Primary;

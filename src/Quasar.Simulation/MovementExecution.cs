@@ -24,6 +24,8 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
         public (TrajectoryDestination Destination, long ArrivalTicks)? Rendezvous;
         public long Generation;
         public int NextBoundary;
+
+        public Spacecraft Copy() => (Spacecraft)MemberwiseClone();
     }
     private readonly Dictionary<string, Spacecraft> spacecraft = new(StringComparer.Ordinal);
     private readonly PriorityQueue<(string Id, long Generation), (long Ticks, long Sequence)> boundaries = new();
@@ -189,30 +191,52 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
     {
         ArgumentOutOfRangeException.ThrowIfNegative(duration.Ticks);
         var deadline = checked(ElapsedTicks + duration.Ticks);
+        return ApplyAdvance(PrepareAdvance(ElapsedTicks, deadline, duration.Ticks > 0));
+    }
+
+    internal sealed record PreparedAdvance(long AtTicks, bool HasBoundary, List<(string Id, CoastPatch Patch)> Patches);
+
+    internal PreparedAdvance PrepareAdvance(long from, long deadline, bool checkCoasts = true,
+        IEnumerable<string>? coastsToCheck = null)
+    {
         DiscardObsolete();
-        var at = boundaries.TryPeek(out _, out var next) ? Math.Min(deadline, next.Ticks) : deadline;
-        var patches = new List<(string Id, Spacecraft Ship, CoastPatch Patch)>();
-        foreach (var (id, ship) in spacecraft)
+        var scheduled = boundaries.TryPeek(out _, out var next);
+        var at = scheduled ? Math.Min(deadline, next.Ticks) : deadline;
+        var patches = new List<(string Id, CoastPatch Patch)>();
+        if (checkCoasts)
         {
-            if (!ship.AutomaticPrimary || ship.Coast is not { } coast) continue;
-            var cursor = ElapsedTicks;
-            while (cursor <= at && duration.Ticks > 0)
+            var candidates = coastsToCheck is null
+                ? spacecraft
+                : coastsToCheck.Select(id => KeyValuePair.Create(id, spacecraft[id]));
+            foreach (var (id, ship) in candidates)
             {
-                var through = cursor > long.MaxValue - SearchWindow ? at : Math.Min(at, cursor + SearchWindow);
-                if (FindCoastPatch(coast, ship.Primary, cursor, through) is { } patch)
+                if (!ship.AutomaticPrimary || ship.Coast is not { } coast) continue;
+                var cursor = from;
+                while (cursor <= at)
                 {
-                    at = patch.AtTicks;
-                    patches.Add((id, ship, patch));
-                    break;
+                    var through = cursor > long.MaxValue - SearchWindow ? at : Math.Min(at, cursor + SearchWindow);
+                    if (FindCoastPatch(coast, ship.Primary, cursor, through) is { } patch)
+                    {
+                        at = patch.AtTicks;
+                        patches.Add((id, patch));
+                        break;
+                    }
+                    if (through == at) break;
+                    cursor = through;
                 }
-                if (through == at) break;
-                cursor = through;
             }
         }
+        return new(at, scheduled && next.Ticks == at || patches.Count > 0, patches);
+    }
+
+    internal MovementEvent[] ApplyAdvance(PreparedAdvance prepared)
+    {
+        var at = prepared.AtTicks;
         var events = new List<MovementEvent>();
-        foreach (var (id, ship, patch) in patches)
+        foreach (var (id, patch) in prepared.Patches)
         {
             if (patch.AtTicks != at) continue;
+            var ship = spacecraft[id];
             ship.Primary = patch.Primary;
             ship.Coast = patch.Coast;
             events.Add(new(at, id, "primary-change"));
