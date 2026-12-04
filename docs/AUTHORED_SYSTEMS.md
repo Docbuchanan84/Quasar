@@ -15,4 +15,4 @@ Legacy restore uses the catalogue stored in the checkpoint. It recognizes Sol's 
 
 The automated compatibility fixtures cover pre-v13 Sol, v1 Helios and a modified Sol checkpoint, identical local IDs in two systems, a three-dimensional interstellar coordinate, a moving far-field transform and round-trip Earth surface velocity.
 
-[Horizons reference frames](https://ssd.jpl.nasa.gov/horizons/manual.html) · [ICRS and Galactocentric convention](https://docs.astropy.org/en/stable/coordinates/galactocentric.html) · [Quasar celestial mechanics](CELESTIAL_MECHANICS.md)
+[Horizons reference frames](https://ssd.jpl.nasa.gov/horizons/manual.html) · [Fixed ICRS-to-Galactic basis reference](https://github.com/liberfa/erfa/blob/v2.0.1/src/icrs2g.c#L69-L89) · [ICRS and Galactocentric convention](https://docs.astropy.org/en/stable/coordinates/galactocentric.html) · [Quasar celestial mechanics](CELESTIAL_MECHANICS.md)

@@ -1,5 +1,19 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 authored system scopes and frames
+
+- Routed Sol, Helios and modified legacy catalogues through a shared authored
+  system definition. Each catalogue keeps its original orbit, gravity, figure,
+  and terrain inputs. Scenario creation still owns starting ships and trials.
+- Added a Sol-centred three-dimensional frame that retains fine local offsets
+  and velocities independently of stellar generation bounds. The built-in
+  Sol catalogue uses its existing J2000 ecliptic basis. Historical Helios and
+  modified legacy catalogues remain unplaced without an explicit frame.
+- Tested legacy restores, cross-system body references, moving far-field
+  transforms, and Earth body-fixed velocity. See the
+  [authored system contract](AUTHORED_SYSTEMS.md) and
+  [Phase C issue](https://github.com/Docbuchanan84/Quasar/issues/73).
+
 ## 2026-12-04 — Universe Generation 0.1 deterministic identities
 
 - Added a headless universe manifest with a canonical seed, Sol-centered
