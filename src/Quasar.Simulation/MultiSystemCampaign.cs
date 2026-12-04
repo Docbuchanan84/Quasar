@@ -20,7 +20,7 @@ public sealed class MultiSystemCampaign
 {
     private sealed class Context(MovementExecution movement, long searchedThrough)
     {
-        public MovementExecution Movement = movement;
+        public MovementExecution Movement { get; } = movement;
         public long SearchedThrough = searchedThrough;
         public MovementExecution.PreparedAdvance? Next;
     }
@@ -150,23 +150,31 @@ public sealed class MultiSystemCampaign
                 foreach (var (id, context) in active)
                 {
                     if (context.Next is not { } next || next.AtTicks != earliest) continue;
-                    var movement = context.Movement.CopyForBoundary();
+                    var movement = context.Movement.StageBoundary(next);
                     PrepareChain(id, movement, next, effects);
                     staged.Add((context, movement));
                 }
 
+                if (staged.Count == 0)
+                {
+                    elapsedTicks = deadline;
+                    break;
+                }
+
                 var resolved = CampaignEventChain.Resolve(effects);
                 var finalSequence = checked(lastEventSequence + resolved.LongLength);
+                var published = new CampaignEvent[resolved.Length];
                 for (var index = 0; index < resolved.Length; index++)
                 {
                     var effect = resolved[index];
-                    emitted.Add(new(lastEventSequence + index + 1, earliest, effect.Id, effect.Cause, effect.Kind));
+                    published[index] = new(lastEventSequence + index + 1, earliest, effect.Id, effect.Cause, effect.Kind);
                 }
 
-                events.AddRange(emitted.GetRange(emitted.Count - resolved.Length, resolved.Length));
+                events.AddRange(published);
+                emitted.AddRange(published);
                 foreach (var (context, movement) in staged)
                 {
-                    context.Movement = movement;
+                    context.Movement.CommitBoundary(movement);
                     context.Next = null;
                     context.SearchedThrough = earliest;
                 }
