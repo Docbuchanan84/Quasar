@@ -26,7 +26,7 @@ During the initial setup, the existing authenticated Google Drive plugin fetched
 the record and native Google Docs structure/revision. Requested edits were made
 with revision guards and verified by exact content readback. Read and edit access
 worked in that session; future sessions must discover and verify their own tools
-rather than assuming another ChatGPT/Codex session's access.
+rather than assuming another ChatGPT, Codex, or Antigravity session's access.
 
 No dummy write, new bridge, Obsidian access, or automatic synchronization is needed.
 If authentication expires, use the official plugin reconnect flow. Ask the owner
@@ -40,8 +40,10 @@ for missing source access rather than guessing design decisions.
    calls for a shared design/tracking edit; verify the completed external write.
 3. Implement on a focused branch, validate, and update the development log and
    relevant decisions/plan/setup documents with the same change.
-4. Commit and push completed authorized project work; use pull requests and CI
-   for subsequent changes. Report the commit/PR and checks in the task handoff.
+4. Commit and push completed authorized project work to GitHub and coordinate
+   across agents (Codex and Antigravity) strictly through GitHub branches, pull
+   requests, issues, and CI — as if working on separate machines rather than
+   sharing local worktrees. Report the commit/PR and checks in the task handoff.
 5. Include one next step and actual limitations. Do not assume chats share hidden
    context or filesystem state. Keep a concise summary in reusable documents.
 
@@ -51,11 +53,13 @@ the owner's private running service or change Google Doc permissions.
 
 ## Agent instructions and current limits
 
-Root `AGENTS.md` records the approved frontend, mobile pillar, private hosting
-boundary, source roles, and contribution workflow. The updated file was read back
-in the working session; automatic loading in a fresh session was not separately
-tested. The project-specific no-Obsidian rule overrides general guidance only
-for Quasar. Existing global integrations were not changed.
+Root `AGENTS.md` is the shared instruction file loaded by both Codex and
+Antigravity, paired with reusable project skills under `.agents/skills/`. It
+records the approved frontend, mobile pillar, private hosting boundary, source
+roles, multi-agent worktree coordination, and contribution workflow. Keep shared
+instructions in `AGENTS.md` rather than duplicating them into agent-specific root
+files. The project-specific no-Obsidian rule overrides general guidance only for
+Quasar. Existing global integrations were not changed.
 
 The private System Lab is available for phone play. See [hosting](HOSTING.md)
 for startup and recovery and the [project plan](PROJECT_PLAN.md) for current
