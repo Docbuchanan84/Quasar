@@ -73,16 +73,25 @@ publish the live document link or full private snapshots to make access easier.
 
 - Preserve distinct roles for sources: the **live Google Game Design Record** is Quasar's shared source for project knowledge, design, and tracking; `docs/SOURCES.md` indexes source access and snapshots; `docs/DECISIONS.md` tracks technical decision status; code/tests document implemented behavior; `docs/PROJECT_PLAN.md` tracks implementation milestones. Keep relevant repository records consistent with the shared document without treating local copies as a competing project knowledge system.
 - Start by inspecting `docs/SOURCES.md`. It already refers to the Game Design Record and a dated local snapshot. Do not create competing copies or pretend the snapshot is current. Where a design decision depends on current text, prefer a **verified live read**, and report the source and date/version used.
-- A Google Docs URL or a ChatGPT connection does **not** prove that this Codex session can call Google APIs. Discover existing connectors/MCP capabilities first; verify read access by fetching the actual title and headings. Report read and write capability **separately**. Inspect the existing Google integration before installing or reconfiguring anything. Do not perform a dummy edit to prove write access.
+- A Google Docs URL or another chat's connection does **not** prove that the current Codex or Antigravity session can call Google APIs. Discover existing connectors/CLIs/MCP capabilities first (for example `gdocs` in Antigravity or the Google plugin in Codex); verify read access by fetching the actual title and headings. Report read and write capability **separately**. Inspect the existing Google integration before installing or reconfiguring anything. Do not perform a dummy edit to prove write access.
 - If live access is unavailable, use the existing dated snapshot for clearly labeled offline reference, and identify exactly what user action is needed to re-establish a live connection. Never represent exported files as automatic synchronization.
 - Changes to the Game Design Record require an explicit user instruction for the specific change; preserve structure, context, and distinctions between **confirmed**, **candidate**, and **open** items. Confirm execution/results before saying an external document was modified. Do not insert unapproved concepts as settled rules.
-- ChatGPT, Codex, and the owner do not automatically share hidden conversation context or filesystem state. Provide concise, reusable design and implementation handoffs in repository documents, and note which external source was actually updated.
+- ChatGPT, Codex, Antigravity, and the owner do not automatically share hidden conversation context or filesystem state. Provide concise, reusable design and implementation handoffs in repository documents, and note which external source was actually updated.
 - When evidence or sources conflict, surface the discrepancy to the owner rather than silently selecting the most convenient interpretation.
+
+## Multi-agent collaboration (Codex and Antigravity)
+
+- **Coordinate through GitHub like separate human contributors:** Even though Codex and Antigravity run on the same Windows PC, treat each other as teammates on separate machines. GitHub (remote branches, Pull Requests, PR comments, Issues, and `origin/main`) is the only code coordination channel. Always commit and push your changes to your own remote branch (`codex/<task>` or `agy/<task>`) and open/update a PR; never leave handoff work as uncommitted local edits or local-only branches, and never read, cherry-pick from, or depend on another agent's local worktree or unpushed local branch.
+- **Single shared instruction source:** Both Codex and Antigravity automatically load root `AGENTS.md` and discover project skills under `.agents/skills/*/SKILL.md`. Keep shared rules in `AGENTS.md` and reusable runbooks in `.agents/skills/` rather than creating competing agent-specific root files (such as `GEMINI.md`) that can drift out of sync. Keep `AGENTS.md` under 24 KB so neither tool truncates it.
+- **Branch naming:** Start every task from current `origin/main` (or an explicitly requested remote PR branch) on a focused, agent-prefixed branch so ownership is obvious and parallel work never collides: `codex/<task>` for Codex and `agy/<task>` for Antigravity. Both merge into `main` only through GitHub pull requests with passing `verify` CI.
+- **Pre-flight before editing:** Run `git fetch origin`, `gh pr list --state open`, `gh issue list --state open`, and `git worktree list` before starting work. Never assume the OneDrive checkout's `HEAD` or local `main` matches `origin/main`, and never overwrite, stash, switch branches in, or edit inside a dirty checkout or another agent's active worktree.
+- **Isolated local worktrees outside OneDrive:** Use a dedicated Git worktree under `%LOCALAPPDATA%\Quasar\worktrees\<agent>-<task>` (overrideable via `QUASAR_WORKTREE_ROOT`) via `pwsh -NoProfile -File .\scripts\New-AgentWorktree.ps1 -Agent <codex|agy> -Task <slug>`. Worktrees are strictly a local sandbox to prevent OneDrive sync locks and filesystem collisions — never a cross-agent handoff channel. Remove merged worktrees (`git worktree remove <path>` then `git worktree prune`) once their PR merges on GitHub.
+- **Shared runtime safety:** Port `5080` and `%LOCALAPPDATA%\Quasar\host` serve the private Tailscale preview. Do not stop, republish, or bind port `5080` unless explicitly asked; use an alternate loopback port (`5090+`) for isolated local checks.
 
 ## GitHub and ongoing notes
 
 - **Approved by the owner (8 November 2026):** the codebase is public on GitHub at `Docbuchanan84/Quasar`, under the explicitly selected MIT license. Initial repository creation, baseline commits, publication, CI, and ongoing implementation notes are authorized.
-- For completed authorized project work, update `docs/DEVLOG.md` and relevant decision/plan/setup records, make coherent descriptive commits, and push the focused task branch. Use `codex/<task>` branches and pull requests with passing CI for subsequent work. Report commits, checks, and publication status. Do not silently merge or force-push shared history.
+- For completed authorized project work, update `docs/DEVLOG.md` and relevant decision/plan/setup records, make coherent descriptive commits, and push the focused task branch. Use `codex/<task>` (Codex) or `agy/<task>` (Antigravity) branches and pull requests with passing CI for subsequent work. Report commits, checks, and publication status. Do not silently merge or force-push shared history.
 - Keep Google Docs as the owner's shared design record. Repository notes are the public implementation trail. Mark decisions Proposed / Approved / Rejected / Deferred and distinguish implementation status from approval.
 - Never stage private connection details, credentials, owner-only source documents, local audit backups, generated output, or live game data. `docs/LOCAL_PROJECT_CONTEXT.md` and `docs/sources/` are ignored. Review staged files before each public push. See `CONTRIBUTING.md`.
 
@@ -98,13 +107,14 @@ Do not run the development backend on port 5080 while the published host uses it
 
 ## Commands on this Windows PC
 
-Use PowerShell 7 (`pwsh`). These scripts resolve paths from their own location:
+Use PowerShell 7 (`pwsh`). If your agent shell defaults to Windows PowerShell 5.1 (for example Antigravity's terminal), invoke scripts through `pwsh -NoProfile -File <script>`. These scripts resolve paths from their own location:
 
 ```powershell
-.\scripts\Setup.ps1        # Locked restores; user-local SDK install if absent
-.\scripts\Verify.ps1       # Build, xUnit runner, .NET format, frontend lint/build
-.\scripts\Start-Server.ps1 # Foreground host at 127.0.0.1:5080
-.\scripts\Start-Client.ps1 # Foreground Vite at 127.0.0.1:5173
+pwsh -NoProfile -File .\scripts\New-AgentWorktree.ps1 -Agent agy -Task <slug> # Isolated worktree from origin/main
+pwsh -NoProfile -File .\scripts\Setup.ps1        # Locked restores; user-local SDK install if absent
+pwsh -NoProfile -File .\scripts\Verify.ps1       # Build, xUnit runner, .NET format, frontend lint/build
+pwsh -NoProfile -File .\scripts\Start-Server.ps1 # Foreground host at 127.0.0.1:5080
+pwsh -NoProfile -File .\scripts\Start-Client.ps1 # Foreground Vite at 127.0.0.1:5173
 ```
 
 For individual .NET commands, dot-source the session environment first:

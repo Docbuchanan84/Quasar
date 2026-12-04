@@ -21,8 +21,12 @@ and coordinate checks. Add focused regression tests when behavior changes.
 
 ## Version control and notes
 
-1. Start from current `main` and create a focused branch. Agent branches use
-   `codex/<short-task-name>`.
+1. Start from current `origin/main` and create a focused branch (using an isolated
+   Git worktree outside OneDrive so local workspaces do not collide). Agent
+   branches use `codex/<short-task-name>` for Codex and
+   `agy/<short-task-name>` for Antigravity. Coordinate work across agents
+   strictly through GitHub branches, pull requests, issues, and reviews rather
+   than sharing local uncommitted files or worktrees.
 2. Make a coherent change and update `docs/DEVLOG.md` with the result, validation,
    decisions/pending questions, and next step. Update the decision record or plan
    when the change affects them.
