@@ -211,7 +211,7 @@ flowchart TD
 
 ## 7. Proposed GitHub sub-issues
 
-Link each sub-issue under #69 with its acceptance and evidence section. Track the linked sub-issues with GitHub dependencies and acceptance checks. Later work remains pending the phase D owner review.
+Link each sub-issue under #69 with its acceptance and evidence section. The [umbrella issue](https://github.com/Docbuchanan84/Quasar/issues/69) tracks all 15 linked sub-issues in #71–#85 with native GitHub dependencies and acceptance checks. The [phase D review](https://github.com/Docbuchanan84/Quasar/issues/74) holds the implementation gate. Later work remains pending the phase D owner review.
 
 | Proposed title | Source package | Depends on |
 | --- | --- | --- |
