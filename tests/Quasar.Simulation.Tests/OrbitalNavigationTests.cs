@@ -205,8 +205,20 @@ public sealed class OrbitalNavigationTests
             new(moon, at, new(null, OrbitalNavigation.ToSystem(catalogue, moon, at, target), at))));
         movement.Commit("arrival", plan);
 
-        var events = movement.Advance(TimeSpan.FromDays(1));
+        var plain = MovementExecution.RestoreState(movement.ExportState());
+        var metrics = new MovementAdvanceMetrics();
+        var events = movement.Advance(TimeSpan.FromDays(1), metrics);
         Assert.Equal(new MovementEvent[] { new(at, "arrival", "arrival"), new(at, "coast", "primary-change") }, events);
+        Assert.Equal(plain.Advance(TimeSpan.FromDays(1)), events);
+        Assert.Equal(plain.ElapsedTicks, movement.ElapsedTicks);
+        Assert.Equal(plain.StateAt("coast", at), movement.StateAt("coast", at));
+        Assert.Equal(1, metrics.Advances);
+        Assert.Equal(2, metrics.SpacecraftVisited);
+        Assert.Equal(1, metrics.AutomaticCoastsVisited);
+        Assert.Equal(1, metrics.CoastSearchWindows);
+        Assert.True(metrics.GravityChildrenConsidered > 0);
+        Assert.True(metrics.GravityBoundariesSearched > 0);
+        Assert.True(metrics.CoastStatesSampled > 0);
     }
 
     [Fact]
