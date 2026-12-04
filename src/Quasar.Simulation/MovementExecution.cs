@@ -205,7 +205,11 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
         var scheduled = boundaries.TryPeek(out _, out var next);
         var at = scheduled ? Math.Min(deadline, next.Ticks) : deadline;
         var patches = new List<(string Id, CoastPatch Patch)>();
-        if (metrics is not null) metrics.Advances++;
+        if (metrics is not null)
+        {
+            metrics.Advances++;
+            metrics.SpacecraftVisited += coastsToCheck?.Count() ?? spacecraft.Count;
+        }
         if (checkCoasts || metrics is not null)
         {
             var candidates = coastsToCheck is null
@@ -213,7 +217,6 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
                 : coastsToCheck.Select(id => KeyValuePair.Create(id, spacecraft[id]));
             foreach (var (id, ship) in candidates)
             {
-                if (metrics is not null) metrics.SpacecraftVisited++;
                 if (!ship.AutomaticPrimary || ship.Coast is not { } coast) continue;
                 if (metrics is not null) metrics.AutomaticCoastsVisited++;
                 var cursor = from;
