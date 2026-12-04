@@ -30,8 +30,8 @@ switch (args)
         var first = expected.AdvanceTo(Ticks(finishSeconds));
         if (!first.Interrupted || !expected.Save().AsSpan().SequenceEqual(saved))
             throw new InvalidOperationException("This file does not contain the expected demo pause checkpoint.");
-        _ = restored.SpacecraftState("beta", "ship-0000");
-        _ = restored.BodyState("alpha", "target");
+        _ = restored.SpacecraftState(SystemId.Authored("beta"), "ship-0000");
+        _ = restored.BodyState(new(SystemId.Authored("alpha"), "target"));
         var continuation = restored.AdvanceTo(Ticks(finishSeconds));
         var uninterrupted = expected.AdvanceTo(Ticks(finishSeconds));
         if (!continuation.Events.SequenceEqual(uninterrupted.Events)
@@ -73,7 +73,9 @@ static CampaignContextState BuildContext(string id, int partition, int activeCon
         new("target", "Target", CelestialBodyKind.Moon, 0, "primary", new(12000, .1, .2, .3, .4, 1))
     ]);
     var movement = new MovementExecution(catalogue);
-    if (partition >= activeContexts) return new(id, movement.ExportState());
+    var frame = new SystemReferenceFrame(new(new(partition * .25, 2, -1)), new(1, 0, 0), new(0, 1, 0), new(0, 0, 1));
+    var definition = new SystemDefinition(SystemId.Authored(id), catalogue, "primary", frame);
+    if (partition >= activeContexts) return CampaignContextState.Capture(definition, movement);
     var initial = new CelestialState(new(7000, 0, 0), new(0, Math.Sqrt(mu / 7000), 0));
     var planner = new TrajectoryPlanner(catalogue);
     for (var index = partition; index < fleet; index += activeContexts)
@@ -83,7 +85,7 @@ static CampaignContextState BuildContext(string id, int partition, int activeCon
         var duration = index < 2 ? pauseSeconds + index * 2000 : 2000 + index % 3600;
         movement.Commit(ship, planner.Plan(new(initial, 0, new("primary", Ticks(duration), new("target")))));
     }
-    return new(id, movement.ExportState());
+    return CampaignContextState.Capture(definition, movement);
 }
 
 static void Measure(int count, int dormant, int fleet, int repeats)

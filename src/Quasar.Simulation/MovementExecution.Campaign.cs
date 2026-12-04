@@ -3,6 +3,7 @@ namespace Quasar.Simulation;
 public sealed partial class MovementExecution
 {
     internal bool HasSpacecraft => spacecraft.Count != 0;
+    internal bool ContainsSpacecraft(string id) => spacecraft.ContainsKey(id);
 
     // Only the spacecraft affected by this boundary need working copies. The queue
     // is derived, and the campaign writer holds exclusive access during the probe.

@@ -5,7 +5,19 @@ namespace Quasar.Simulation;
 
 public enum CampaignInterruption { PauseOnArrival, Continue }
 
-public sealed record CampaignContextState(string SystemId, SimulationState Movement);
+public sealed record CampaignContextState(string SystemId, SimulationState Movement,
+    string? PrimaryBodyId = null, SystemReferenceFrame? Frame = null, string? ReferenceEpoch = null)
+{
+    public static CampaignContextState Capture(SystemDefinition definition, MovementExecution movement)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(movement);
+        if (!ReferenceEquals(definition.Catalogue, movement.Catalogue))
+            throw new ArgumentException("The movement owner belongs to a different catalogue.", nameof(movement));
+        return new(definition.Id.Value, movement.ExportState(), definition.PrimaryBodyId,
+            definition.Frame, definition.ReferenceEpoch);
+    }
+}
 public sealed record CampaignCheckpoint(int FormatVersion, long AtTicks, long LastEventSequence,
     CampaignInterruption Interruption, ImmutableArray<CampaignContextState> Contexts, ImmutableArray<CampaignEvent> Events)
 {
@@ -18,8 +30,9 @@ public sealed record CampaignAdvance(long AtTicks, bool Interrupted, ImmutableAr
 /// <summary>Headless campaign clock and movement contexts for the two-system milestone.</summary>
 public sealed class MultiSystemCampaign
 {
-    private sealed class Context(MovementExecution movement, long searchedThrough)
+    private sealed class Context(SystemDefinition definition, MovementExecution movement, long searchedThrough)
     {
+        public SystemDefinition Definition { get; } = definition;
         public MovementExecution Movement { get; } = movement;
         public long SearchedThrough = searchedThrough;
         public MovementExecution.PreparedAdvance? Next;
@@ -59,29 +72,60 @@ public sealed class MultiSystemCampaign
             if (elapsedTicks > 0 && movement.HasSpacecraft &&
                 movement.PrepareAdvance(movement.ElapsedTicks, elapsedTicks).HasBoundary)
                 throw new InvalidDataException("A context has an unresolved boundary at or before the campaign clock.");
-            if (!contexts.TryAdd(system.SystemId, new(movement, elapsedTicks)))
+            var definition = RestoreDefinition(system, movement);
+            if (!contexts.TryAdd(system.SystemId, new(definition, movement, elapsedTicks)))
                 throw new InvalidDataException("Duplicate system identity in the campaign.");
         }
         active = [.. contexts.Where(entry => entry.Value.Movement.HasSpacecraft)];
         ValidateHistory();
     }
 
+    private static SystemDefinition RestoreDefinition(CampaignContextState state, MovementExecution movement)
+    {
+        try
+        {
+            return new(SystemId.Parse(state.SystemId), movement.Catalogue, state.PrimaryBodyId, state.Frame, state.ReferenceEpoch);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException)
+        {
+            throw new InvalidDataException("Invalid scoped system definition in campaign checkpoint.", exception);
+        }
+    }
+
     private void ValidateHistory()
     {
         long previousTick = 0;
-        var sameTick = new HashSet<CampaignEventId>();
+        var sameTick = new List<PendingCampaignEvent>();
         for (var index = 0; index < events.Count; index++)
         {
             var entry = events[index];
             if (entry is null || entry.Id is null || entry.Sequence != index + 1 || entry.AtTicks < previousTick
                 || entry.AtTicks > elapsedTicks || entry.Id.Ordinal < 0 || string.IsNullOrWhiteSpace(entry.Id.SystemId)
-                || !contexts.ContainsKey(entry.Id.SystemId) || string.IsNullOrWhiteSpace(entry.Id.SpacecraftId)
-                || string.IsNullOrWhiteSpace(entry.Kind))
+                || !contexts.TryGetValue(entry.Id.SystemId, out var context) || string.IsNullOrWhiteSpace(entry.Id.SpacecraftId)
+                || !context.Movement.ContainsSpacecraft(entry.Id.SpacecraftId) || string.IsNullOrWhiteSpace(entry.Kind))
                 throw new InvalidDataException("Invalid multi-system event history.");
-            if (entry.AtTicks != previousTick) sameTick.Clear();
-            if (entry.Cause is { } cause && !sameTick.Contains(cause) || !sameTick.Add(entry.Id))
-                throw new InvalidDataException("Invalid same-tick history dependency.");
+            if (entry.AtTicks != previousTick)
+            {
+                RequireCanonicalOrder();
+                sameTick.Clear();
+            }
+            sameTick.Add(new(entry.Id, entry.Cause, entry.Kind));
             previousTick = entry.AtTicks;
+        }
+        RequireCanonicalOrder();
+
+        void RequireCanonicalOrder()
+        {
+            if (sameTick.Count == 0) return;
+            try
+            {
+                if (!sameTick.SequenceEqual(CampaignEventChain.Resolve(sameTick)))
+                    throw new InvalidDataException("Multi-system events are out of canonical same-tick order.");
+            }
+            catch (InvalidOperationException exception)
+            {
+                throw new InvalidDataException("Invalid same-tick history dependency.", exception);
+            }
         }
     }
 
@@ -104,19 +148,24 @@ public sealed class MultiSystemCampaign
         get { lock (gate) return elapsedTicks; }
     }
 
-    public long MaterializedTick(string systemId)
+    public long MaterializedTick(SystemId systemId)
     {
-        lock (gate) return contexts[systemId].Movement.ElapsedTicks;
+        lock (gate) return contexts[systemId.Value].Movement.ElapsedTicks;
     }
 
-    public CelestialState SpacecraftState(string systemId, string spacecraftId)
+    public CelestialState SpacecraftState(SystemId systemId, string spacecraftId)
     {
-        lock (gate) return contexts[systemId].Movement.StateAtSettledTick(spacecraftId, elapsedTicks);
+        lock (gate) return contexts[systemId.Value].Movement.StateAtSettledTick(spacecraftId, elapsedTicks);
     }
 
-    public CelestialState BodyState(string systemId, string bodyId)
+    public CelestialState BodyState(ScopedBodyId body)
     {
-        lock (gate) return contexts[systemId].Movement.Catalogue.GetState(bodyId, elapsedTicks);
+        lock (gate) return contexts[body.System.Value].Definition.BodyStateAt(body, elapsedTicks);
+    }
+
+    public SystemReferenceFrame? SystemFrame(SystemId systemId)
+    {
+        lock (gate) return contexts[systemId.Value].Definition.Frame;
     }
 
     /// <summary>Advance through due boundaries, publishing only completed same-tick chains.</summary>
@@ -223,7 +272,7 @@ public sealed class MultiSystemCampaign
         CampaignCheckpoint checkpoint;
         lock (gate)
             checkpoint = new(CampaignCheckpoint.CurrentFormatVersion, elapsedTicks, lastEventSequence,
-                interruption, [.. contexts.Select(entry => new CampaignContextState(entry.Key, entry.Value.Movement.ExportState()))], [.. events]);
+                interruption, [.. contexts.Select(entry => CampaignContextState.Capture(entry.Value.Definition, entry.Value.Movement))], [.. events]);
         return JsonSerializer.SerializeToUtf8Bytes(checkpoint, SimulationStateJson.Options);
     }
 
@@ -235,7 +284,7 @@ public sealed class MultiSystemCampaign
                 ?? throw new InvalidDataException("Missing multi-system checkpoint.");
             return new(state);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException or ArithmeticException)
         {
             throw new InvalidDataException("Malformed multi-system checkpoint JSON.", exception);
         }

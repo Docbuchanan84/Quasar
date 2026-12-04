@@ -1,5 +1,6 @@
 namespace Quasar.Simulation;
 
+/// <summary>A tick-local effect identity, scoped by the event timestamp.</summary>
 public sealed record CampaignEventId(string SystemId, string SpacecraftId, int Ordinal)
     : IComparable<CampaignEventId>
 {
