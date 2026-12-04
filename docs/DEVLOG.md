@@ -13,6 +13,14 @@
   Phase D coordination and an encounter-heavy control before selecting a gravity
   search optimization.
 
+## 2026-12-04 — Universe Generation 0.1 owner-reviewed plan
+
+- Recorded the approved local stellar generation scale and lifetime baseline
+  guarantees, legacy scope, discovery model, and configurable interruption design.
+- Phase D is a two-system clock and checkpoint review gate for later generation.
+  The [implementation plan](UNIVERSE_GENERATION_0_1_PLAN.md) and
+  [issue #69](https://github.com/Docbuchanan84/Quasar/issues/69) carry the details.
+
 ## 2026-12-04 — Multi-agent Codex and Antigravity workflow
 
 - Updated `AGENTS.md`, `CONTRIBUTING.md`, and `docs/SHARED_DESIGN_WORKFLOW.md`
