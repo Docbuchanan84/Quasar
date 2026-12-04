@@ -185,21 +185,30 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
     }
 
     /// <summary>Stop at the earliest boundary and handle every simultaneous event; caller decides whether to resume.</summary>
-    public MovementEvent[] Advance(TimeSpan duration)
+    public MovementEvent[] Advance(TimeSpan duration) => Advance(duration, null);
+
+    internal MovementEvent[] Advance(TimeSpan duration, MovementAdvanceMetrics? metrics)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(duration.Ticks);
         var deadline = checked(ElapsedTicks + duration.Ticks);
+        if (metrics is not null)
+        {
+            metrics.Advances++;
+            metrics.SpacecraftVisited += spacecraft.Count;
+        }
         DiscardObsolete();
         var at = boundaries.TryPeek(out _, out var next) ? Math.Min(deadline, next.Ticks) : deadline;
         var patches = new List<(string Id, Spacecraft Ship, CoastPatch Patch)>();
         foreach (var (id, ship) in spacecraft)
         {
             if (!ship.AutomaticPrimary || ship.Coast is not { } coast) continue;
+            if (metrics is not null) metrics.AutomaticCoastsVisited++;
             var cursor = ElapsedTicks;
             while (cursor <= at && duration.Ticks > 0)
             {
                 var through = cursor > long.MaxValue - SearchWindow ? at : Math.Min(at, cursor + SearchWindow);
-                if (FindCoastPatch(coast, ship.Primary, cursor, through) is { } patch)
+                if (metrics is not null) metrics.CoastSearchWindows++;
+                if (FindCoastPatch(coast, ship.Primary, cursor, through, advanceMetrics: metrics) is { } patch)
                 {
                     at = patch.AtTicks;
                     patches.Add((id, ship, patch));
@@ -316,4 +325,16 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
         foreach (var (id, ship) in spacecraft.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             Schedule(id, ship);
     }
+}
+
+/// <summary>Optional work counters for a single writer running movement advances.</summary>
+internal sealed class MovementAdvanceMetrics
+{
+    public long Advances;
+    public long SpacecraftVisited;
+    public long AutomaticCoastsVisited;
+    public long CoastSearchWindows;
+    public long GravityChildrenConsidered;
+    public long GravityBoundariesSearched;
+    public long CoastStatesSampled;
 }

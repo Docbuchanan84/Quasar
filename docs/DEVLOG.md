@@ -1,5 +1,18 @@
 # Development log
 
+## 2026-12-04 — Universe Generation phase A baseline
+
+- Added opt-in movement work counters and a fixed-fleet experiment with
+  system-local partitions. Eight contexts reduced 10,000-ship advance time from
+  10.13 to 1.38 seconds and spacecraft visits from 708.0 million to 88.5 million
+  while preserving the event and final-state hashes. This fixture screened
+  candidate orbits without sampling detailed gravity crossings.
+- Measured a fresh Sol checkpoint and the HTTP sizes of its lab snapshot and
+  one synthetic geography tile on a disposable host. Use the
+  [baseline recipes and limitations](UNIVERSE_GENERATION_BASELINE.md) to compare
+  Phase D coordination and an encounter-heavy control before selecting a gravity
+  search optimization.
+
 ## 2026-12-04 — Universe Generation 0.1 owner-reviewed plan
 
 - Recorded the approved local stellar generation scale and lifetime baseline
