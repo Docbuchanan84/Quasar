@@ -1,5 +1,24 @@
 # Quasar decision record
 
+## Approved — Universe Generation 0.1 initial scope (2026-12-04)
+
+- Use a configurable and physically scaled 3D stellar generation volume around
+  Sol, initially about 100 light-years in radius. Keep the bounds of generated
+  stars separate from arbitrary interstellar locations. Development and exact
+  benchmark presets serve separate purposes.
+- Preserve legacy single-system campaigns by default and retain their
+  established physical baselines and identities. Use pinned versions, archives
+  or compatible migrations when the generators evolve.
+- Provide scoped civilization knowledge and a developer omniscient view.
+  Preserve existing arrival pauses while separating outcomes, interruptions,
+  and notifications.
+- Phases A–D are authorized as independent review increments. Phase D proves
+  deterministic two-system time and restart with measured evidence. It is the
+  owner's review gate for later procedural work.
+
+See the [owner-reviewed plan](UNIVERSE_GENERATION_0_1_PLAN.md) and
+[issue #69](https://github.com/Docbuchanan84/Quasar/issues/69).
+
 ## Approved direction and implemented model — Planets 0.2 (2026-12-04)
 
 Use the same headless procedural terrain system for known and fictional bodies.

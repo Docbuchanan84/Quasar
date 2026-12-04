@@ -31,6 +31,15 @@ and [development log](DEVLOG.md) document contracts, source branches, and test
 evidence. The original lab's physical-phone portrait 2D acceptance remains
 recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 
+## Universe Generation 0.1
+
+The [owner-reviewed implementation plan](UNIVERSE_GENERATION_0_1_PLAN.md)
+defines the next development milestone and its review gates. Phases A–D cover
+baseline measurement, deterministic identities and inputs, authored catalogues
+and frames, and a two-system clock demo with restart. Later procedural
+generation awaits owner review of phase D. Track progress in
+[issue #69](https://github.com/Docbuchanan84/Quasar/issues/69).
+
 ## Solar System starter
 
 New campaigns use the [Solar System fixture](SOLAR_SYSTEM.md), with analytical
