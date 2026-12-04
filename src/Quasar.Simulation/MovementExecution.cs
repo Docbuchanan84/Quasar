@@ -187,35 +187,41 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
     }
 
     /// <summary>Stop at the earliest boundary and handle every simultaneous event; caller decides whether to resume.</summary>
-    public MovementEvent[] Advance(TimeSpan duration)
+    public MovementEvent[] Advance(TimeSpan duration) => Advance(duration, null);
+
+    internal MovementEvent[] Advance(TimeSpan duration, MovementAdvanceMetrics? metrics)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(duration.Ticks);
         var deadline = checked(ElapsedTicks + duration.Ticks);
-        return ApplyAdvance(PrepareAdvance(ElapsedTicks, deadline, duration.Ticks > 0));
+        return ApplyAdvance(PrepareAdvance(ElapsedTicks, deadline, duration.Ticks > 0, metrics: metrics));
     }
 
     internal sealed record PreparedAdvance(long AtTicks, bool HasBoundary, List<(string Id, CoastPatch Patch)> Patches);
 
     internal PreparedAdvance PrepareAdvance(long from, long deadline, bool checkCoasts = true,
-        IEnumerable<string>? coastsToCheck = null)
+        IEnumerable<string>? coastsToCheck = null, MovementAdvanceMetrics? metrics = null)
     {
         DiscardObsolete();
         var scheduled = boundaries.TryPeek(out _, out var next);
         var at = scheduled ? Math.Min(deadline, next.Ticks) : deadline;
         var patches = new List<(string Id, CoastPatch Patch)>();
-        if (checkCoasts)
+        if (metrics is not null) metrics.Advances++;
+        if (checkCoasts || metrics is not null)
         {
             var candidates = coastsToCheck is null
                 ? spacecraft
                 : coastsToCheck.Select(id => KeyValuePair.Create(id, spacecraft[id]));
             foreach (var (id, ship) in candidates)
             {
+                if (metrics is not null) metrics.SpacecraftVisited++;
                 if (!ship.AutomaticPrimary || ship.Coast is not { } coast) continue;
+                if (metrics is not null) metrics.AutomaticCoastsVisited++;
                 var cursor = from;
-                while (cursor <= at)
+                while (checkCoasts && cursor <= at)
                 {
                     var through = cursor > long.MaxValue - SearchWindow ? at : Math.Min(at, cursor + SearchWindow);
-                    if (FindCoastPatch(coast, ship.Primary, cursor, through) is { } patch)
+                    if (metrics is not null) metrics.CoastSearchWindows++;
+                    if (FindCoastPatch(coast, ship.Primary, cursor, through, advanceMetrics: metrics) is { } patch)
                     {
                         at = patch.AtTicks;
                         patches.Add((id, patch));
@@ -340,4 +346,16 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
         foreach (var (id, ship) in spacecraft.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             Schedule(id, ship);
     }
+}
+
+/// <summary>Optional work counters for a single writer running movement advances.</summary>
+internal sealed class MovementAdvanceMetrics
+{
+    public long Advances;
+    public long SpacecraftVisited;
+    public long AutomaticCoastsVisited;
+    public long CoastSearchWindows;
+    public long GravityChildrenConsidered;
+    public long GravityBoundariesSearched;
+    public long CoastStatesSampled;
 }

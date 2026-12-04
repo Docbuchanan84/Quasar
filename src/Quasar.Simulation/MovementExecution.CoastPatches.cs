@@ -133,7 +133,8 @@ public sealed partial class MovementExecution
     }
 
     private CoastPatch? FindCoastPatch(TwoBodyTrajectory coast, string primary, long from, long through,
-        CancellationToken? courseCancellation = null, bool buildPatch = false, bool skipUnsupportedHandoff = false)
+        CancellationToken? courseCancellation = null, bool buildPatch = false, bool skipUnsupportedHandoff = false,
+        MovementAdvanceMetrics? advanceMetrics = null)
     {
         if (through < from) return null;
         CoastPatch? chosen = null;
@@ -149,6 +150,7 @@ public sealed partial class MovementExecution
         {
             // Exit precedes ordered child IDs, so only an earlier tick can replace the winner.
             if (chosen?.AtTicks == from) break;
+            if (advanceMetrics is not null) advanceMetrics.GravityChildrenConsidered++;
             var environment = catalogue.GetEnvironment(child.Id);
             var entry = environment.SphereOfInfluenceRadiusKm!.Value * 0.99;
             var orbit = child.Orbit!;
@@ -165,6 +167,7 @@ public sealed partial class MovementExecution
             var limit = chosen is null ? through : chosen.AtTicks - 1;
             var radius = boundary.RadiusKm + (boundary.IsExit ? BoundaryToleranceKm : -BoundaryToleranceKm);
             if (radius <= 0) return null;
+            if (advanceMetrics is not null) advanceMetrics.GravityBoundariesSearched++;
             var left = SampleAt(from);
             var right = SampleAt(limit);
             var cursor = from;
@@ -207,6 +210,7 @@ public sealed partial class MovementExecution
 
             CoastSample SampleAt(long ticks)
             {
+                if (advanceMetrics is not null) advanceMetrics.CoastStatesSampled++;
                 if (courseCancellation is { } token)
                 {
                     token.ThrowIfCancellationRequested();
