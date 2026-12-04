@@ -80,8 +80,8 @@ internal sealed class PlanetaryGeographyWork : IDisposable
                 var point = new GeodeticPosition(Math.PI * (0.5 - (double)globalY / totalIntervals),
                     Math.PI * ((double)globalX / totalIntervals - 1), 0);
                 var surface = world.SampleSurface(point, spacing);
-                var water = PlanetaryHydrology.At(world.Body.Id, point, surface);
-                var unit = PlanetaryGeology.SurfaceUnit(world.Body.Id, world.Seed, point, surface, water);
+                var water = world.SampleWater(point, surface);
+                var unit = world.SampleGeologyUnit(point, surface, water);
                 var index = row * side + column;
                 relief[index] = Metres(surface.NamedElevationKm);
                 var datumOffset = surface.NamedElevationKm - surface.EllipsoidHeightKm;
@@ -89,8 +89,7 @@ internal sealed class PlanetaryGeographyWork : IDisposable
                 liquid[index] = Metres(water.LiquidSurfaceHeightKm + datumOffset);
                 hydro[index] = HydroName(water.Coverage);
                 geology[index] = unit?.Name;
-                resources[index] = unit is null ? null
-                    : PlanetaryGeology.TileResource(world.Body.Id, world.Seed, point, surface, water, world.Shape.EquatorialRadiusKm);
+                resources[index] = unit is null ? null : world.SampleTileResource(point, surface, water);
             }
         }
         var tileDegrees = 180d / rows;

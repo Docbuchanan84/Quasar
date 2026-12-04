@@ -24,30 +24,29 @@ public static class PlanetaryHydrology
     private const string EarthWaterSource = "https://www.naturalearthdata.com/downloads/10m-physical-vectors/";
     private const string MarsIceSource = "https://pubs.usgs.gov/publication/sim3292";
 
-    public static PlanetaryWaterSample At(string bodyId, GeodeticPosition location, GeographySurface surface)
-    {
-        location = PlanetaryCoordinates.Normalize(location);
-        if (bodyId is "planet-jupiter" or "planet-saturn" or "planet-uranus" or "planet-neptune")
-            return Empty(PlanetaryWaterCoverage.NotApplicable, GeographyEvidence.NotApplicable, null,
-                "This pressure-level atmosphere has no mapped solid surface or seabed.");
-        if (bodyId is "planet-venus" or "planet-mercury")
-            return Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled,
-                $"https://science.nasa.gov/{bodyId[7..]}/facts/", "This surface model has no contemporary surface liquids.");
-        if (bodyId == "planet-mars")
-        {
-            if (Math.Abs(location.LatitudeRadians) >= 86 * Math.PI / 180)
-                return new(PlanetaryWaterCoverage.GroundedIce, null, null, surface.BedrockHeightKm, null, null,
-                    GeographyEvidence.Modelled, MarsIceSource, "Generalized polar-cap occurrence. Local ice thickness and composition are unresolved.");
-            return Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled, MarsIceSource,
-                "The surface model is dry. Ancient drainage and subsurface ice are separate from present surface liquid.");
-        }
+    internal static IPlanetaryHydrologyProvider PressureLevel { get; } = new ConstantHydrologyProvider(
+        Empty(PlanetaryWaterCoverage.NotApplicable, GeographyEvidence.NotApplicable, null,
+            "This pressure-level atmosphere has no mapped solid surface or seabed."));
 
-        if (bodyId == "planet-earth" && surface.HydroClass == LakeErieClass)
-            return LakeErie(surface);
+    internal static IPlanetaryHydrologyProvider SolMercury { get; } = new ConstantHydrologyProvider(
+        Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled,
+            "https://science.nasa.gov/mercury/facts/", "This surface model has no contemporary surface liquids."));
+
+    internal static IPlanetaryHydrologyProvider SolVenus { get; } = new ConstantHydrologyProvider(
+        Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled,
+            "https://science.nasa.gov/venus/facts/", "This surface model has no contemporary surface liquids."));
+
+    internal static IPlanetaryHydrologyProvider SolMars { get; } = new MarsHydrologyProvider();
+    internal static IPlanetaryHydrologyProvider SolEarth { get; } = new EarthHydrologyProvider();
+    internal static IPlanetaryHydrologyProvider GenericSurface { get; } = new SurfaceCoverageHydrologyProvider();
+
+    public static PlanetaryWaterSample At(string bodyId, GeodeticPosition location, GeographySurface surface) =>
+        AuthoredPlanetaryEnvironmentRegistry.Default.ResolveLegacy(bodyId).Hydrology.Sample(location, surface);
+
+    private static PlanetaryWaterSample SampleCoverage(GeographySurface surface, bool fictional, string? source)
+    {
         var coverage = (PlanetaryWaterCoverage)surface.HydroClass;
-        var fictional = bodyId != "planet-earth" && surface.Evidence == GeographyEvidence.Synthetic;
         var evidence = fictional ? GeographyEvidence.Synthetic : GeographyEvidence.Modelled;
-        var source = fictional ? "Quasar procedural geography" : bodyId == "planet-earth" ? EarthWaterSource : null;
         return coverage switch
         {
             PlanetaryWaterCoverage.Dry => Empty(coverage, evidence, source, null),
@@ -110,4 +109,40 @@ public static class PlanetaryHydrology
 
     private static double? Difference(double? upper, double? lower) =>
         upper is { } top && lower is { } bottom && top >= bottom ? top - bottom : null;
+
+    private sealed class ConstantHydrologyProvider(PlanetaryWaterSample sample) : IPlanetaryHydrologyProvider
+    {
+        public PlanetaryWaterSample Sample(GeodeticPosition location, GeographySurface surface) => sample;
+    }
+
+    private sealed class MarsHydrologyProvider : IPlanetaryHydrologyProvider
+    {
+        public PlanetaryWaterSample Sample(GeodeticPosition location, GeographySurface surface)
+        {
+            location = PlanetaryCoordinates.Normalize(location);
+            if (Math.Abs(location.LatitudeRadians) >= 86 * Math.PI / 180)
+                return new(PlanetaryWaterCoverage.GroundedIce, null, null, surface.BedrockHeightKm, null, null,
+                    GeographyEvidence.Modelled, MarsIceSource,
+                    "Generalized polar-cap occurrence. Local ice thickness and composition are unresolved.");
+            return Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled, MarsIceSource,
+                "The surface model is dry. Ancient drainage and subsurface ice are separate from present surface liquid.");
+        }
+    }
+
+    private sealed class EarthHydrologyProvider : IPlanetaryHydrologyProvider
+    {
+        public PlanetaryWaterSample Sample(GeodeticPosition location, GeographySurface surface) =>
+            surface.HydroClass == LakeErieClass
+                ? LakeErie(surface)
+                : SampleCoverage(surface, fictional: false, EarthWaterSource);
+    }
+
+    private sealed class SurfaceCoverageHydrologyProvider : IPlanetaryHydrologyProvider
+    {
+        public PlanetaryWaterSample Sample(GeodeticPosition location, GeographySurface surface)
+        {
+            var fictional = surface.Evidence == GeographyEvidence.Synthetic;
+            return SampleCoverage(surface, fictional, fictional ? "Quasar procedural geography" : null);
+        }
+    }
 }
