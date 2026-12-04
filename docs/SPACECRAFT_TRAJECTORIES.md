@@ -332,6 +332,10 @@ The fixture uses local station transfers at specified durations. Unlocked
 interplanetary planning, gravity handoffs, and long powered state queries need
 their own workloads.
 
+Phase A of Universe Generation instruments the scan directly and compares
+balanced system-local partitions using the same orders and state checksums.
+See the [Universe Generation baseline](UNIVERSE_GENERATION_BASELINE.md#issue-41-result).
+
 ### Regression checks
 
 Tests cover independent circular geometry, energy/angular-momentum conservation,
