@@ -7,7 +7,7 @@ namespace Quasar.Simulation;
 /// <summary>The UTF-8 checkpoint representation for the System Lab. Restore validates the decoded physics.</summary>
 public static class SimulationStateJson
 {
-    private static readonly JsonSerializerOptions Options = new()
+    internal static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         RespectRequiredConstructorParameters = true,

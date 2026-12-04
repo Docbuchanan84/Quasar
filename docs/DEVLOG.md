@@ -1,5 +1,22 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 two-system clock and restart
+
+- Proved ordered arrivals and same-tick gravity handoffs across separate
+  authored scopes. Only due movement contexts materialize. Committed
+  outcomes drive a separate arrival-pause policy and bounded notification
+  reads.
+- Added a detached demonstration checkpoint with preserved system frames.
+  The two-process test resumed the second spacecraft with identical event
+  order and final state. Legacy campaign files and browser entry points
+  continue to use their existing format.
+- Replayed the 1,000-ship queued-arrival trace and held the two-system
+  workload constant with 1,000 dormant catalogue entries. Recorded the owner's
+  Phase D gate approval and six outstanding architectural requirements for
+  Phases E–K in `docs/DECISIONS.md` and `docs/UNIVERSE_PHASE_D.md`. See the
+  [Phase D review and commands](UNIVERSE_PHASE_D.md) and
+  [review gate](https://github.com/Docbuchanan84/Quasar/issues/74).
+
 ## 2026-12-04 — Universe Generation 0.1 authored system scopes and frames
 
 - Routed Sol, Helios and modified legacy catalogues through a shared authored

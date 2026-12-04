@@ -1,5 +1,25 @@
 # Quasar decision record
 
+## Approved — Universe Generation 0.1 Phase D review gate and Phases E–K authorization (2026-12-04)
+
+**Status: Approved.** The owner approved the Phase D architectural review gate
+([issue #74](https://github.com/Docbuchanan84/Quasar/issues/74),
+[Phase D review](UNIVERSE_PHASE_D.md)), authorized sequential integration of
+Phases A–D into `main`, and authorized proceeding with Phases E–K in separate
+reviewable pull requests according to the
+[Universe Generation 0.1 plan](UNIVERSE_GENERATION_0_1_PLAN.md). Live campaign
+migrations and hosted deployments remain outside this authorization and require
+separate approval.
+
+Outstanding architectural requirements recorded for subsequent phases:
+
+- Dynamic activation and deactivation of simulation contexts.
+- Bounded persistence without unnecessary dormant-system catalogues.
+- Scheduler scalability with increasing active-context counts.
+- Interstellar entity ownership and context transfers.
+- Long-duration coordinate precision and local-offset rebasing.
+- Production multi-system persistence and scoped browser integration.
+
 ## Approved — Universe Generation 0.1 initial scope (2026-12-04)
 
 - Use a configurable and physically scaled 3D stellar generation volume around

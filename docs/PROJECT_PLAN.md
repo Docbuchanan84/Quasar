@@ -34,10 +34,13 @@ recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 ## Universe Generation 0.1
 
 The [owner-reviewed implementation plan](UNIVERSE_GENERATION_0_1_PLAN.md)
-defines the next development milestone and its review gates. Phases A–D cover
-baseline measurement, deterministic identities and inputs, authored catalogues
-and frames, and a two-system clock demo with restart. Later procedural
-generation awaits owner review of phase D. Track progress in
+defines the current milestone and its review gates. Phases A–D (baseline
+measurement, deterministic identities and inputs, authored catalogues and
+frames, and the two-system clock demo with restart) passed the Phase D owner
+review gate on 4 December 2026. Phases E–K are now authorized as separate
+reviewable pull requests, carrying forward the six architectural requirements
+recorded in [decisions](DECISIONS.md) and [Phase D review](UNIVERSE_PHASE_D.md).
+Live campaign migrations require separate authorization. Track progress in
 [issue #69](https://github.com/Docbuchanan84/Quasar/issues/69).
 
 ## Solar System starter
