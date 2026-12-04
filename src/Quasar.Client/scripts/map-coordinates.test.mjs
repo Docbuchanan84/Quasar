@@ -6,6 +6,7 @@ import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../s
 import { MapMotion } from '../src/mapMotion.ts'
 import { tacticalHeadingAngle } from '../src/shipMapMarker.ts'
 import { globeCoordinate, globePoint, globeRayHit, projectCoordinate, unprojectCoordinate, wrapLongitude } from '../src/planets/planetProjection.ts'
+import { automaticContourStep, contourSegments, contourValues, tileBounds, visibleTerrainPlan } from '../src/planets/terrainTiles.ts'
 
 test('planetary reference map wraps the seam and keeps the poles canonical', () => {
   assert.equal(wrapLongitude(180), -180)
@@ -31,6 +32,39 @@ test('planetary globe resolves ellipsoid rays to geodetic coordinates', () => {
   assert.ok(Math.abs(coordinates.longitudeDegrees - source.longitudeDegrees) < 1e-12)
   assert.deepEqual(globeCoordinate({ x: 0, y: 0, z: ratio }, ratio), { latitudeDegrees: 90, longitudeDegrees: 0 })
   assert.equal(globeRayHit({ x: 3, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, ratio), null)
+})
+
+test('terrain requests use bounded same-level tiles across the antimeridian', () => {
+  const seam = visibleTerrainPlan({ bounds: { west: 170, east: 190, north: 20, south: 10 }, fullMapPixels: 1600 }, 6)
+  assert.deepEqual(seam.tiles, [{ level: 1, x: 0, y: 0 }, { level: 1, x: 3, y: 0 }])
+  assert.equal(tileBounds(seam.tiles[0]).west, -180)
+  assert.equal(tileBounds(seam.tiles[1]).east, 180)
+  const global = visibleTerrainPlan({ bounds: { west: -180, east: 180, north: 90, south: -90 }, fullMapPixels: 16000 }, 6)
+  assert.equal(global.tiles.length, 8)
+  assert.ok(global.tiles.every((tile) => tile.level === global.level))
+})
+
+test('shared contour edges use identical interpolation and preserve no-data', () => {
+  const eastEdge = contourSegments([0, 0, 20, 20], 2, 10).filter((segment) => segment.metres === 10)
+    .flatMap((line) => [[line.x1, line.y1], [line.x2, line.y2]]).filter(([x]) => x === 1)
+  const westEdge = contourSegments([0, 0, 20, 100], 2, 10).filter((segment) => segment.metres === 10)
+    .flatMap((line) => [[line.x1, line.y1], [line.x2, line.y2]]).filter(([x]) => x === 0)
+  assert.deepEqual(eastEdge.map(([, y]) => y), [0.5])
+  assert.deepEqual(westEdge.map(([, y]) => y), [0.5])
+  assert.deepEqual(contourSegments([0, 0, 20, null], 2, 10), [])
+  const saddle = contourSegments([20, -10, -10, 20], 2, 10).filter((segment) => segment.metres === 0)
+  assert.equal(saddle.length, 2)
+  assert.ok(saddle.some((segment) => segment.y1 === 0 && segment.x2 === 1))
+})
+
+test('bathymetric lines use water depth and auto spacing respects uncertainty', () => {
+  const tile = {
+    level: 0, x: 0, y: 0, side: 2, heightsMetres: [100, 2000, 500, 1250],
+    bedMetres: [-50, -50, 200, 500], liquidSurfacesMetres: [0, null, 0, 1500],
+  }
+  assert.deepEqual(contourValues(tile, true), [-50, null, null, -1000])
+  assert.equal(automaticContourStep([tile], 130, 100, false), 200)
+  assert.equal(automaticContourStep([tile], 130, 200, true), 200)
 })
 
 const mapObject = (id, x, y = 0) => ({

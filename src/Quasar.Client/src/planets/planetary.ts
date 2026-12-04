@@ -1,6 +1,7 @@
 import type { SessionVersion } from '../campaigns'
 import type { LabObject, Position } from '../lab'
 import type { ClockSnapshot } from '../SimulationClock'
+import type { TerrainDisplay } from './planetGeography'
 
 export const fixtureKinds = [
   { kind: 'installation', label: 'Installation', color: 0x87e4bd },
@@ -15,6 +16,7 @@ export type PlanetaryEntity = Coordinate & {
   id: string
   kind: FixtureKind
   heightKm: number
+  terrainRelative?: boolean
   headingDegrees: number
   dimensions: { lengthMetres: number; widthMetres: number; heightMetres: number }
   speedKmPerSecond: number
@@ -71,6 +73,7 @@ export type MapDatum = BodyShape & {
 export type PlanetMapProps = {
   datum: MapDatum
   textureUrl?: string
+  terrain: TerrainDisplay
   entities: PlanetaryEntity[]
   selectedId: string
   target: Coordinate | null

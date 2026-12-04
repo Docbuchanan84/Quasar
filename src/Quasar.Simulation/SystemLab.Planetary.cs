@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Quasar.Simulation;
 
@@ -6,15 +7,21 @@ public enum PlanetaryEntityKind { Installation, GroundVehicle, AtmosphericVehicl
 
 public sealed record PlanetaryDimensions(double LengthMetres, double WidthMetres, double HeightMetres);
 
-public sealed record PlanetaryMovementOrder(GeodeticPosition Destination, double ReferenceSpeedKmPerSecond);
+public sealed record PlanetaryMovementOrder(GeodeticPosition Destination, double ReferenceSpeedKmPerSecond,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<double> TerrainProfileKm = default)
+{
+    [JsonIgnore]
+    public bool HasTerrainProfile => !TerrainProfileKm.IsDefault;
+}
 
 public sealed record PlanetaryEntityDefinition(string Id, string BodyId, string DatumId, PlanetaryEntityKind Kind,
     PlanetaryDimensions Dimensions, GeodeticPosition Anchor, double HeadingRadians, long AnchorAtTicks,
-    PlanetaryMovementOrder? Order = null);
+    PlanetaryMovementOrder? Order = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool TerrainRelative = false);
 
 public sealed record PlanetaryEntitySample(string Id, string BodyId, PlanetaryEntityKind Kind, PlanetaryDimensions Dimensions,
     GeodeticPosition Location, double HeadingRadians, CelestialState BodyFixedState, PlanetaryMovementOrder? ActiveOrder,
-    long? ArrivalTicks);
+    long? ArrivalTicks, bool TerrainRelative = false);
 
 public sealed record PlanetaryEntityKinematics(PlanetaryEntitySample Entity, CelestialState InertialState);
 
@@ -24,9 +31,12 @@ public sealed partial class SystemLab
     private readonly Dictionary<string, Dictionary<string, PlanetaryFixture>> planetaryFixtures = new(StringComparer.Ordinal);
 
     public IPlanetaryBodyQueries PlanetaryBodies => celestialPositions;
-    public IPlanetaryEnvironmentQueries PlanetaryEnvironment => celestialPositions;
+    public PlanetaryGeography Geography { get; private set; } = null!;
+    public IPlanetaryEnvironmentQueries PlanetaryEnvironment => Geography;
 
-    public string PlacePlanetaryEntity(string bodyId, PlanetaryEntityKind kind, GeodeticPosition position, double headingRadians)
+    public void ConfigureGeography(PlanetarySurveyPacks? packs) => Geography = Geography.WithPacks(packs);
+
+    public string PlacePlanetaryEntity(string bodyId, PlanetaryEntityKind kind, GeodeticPosition position, double headingRadians, bool terrainRelative = false)
     {
         var (shape, datum) = RequirePlanetaryPlacement(bodyId, kind);
         var dimensions = kind switch
@@ -38,39 +48,44 @@ public sealed partial class SystemLab
         };
         var id = $"planetary-{Guid.NewGuid():N}";
         var definition = new PlanetaryEntityDefinition(id, bodyId, datum, kind, dimensions,
-            ValidateLocation(kind, position), NormalizeHeading(headingRadians), ElapsedTicks);
+            ValidateLocation(kind, position, terrainRelative), NormalizeHeading(headingRadians), ElapsedTicks,
+            TerrainRelative: terrainRelative);
         AddPlanetaryFixture(new(definition, shape));
         return id;
     }
 
-    public void RepositionPlanetaryEntity(string bodyId, string entityId, GeodeticPosition position, double headingRadians)
+    public void RepositionPlanetaryEntity(string bodyId, string entityId, GeodeticPosition position, double headingRadians, bool terrainRelative = false)
     {
         var current = RequirePlanetaryFixture(bodyId, entityId);
         var definition = current.Definition;
         var next = definition with
         {
-            Anchor = ValidateLocation(definition.Kind, position),
+            Anchor = ValidateLocation(definition.Kind, position, terrainRelative),
             HeadingRadians = NormalizeHeading(headingRadians),
             AnchorAtTicks = ElapsedTicks,
-            Order = null
+            Order = null,
+            TerrainRelative = terrainRelative
         };
         planetaryFixtures[bodyId][entityId] = new(next, current.Shape);
     }
 
     public void OrderPlanetaryMovement(string bodyId, string entityId, double latitudeRadians, double longitudeRadians,
-        double referenceSpeedKmPerSecond)
+        double referenceSpeedKmPerSecond, ImmutableArray<double> terrainProfileKm = default)
     {
         var current = RequirePlanetaryFixture(bodyId, entityId);
         if (current.Definition.Kind == PlanetaryEntityKind.Installation)
             throw new ArgumentException("An installation cannot move.");
         var sample = current.Sample(ElapsedTicks);
-        var destination = PlanetaryCoordinates.Normalize(new(latitudeRadians, longitudeRadians, sample.Location.HeightKm));
+        if (sample.Kind == PlanetaryEntityKind.GroundVehicle && sample.TerrainRelative && terrainProfileKm.IsDefault)
+            throw new ArgumentException("A terrain-relative ground vehicle requires a prepared terrain profile.");
+        var destination = PlanetaryCoordinates.Normalize(new(latitudeRadians, longitudeRadians,
+            terrainProfileKm.IsDefaultOrEmpty ? sample.Location.HeightKm : terrainProfileKm[^1]));
         var next = current.Definition with
         {
             Anchor = sample.Location,
             HeadingRadians = sample.HeadingRadians,
             AnchorAtTicks = ElapsedTicks,
-            Order = new(destination, referenceSpeedKmPerSecond)
+            Order = new(destination, referenceSpeedKmPerSecond, terrainProfileKm)
         };
         var fixture = new PlanetaryFixture(next, current.Shape);
         planetaryFixtures[bodyId][entityId] = fixture.HasLeg ? fixture : new(next with { Order = null }, current.Shape);
@@ -78,7 +93,8 @@ public sealed partial class SystemLab
 
     public PlanetaryEntitySample[] PlanetaryEntitiesAt(string bodyId, long atTicks)
     {
-        if (!celestialPositions.Bodies.ContainsKey(bodyId)) throw new KeyNotFoundException("Unknown celestial body.");
+        if (!celestialPositions.Bodies.ContainsKey(bodyId) && bodyId != PlanetaryGeography.ShowcaseId)
+            throw new KeyNotFoundException("Unknown celestial body.");
         return planetaryFixtures.TryGetValue(bodyId, out var items)
             ? [.. items.Values.Select(fixture => fixture.Sample(atTicks))]
             : [];
@@ -138,7 +154,7 @@ public sealed partial class SystemLab
                     || definition.AnchorAtTicks > ElapsedTicks)
                     throw new ArgumentException("Invalid fixture identity or placement epoch.");
                 var (shape, datum) = RequirePlanetaryPlacement(definition.BodyId, definition.Kind);
-                if (definition.DatumId != datum || ValidateLocation(definition.Kind, definition.Anchor) != definition.Anchor
+                if (definition.DatumId != datum || ValidateLocation(definition.Kind, definition.Anchor, definition.TerrainRelative) != definition.Anchor
                     || NormalizeHeading(definition.HeadingRadians) != definition.HeadingRadians)
                     throw new ArgumentException("Invalid fixture coordinates, datum, or heading.");
                 var fixture = new PlanetaryFixture(definition, shape);
@@ -153,10 +169,10 @@ public sealed partial class SystemLab
         }
     }
 
-    private static GeodeticPosition ValidateLocation(PlanetaryEntityKind kind, GeodeticPosition position)
+    private static GeodeticPosition ValidateLocation(PlanetaryEntityKind kind, GeodeticPosition position, bool terrainRelative)
     {
         var normalized = PlanetaryCoordinates.Normalize(position);
-        if (kind == PlanetaryEntityKind.AtmosphericVehicle ? normalized.HeightKm <= 0 : normalized.HeightKm != 0)
+        if (!terrainRelative && (kind == PlanetaryEntityKind.AtmosphericVehicle ? normalized.HeightKm <= 0 : normalized.HeightKm != 0))
             throw new ArgumentException("Ground fixtures require zero height and atmospheric vehicles require positive ellipsoid height.");
         return normalized;
     }
@@ -194,7 +210,7 @@ public sealed partial class SystemLab
             if (definition.Order is not { } order) return;
             if (definition.Kind == PlanetaryEntityKind.Installation || !Positive(order.ReferenceSpeedKmPerSecond)
                 || !double.IsFinite(order.ReferenceSpeedKmPerSecond * 2)
-                || order.Destination.HeightKm != definition.Anchor.HeightKm
+                || !IsValidVerticalOrder(order, definition)
                 || PlanetaryCoordinates.Normalize(order.Destination) != order.Destination)
                 throw new ArgumentException("Invalid fixture movement order.");
             startNormal = Normal(definition.Anchor);
@@ -223,7 +239,7 @@ public sealed partial class SystemLab
                 throw new InvalidOperationException("This fixture has no retained placement or order at that time.");
             if (!HasLeg)
                 return new(Definition.Id, Definition.BodyId, Definition.Kind, Definition.Dimensions, Definition.Anchor,
-                    Definition.HeadingRadians, new(anchorPosition, default), null, null);
+                    Definition.HeadingRadians, new(anchorPosition, default), null, null, Definition.TerrainRelative);
 
             var moving = atTicks < arrivalTicks;
             var travelled = moving ? Math.Min(angle, (atTicks - Definition.AnchorAtTicks) / (double)TimeSpan.TicksPerSecond
@@ -231,19 +247,23 @@ public sealed partial class SystemLab
             var location = !moving ? Definition.Order!.Destination : travelled == 0 ? Definition.Anchor : LocationOnLeg(travelled);
             var (state, heading) = StateOnLeg(travelled, location, moving);
             return new(Definition.Id, Definition.BodyId, Definition.Kind, Definition.Dimensions, location,
-                heading, state, moving ? Definition.Order : null, moving ? arrivalTicks : null);
+                heading, state, moving ? Definition.Order : null, moving ? arrivalTicks : null, Definition.TerrainRelative);
         }
+
+        public double ArcKm => angle * Math.Sqrt(Shape.EquatorialRadiusKm * Shape.PolarRadiusKm);
+        public GeodeticPosition LocationAtFraction(double fraction) => LocationOnLeg(angle * fraction);
 
         private GeodeticPosition LocationOnLeg(double travelled)
         {
             var (sin, cos) = Math.SinCos(travelled);
             var normal = startNormal * cos + startTangent * sin;
+            var height = HeightAt(travelled).HeightKm;
             var horizontal = double.Hypot(normal.X, normal.Y);
             // Values near the singularity represent the pole to working precision.
             if (horizontal < 1e-15)
-                return new(Math.CopySign(Math.PI / 2, normal.Z), 0, Definition.Anchor.HeightKm);
+                return new(Math.CopySign(Math.PI / 2, normal.Z), 0, height);
             return PlanetaryCoordinates.Normalize(new(Math.Atan2(normal.Z, horizontal),
-                Math.Atan2(normal.Y, normal.X), Definition.Anchor.HeightKm));
+                Math.Atan2(normal.Y, normal.X), height));
         }
 
         private (CelestialState State, double Heading) StateOnLeg(double travelled, GeodeticPosition location, bool moving)
@@ -258,7 +278,7 @@ public sealed partial class SystemLab
             var scaledTangent = new Vector3d(tangent.X, tangent.Y, polarSquared * tangent.Z);
             var divisor = Math.Sqrt(Vector3d.Dot(normal, scaledNormal));
             var derivative = (scaledTangent - scaledNormal * (Vector3d.Dot(normal, scaledTangent) / (divisor * divisor)))
-                * (Shape.EquatorialRadiusKm / divisor) + tangent * location.HeightKm;
+                * (Shape.EquatorialRadiusKm / divisor) + tangent * location.HeightKm + normal * HeightAt(travelled).GradientKmPerRadian;
             var axes = PlanetaryCoordinates.LocalTangentFrame(location);
             var heading = NormalizeHeading(Math.Atan2(Vector3d.Dot(derivative, Vector3d.From(axes.East)),
                 Vector3d.Dot(derivative, Vector3d.From(axes.North))));
@@ -266,6 +286,28 @@ public sealed partial class SystemLab
                 moving ? (derivative * radiansPerSecond).Velocity : default);
             state.RequireFinite();
             return (state, heading);
+        }
+
+        private (double HeightKm, double GradientKmPerRadian) HeightAt(double travelled)
+        {
+            if (Definition.Order is not { HasTerrainProfile: true } order || angle <= 0) return (Definition.Anchor.HeightKm, 0);
+            var profile = order.TerrainProfileKm;
+            var last = profile.Length - 1;
+            var index = Math.Clamp(travelled / angle * last, 0, last);
+            var lower = Math.Min((int)index, last - 1);
+            var gradient = profile[lower + 1] - profile[lower];
+            return (profile[lower] + (index - lower) * gradient, gradient * last / angle);
+        }
+
+        private static bool IsValidVerticalOrder(PlanetaryMovementOrder order, PlanetaryEntityDefinition definition)
+        {
+            if (!order.HasTerrainProfile) return order.Destination.HeightKm == definition.Anchor.HeightKm
+                && definition is not { Kind: PlanetaryEntityKind.GroundVehicle, TerrainRelative: true };
+            var profile = order.TerrainProfileKm;
+            return definition is { Kind: PlanetaryEntityKind.GroundVehicle, TerrainRelative: true }
+                && profile.Length is >= 2 and <= MaximumTerrainSamples && profile.All(height => double.IsFinite(height)
+                    && Math.Abs(height) <= 100)
+                && profile[0] == definition.Anchor.HeightKm && profile[^1] == order.Destination.HeightKm;
         }
 
         private static Vector3d Normal(GeodeticPosition location)

@@ -7,7 +7,7 @@ namespace Quasar.Simulation;
 public sealed record SimulationState(int FormatVersion, long ElapsedTicks,
     ImmutableArray<CelestialBodyState> Bodies, ImmutableArray<SpacecraftState> Spacecraft)
 {
-    public const int CurrentFormatVersion = 13;
+    public const int CurrentFormatVersion = 14;
 
     public static bool SupportsFormatVersion(int version) => version is >= 1 and <= CurrentFormatVersion;
 
@@ -44,7 +44,9 @@ public sealed record SimulationState(int FormatVersion, long ElapsedTicks,
 public sealed record SystemLabState(SimulationState Simulation, long LastEventSequence,
     ImmutableArray<LabHistoryEntry> History,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<PlanetaryEntityDefinition> PlanetaryEntities = default)
+    ImmutableArray<PlanetaryEntityDefinition> PlanetaryEntities = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<GeographyWorldDefinition> Geography = default)
 {
     internal void RequireSupportedVersion()
     {
@@ -52,6 +54,9 @@ public sealed record SystemLabState(SimulationState Simulation, long LastEventSe
         Simulation.RequireSupportedVersion();
         if (Simulation.FormatVersion < 13 && !PlanetaryEntities.IsDefault)
             throw new InvalidDataException("Planetary fixtures require simulation state version 13.");
+        if (Simulation.FormatVersion < 14 && (!Geography.IsDefault || !PlanetaryEntities.IsDefault
+            && PlanetaryEntities.Any(entity => entity?.TerrainRelative == true || entity?.Order is { HasTerrainProfile: true })))
+            throw new InvalidDataException("Geography and terrain-aware fixtures require simulation state version 14.");
     }
 }
 public sealed record LabHistoryEntry(long Sequence, long AtTicks, string Kind, string ObjectId, string Message);

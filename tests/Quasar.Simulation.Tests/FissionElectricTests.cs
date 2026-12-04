@@ -59,7 +59,8 @@ public sealed class FissionElectricTests
         var saved = lab.ExportState();
         Assert.Throws<InvalidDataException>(() => SystemLab.RestoreState(saved with
         {
-            Simulation = saved.Simulation.ForLegacyCheckpoint(11)
+            Simulation = saved.Simulation.ForLegacyCheckpoint(11),
+            Geography = default
         }));
         lab = Restore(lab);
         var waiting = lab.Snapshot().Objects.Single(body => body.Id == SystemLab.SurveyorId);
@@ -104,7 +105,8 @@ public sealed class FissionElectricTests
         Assert.Equal(3, before.Simulation.Spacecraft.Length);
         Assert.Throws<InvalidDataException>(() => SystemLab.RestoreState(before with
         {
-            Simulation = before.Simulation.ForLegacyCheckpoint(9)
+            Simulation = before.Simulation.ForLegacyCheckpoint(9),
+            Geography = default
         }));
         var preview = session.PreviewDestination(new(SystemLab.SurveyorId, "planet-mars", "approach"), CancellationToken.None);
         var route = preview.Fastest!;

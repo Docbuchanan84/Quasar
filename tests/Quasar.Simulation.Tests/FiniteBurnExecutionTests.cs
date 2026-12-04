@@ -88,6 +88,7 @@ public sealed class FiniteBurnExecutionTests
         Assert.Equal(coast.Simulation.Spacecraft[0].Propulsion,
             SystemLab.RestoreState(coast with
             {
+                Geography = default,
                 Simulation = coast.Simulation.ForLegacyCheckpoint(3) with
                 {
                     Spacecraft = [coast.Simulation.Spacecraft[0] with

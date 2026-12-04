@@ -5,7 +5,7 @@ using Quasar.Simulation;
 namespace Quasar.Server.Persistence;
 
 public sealed class CampaignLifecycle(LabSession session, ICampaignStore store, PersistenceSettings settings,
-    TimeProvider clock, ILogger<CampaignLifecycle> logger, string dataRoot)
+    TimeProvider clock, ILogger<CampaignLifecycle> logger, string dataRoot, PlanetarySurveyPacks? packs = null)
 {
     private static readonly string GameBuild = typeof(CampaignLifecycle).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
@@ -44,7 +44,9 @@ public sealed class CampaignLifecycle(LabSession session, ICampaignStore store, 
 
     public CampaignSessionStatus Create(SessionVersion expected, string displayName) => Switch(expected, () =>
     {
-        var info = store.CreateCampaign(displayName, GameBuild, new SystemLab().ExportState());
+        var lab = new SystemLab();
+        lab.ConfigureGeography(packs);
+        var info = store.CreateCampaign(displayName, GameBuild, lab.ExportState());
         return Recover(info.Id);
     });
 
@@ -185,6 +187,7 @@ public sealed class CampaignLifecycle(LabSession session, ICampaignStore store, 
 
     private void Activate(CampaignSelection selection, bool writeMarker = true)
     {
+        selection.Checkpoint.World.ConfigureGeography(packs);
         if (writeMarker) WriteLastPlayed(selection.Campaign.Id);
         session.InstallCampaign(selection.Campaign, selection.Checkpoint, selection.Rejected, selection.RecoveredFrom);
         lastRecoveryAttempt = clock.GetTimestamp();

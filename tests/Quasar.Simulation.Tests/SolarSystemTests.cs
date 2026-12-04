@@ -83,6 +83,7 @@ public sealed class SolarSystemTests
         var lab = SystemLab.CreateLegacyFixture();
         lab.OrderTravel("planet-iris");
         var json = JsonNode.Parse(SimulationStateJson.Serialize(lab.ExportState()))!;
+        json.AsObject().Remove("geography");
         var simulation = json["simulation"]!;
         simulation["formatVersion"] = version;
         Assert.False(simulation["spacecraft"]![0]!.AsObject().ContainsKey("propulsion"));

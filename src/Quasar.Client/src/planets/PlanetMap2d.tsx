@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import { Application, Graphics, ImageSource, Sprite, Texture } from 'pixi.js'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Application, Container, Graphics, ImageSource, Sprite, Texture } from 'pixi.js'
 import { MapGesture, wheelPixels } from '../mapGestures'
 import { PlanetMapControls, type MapAction } from './PlanetMapControls'
 import { projectCoordinate, unprojectCoordinate, wrapLongitude } from './planetProjection'
 import { fixtureKinds, type FixtureKind, type PlanetMapProps } from './planetary'
+import { tileBounds, type TerrainVisual } from './terrainTiles'
 
 const markerColor = (kind: FixtureKind) => fixtureKinds.find((fixture) => fixture.kind === kind)?.color ?? 0xffffff
 
@@ -23,8 +24,11 @@ export default function PlanetMap2d(props: PlanetMapProps) {
   const [error, setError] = useState(false)
   const { textureUrl } = props
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current = props
+  }, [props])
+
+  useEffect(() => {
     redraw.current()
   }, [props])
 
@@ -47,19 +51,41 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       canvas.setAttribute('aria-label', '2D planetary reference map')
       element.appendChild(canvas)
       const tiles: Sprite[] = []
+      const surfaceGraphics = new Graphics()
       const graphics = new Graphics()
-      app.stage.addChild(graphics)
+      const terrainGroups = Array.from({ length: 5 }, () => new Container())
+      app.stage.addChild(surfaceGraphics, ...terrainGroups, graphics)
+      let activeVisuals: TerrainVisual[] | undefined
+      let terrainTextures: Texture[] = []
+      const syncTerrain = (visuals: TerrainVisual[]) => {
+        if (visuals === activeVisuals) return
+        activeVisuals = visuals
+        for (const group of terrainGroups) for (const child of group.removeChildren()) child.destroy()
+        for (const item of terrainTextures) item.destroy(true)
+        terrainTextures = visuals.map(({ canvas }) => Texture.from(canvas, true))
+        for (const group of terrainGroups) {
+          visuals.forEach(({ tile }, index) => {
+            const bounds = tileBounds(tile)
+            const sprite = new Sprite(terrainTextures[index])
+            sprite.position.set((bounds.west + 180) / 360, (90 - bounds.north) / 360)
+            sprite.width = (bounds.east - bounds.west) / 360
+            sprite.height = (bounds.north - bounds.south) / 360
+            group.addChild(sprite)
+          })
+        }
+      }
       const gesture = new MapGesture()
       const listeners = new AbortController()
       const { signal } = listeners
       let zoom = 1
       let panX = 0
       let panY = 0
+      let lastTerrainView = ''
       let markers: { id: string; x: number; y: number }[] = []
       const frame = () => {
         const { width, height } = app.screen
         const size = Math.max(1, Math.min(width - 28, (height - 60) * 2)) * zoom
-        return { width, size, x: width / 2 + panX * size, y: height / 2 + panY * size }
+        return { width, height, size, x: width / 2 + panX * size, y: height / 2 + panY * size }
       }
 
       // A dark outline keeps the grid readable on ice and desert as well as ocean.
@@ -72,9 +98,20 @@ export default function PlanetMap2d(props: PlanetMapProps) {
 
       const render = () => {
         if (document.hidden) return
+        surfaceGraphics.clear()
         graphics.clear()
-        const { width, size, x, y } = frame()
-        const { entities, selectedId, target } = current.current
+        const { width, height, size, x, y } = frame()
+        const { entities, selectedId, target, terrain } = current.current
+        const viewKey = terrain.enabled ? `${width}:${height}:${size}:${x}:${y}` : ''
+        if (viewKey !== lastTerrainView) {
+          lastTerrainView = viewKey
+          if (terrain.enabled) terrain.reportView({
+            bounds: { west: (-x - 30) * 360 / size, east: (width - x + 30) * 360 / size,
+              north: Math.min(90, (y + 30) * 360 / size), south: Math.max(-90, (y - height - 30) * 360 / size) },
+            fullMapPixels: size,
+          })
+        }
+        syncTerrain(terrain.visuals)
         markers = []
         for (let tile = -2; tile <= 2; tile++) {
           const cx = x + tile * size
@@ -82,6 +119,12 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           const top = y - size / 4
           const visible = left <= width && left + size >= 0
           const surface = tiles[tile + 2]
+          const overlay = terrainGroups[tile + 2]
+          overlay.visible = visible
+          if (visible) {
+            overlay.position.set(left, top)
+            overlay.scale.set(size)
+          }
           if (surface) {
             surface.visible = visible
             surface.position.set(left, top)
@@ -89,9 +132,8 @@ export default function PlanetMap2d(props: PlanetMapProps) {
             surface.height = size / 2
           }
           if (!visible) continue
-          graphics.rect(left, top, size, size / 2)
-          if (!surface) graphics.fill(0x152d3d)
-          graphics.stroke({ color: 0x7195a8 })
+          surfaceGraphics.rect(left, top, size, size / 2).fill(0x152d3d)
+          graphics.rect(left, top, size, size / 2).stroke({ color: 0x7195a8 })
           for (let column = -5; column <= 5; column++) {
             const gx = cx + column * size / 12
             gridLine(gx, top, gx, top + size / 2, column === 0)
@@ -132,7 +174,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           for (let i = 0; i < 5; i++) {
             const sprite = new Sprite(texture)
             tiles.push(sprite)
-            app.stage.addChildAt(sprite, i)
+            app.stage.addChildAt(sprite, i + 1)
           }
           render()
         }, () => { /* The reference grid remains usable if imagery is unavailable. */ })
@@ -214,7 +256,12 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const observer = new ResizeObserver(resize)
       observer.observe(element)
       const destroyApp = destroy
-      destroy = () => { listeners.abort(); observer.disconnect(); destroyApp() }
+      destroy = () => {
+        listeners.abort()
+        observer.disconnect()
+        destroyApp()
+        for (const item of terrainTextures) item.destroy(true)
+      }
       resize()
     }
     void initialize().catch(() => { if (!disposed) setError(true) })

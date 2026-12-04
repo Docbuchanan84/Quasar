@@ -11,6 +11,7 @@ namespace Quasar.Simulation;
 public sealed class CelestialPositionService : ICelestialPositionService, IPlanetaryBodyQueries, IPlanetaryEnvironmentQueries
 {
     private readonly FrozenDictionary<string, CelestialBody> bodies;
+    private readonly Lazy<PlanetaryGeography> geography;
     private readonly FrozenDictionary<string, KeplerianPropagator.CompiledOrbit> orbits;
     private readonly FrozenDictionary<string, OrbitalEnvironment> environments;
     private readonly FrozenDictionary<string, ImmutableArray<CelestialBody>> gravityChildren;
@@ -25,6 +26,7 @@ public sealed class CelestialPositionService : ICelestialPositionService, IPlane
     {
         ArgumentNullException.ThrowIfNull(definitions);
         bodies = definitions.ToFrozenDictionary(b => b.Id, StringComparer.Ordinal);
+        geography = new(() => new PlanetaryGeography(bodies));
         var compiled = new Dictionary<string, KeplerianPropagator.CompiledOrbit>(StringComparer.Ordinal);
         var metadata = new Dictionary<string, OrbitalEnvironment>(StringComparer.Ordinal);
         var children = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -123,23 +125,8 @@ public sealed class CelestialPositionService : ICelestialPositionService, IPlane
     public CelestialState ToBodyFixed(string bodyId, long atTicks, CelestialState inertial) =>
         GetPlanetaryFrame(bodyId, atTicks).ToBodyFixed(inertial);
 
-    public BodySurfaceEnvironment GetSurfaceEnvironment(string bodyId, GeodeticPosition location, long atTicks)
-    {
-        var shapeFact = bodies[bodyId].Physical?.Shape ?? PhysicalValue<BodyReferenceShape>.Unknown;
-        var shape = shapeFact.Observation?.Value;
-        location = PlanetaryCoordinates.Normalize(location);
-        Position3? referencePosition = null;
-        LocalTangentAxes? tangent = null;
-        if (shape is not null && shape.SupportsGeodeticCoordinates())
-        {
-            referencePosition = PlanetaryCoordinates.ToBodyFixed(shape, location with { HeightKm = 0 });
-            tangent = PlanetaryCoordinates.LocalTangentFrame(location);
-        }
-        var terrain = shape?.Kind is ReferenceSurfaceKind.AtmosphericPressureLevel or ReferenceSurfaceKind.Photosphere
-            ? PhysicalValue<double>.NotApplicable : PhysicalValue<double>.Unavailable;
-        return new(bodyId, location, atTicks, shapeFact, referencePosition, tangent, terrain,
-            PhysicalValue<double>.Unavailable, PhysicalValue<double>.Unavailable);
-    }
+    public BodySurfaceEnvironment GetSurfaceEnvironment(string bodyId, GeodeticPosition location, long atTicks) =>
+        geography.Value.GetSurfaceEnvironment(bodyId, location, atTicks);
 
     private static double? KnownPositive(double value) => double.IsFinite(value) && value > 0 ? value : null;
 

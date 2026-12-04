@@ -12,7 +12,7 @@ automatic course planning, interactive maps, and persistent campaigns. The
 | Clock | Real time and nine fixed intervals, host-owned Once/Continuous, Stop, exact arrival pauses, non-pausing flight notices, and smooth map motion during Continuous play |
 | Arrival alerts | Per-device iPhone Home Screen Web Push opt-in for new arrivals that pause the clock |
 | Celestial mechanics | Analytical hierarchical position and velocity queries and sphere-of-influence data |
-| [Planets 0.1](PLANETS.md) | Physical definitions, continuous body coordinates, Earth and Mars fixtures, shared 2D/3D workspace, and v13 checkpoints |
+| [Planetary geography](PLANETS.md) | Continuous coordinates, data-backed procedural Sol terrain, fictional test world, shared geography rendering and inspection, terrain-aware Earth and Mars fixtures, and v14 checkpoints |
 | Spacecraft movement | Lambert transfers, analytical coasting, impulses, and headless event execution |
 | Navigation | Collapsible system object tree, gesture-safe selection, pan/orbit/zoom, Reset View, and Focus Selected in both maps |
 | Course plotting | All modeled destinations, automatic gravity transitions, finite burns, approach/orbit arrival, linked time/reserve controls and locks, shared map preview, and revision-bound commit |
@@ -71,9 +71,10 @@ and browser versions alongside device evidence.
 - Player-facing fleets, collision, docking, and moving-target or waypoint
   selection remain open. The
   headless trajectory planner already supports moving-target interception.
-- Permanent scheduling, variable fidelity, look-ahead, cross-platform determinism,
-  terrain, procedural planetary generation, and sustained large-world and phone
-  performance require further work.
+- Permanent scheduling, variable fidelity, look-ahead, and large-world HTTP
+  and rendering performance remain subjects for measurement. Planets 0.2
+  benchmarks describe headless geography. Physical-phone geography checks and
+  finer scientific regional coverage remain open.
 - Private hosting uses manual startup after reboot. Unattended startup remains open.
 
 The [decision record](DECISIONS.md) tracks approvals and candidates. The shared

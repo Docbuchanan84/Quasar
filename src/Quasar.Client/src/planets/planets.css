@@ -1,5 +1,8 @@
 .planet-navigation {
   margin-bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 .planetary-workspace .panel-heading h1 {
   font: 600 1.15rem / 1.3 system-ui, sans-serif;
@@ -66,4 +69,82 @@
 }
 .fixture-draft [role='alert'] {
   color: #ffc19d;
+}
+.geography-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #233846;
+  color: #b7cfdc;
+}
+.geography-controls label,
+.geography-point-form label {
+  display: grid;
+  gap: 3px;
+  font-size: 0.8rem;
+}
+.geography-controls select,
+.geography-point-form input {
+  min-height: 34px;
+  min-width: 0;
+  font-size: 1rem;
+}
+.geography-controls .geography-check,
+.fixture-draft .geography-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+}
+.geography-check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+}
+.geography-controls small {
+  align-self: center;
+}
+.geography-inspection,
+.geography-point,
+.geography-point-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.geography-inspection h2,
+.geography-inspection p {
+  margin: 0;
+}
+.geography-inspection summary {
+  padding: 6px 0;
+  cursor: pointer;
+}
+.geography-point-form input {
+  width: 100%;
+}
+.geography-point dl {
+  margin: 0;
+}
+.geography-point dl div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+.geography-point dd {
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.geography-profile {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.geography-profile li {
+  display: grid;
+  gap: 2px;
+  padding: 5px 0;
+  border-bottom: 1px solid #233846;
+  font-size: 0.85rem;
 }

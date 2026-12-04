@@ -3,6 +3,7 @@
 async (page) => {
   const check = (condition, message) => { if (!condition) throw new Error(message) }
   const address = new URL(page.url())
+  const requireSurveys = address.hash === '#survey-packs'
   check(address.hostname === '127.0.0.1' && address.port !== '5080', 'Use an isolated loopback host')
   const button = (name) => page.getByRole('button', { name, exact: true })
   const label = (name) => page.getByLabel(name, { exact: true })
@@ -35,6 +36,7 @@ async (page) => {
   const tap = async (view, point) => {
     const canvas = map(view)
     await visible(canvas)
+    await canvas.scrollIntoViewIfNeeded()
     const bounds = await canvas.boundingBox()
     const position = point(bounds.width, bounds.height)
     if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await canvas.tap({ position })
@@ -46,8 +48,13 @@ async (page) => {
     await label('Latitude (°)').fill(String(latitude))
     await label('Longitude (°)').fill(String(longitude))
   }
+  const openReferencePlacement = async () => {
+    await button('Place fixture').click()
+    const terrainPlacement = label('Place relative to terrain')
+    if (await terrainPlacement.count()) await terrainPlacement.uncheck()
+  }
 
-  await button('Place fixture').click()
+  await openReferencePlacement()
   await tap('2D', center)
   await button('Confirm placement').click()
   await visible(button('Installation 1'))
@@ -60,7 +67,7 @@ async (page) => {
   await tap('3D', center)
   check(await coordinateText() === coordinates1, '3D marker did not select the canonical 2D placement')
 
-  await button('Place fixture').click()
+  await openReferencePlacement()
   await tap('3D', (width, height) => ({ x: width / 2 + 26, y: height / 2 - 23 }))
   await button('Confirm placement').click()
   await visible(button('Installation 2'))
@@ -83,7 +90,7 @@ async (page) => {
   check(polar.latitudeDegrees === 90 && polar.longitudeDegrees === 0, 'Reposition failed to canonicalize the pole')
 
   async function placeVehicle(kind, latitude, longitude, height) {
-    await button('Place fixture').click()
+    await openReferencePlacement()
     await label('Fixture type').selectOption(kind)
     await setCoordinate(latitude, longitude)
     if (height) await label('Ellipsoid height (km)').fill(String(height))
@@ -133,10 +140,66 @@ async (page) => {
   await visible(openWorkspace)
   await button('Jupiter').click()
   await visible(page.getByText('Planetary placement unavailable for this body.', { exact: true }))
-  check(await openWorkspace.count() === 0, 'Jupiter offered a placement workspace')
-  await page.goto(`${address.origin}/?body=planet-jupiter`)
-  await visible(page.getByText('Planetary placement is unavailable on Jupiter.', { exact: true }))
-  check(await page.locator('canvas').count() === 0, 'An unsupported body rendered a solid map')
+  await openWorkspace.click()
+  await visible(page.getByText('Fixture placement is unavailable on Jupiter.', { exact: true }))
+  check(await button('Place fixture').count() === 0, 'Jupiter offered a placement command')
+  await tap('2D', center)
+  await visible(page.getByText('Pressure', { exact: true }))
+  const jupiter = await snapshot('/api/lab/planets/planet-jupiter/geography/point?latitudeDegrees=0&longitudeDegrees=0&heightKm=0')
+  check(jupiter.atmosphere.pressurePa === 100000, 'Jupiter reference surface was not at one bar')
+
+  for (const name of ['Mercury', 'Venus', 'Saturn', 'Uranus', 'Neptune']) {
+    await page.goto(`${address.origin}/?body=planet-${name.toLowerCase()}`)
+    await visible(page.getByRole('heading', { name, exact: true }))
+    await visible(map('2D'))
+    check(await button('Place fixture').count() === 0, `${name} offered a placement command`)
+  }
+  await page.goto(`${address.origin}/?body=planet-mars`)
+  await visible(page.getByRole('heading', { name: 'Mars', exact: true }))
+  const mars = await snapshot('/api/lab/planets/planet-mars/geography')
+  if (requireSurveys) check(mars.hasTerrain && /mola/i.test(mars.source), 'Mars scientific survey is missing')
+  if (mars.hasTerrain) {
+    await page.getByText('Enter coordinates', { exact: true }).click()
+    await label('Inspect latitude (°)').fill('18.65')
+    await label('Inspect longitude (°)').fill('-133.8')
+    const elevationRead = page.waitForResponse((response) => response.url().includes('/planet-mars/geography/point'))
+    await button('Inspect point').click()
+    const summit = await (await elevationRead).json()
+    check(summit.namedElevationKm > 17 && summit.namedElevationKm < 25, 'Olympus Mons elevation is outside the expected range')
+    await visible(page.getByTestId('geography-point'))
+    await button('3D').click()
+    await visible(map('3D'))
+    check(await page.getByTestId('geography-coordinates').innerText() === '18.65°, -133.8°',
+      'Mars coordinates did not survive changing maps')
+    await button('Place fixture').click()
+    await label('Fixture type').selectOption('groundVehicle')
+    check(await label('Place relative to terrain').isChecked(), 'Terrain is not the default placement reference')
+    await button('Confirm placement').click()
+    await visible(button('Ground vehicle 1'))
+    const rover = (await snapshot('/api/lab/planets/planet-mars')).entities[0]
+    check(rover.terrainRelative && Math.abs(rover.heightKm - summit.ellipsoidHeightKm) < 1e-8,
+      'The rover did not use the inspected terrain elevation')
+    await button('Set destination').click()
+    await setCoordinate(18.651, -133.8)
+    await button('Issue movement order').click()
+    await visible(button('Set destination'))
+    check((await snapshot('/api/lab/planets/planet-mars')).entities[0].movement, 'The terrain-aware rover order was not accepted')
+  }
+  await page.getByRole('link', { name: 'Fictional terrain showcase' }).click()
+  const tilePath = (request) => new URL(request.url()).pathname.includes('/geography/tiles/')
+  await Promise.all([
+    page.waitForResponse((response) => tilePath(response.request()) && response.ok()),
+    label('Map layer').selectOption('elevation'),
+  ])
+  await label('Contours').check()
+  await label('Contour interval').selectOption('1000')
+  await tap('2D', center)
+  await visible(page.getByTestId('geography-point'))
+  const point = await page.getByTestId('geography-coordinates').innerText()
+  await button('3D').click()
+  await visible(map('3D'))
+  check(await page.getByTestId('geography-coordinates').innerText() === point, 'Changing renderers changed the inspected location')
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Terrain controls overflowed in this viewport')
   check(!errors.length, `Browser errors: ${errors.join(', ')}`)
   return 'PLANETARY_BROWSER_OK'
 }
