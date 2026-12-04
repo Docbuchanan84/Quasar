@@ -75,21 +75,14 @@ public sealed record FlybyDisplay(string BodyId, string BodyName, string AtTicks
 public sealed partial class SystemLab
 {
     public const string ShipId = "ship-pathfinder";
-    private const string LegacyPrimaryId = "star-helios";
-    private string PrimaryId => celestialPositions.Bodies.ContainsKey(SolarSystem.Sun) ? SolarSystem.Sun : LegacyPrimaryId;
-    private static CelestialPositionService CreateLegacyCatalogue() => new(
-    [
-        new(LegacyPrimaryId, "Helios", CelestialBodyKind.Star, 1.32712440018e11),
-        new("planet-iris", "Iris", CelestialBodyKind.Planet, 398600.435, LegacyPrimaryId,
-            ReferenceState: new(new(1_200_000, 400_000, 200_000), default)),
-        new("planet-nereid", "Nereid", CelestialBodyKind.Planet, 42828.375, LegacyPrimaryId,
-            ReferenceState: new(new(-2_000_000, 1_300_000, -600_000), default))
-    ]);
+    private const string LegacyPrimaryId = AuthoredSystems.HeliosPrimary;
+    private string PrimaryId => Definition.PrimaryBodyId ?? LegacyPrimaryId;
     private readonly CelestialPositionService celestialPositions;
     private readonly MovementExecution movement;
     private readonly TrajectoryPlanner planner;
     private readonly List<LabEvent> events = [];
     private TrajectoryDisplay? display;
+    public SystemDefinition Definition { get; }
     public ICelestialPositionService CelestialPositions => celestialPositions;
     public long ElapsedTicks => movement.ElapsedTicks;
     public bool HasModeledPropulsion => movement.PropulsionOf(ShipId) is not null;
@@ -98,7 +91,7 @@ public sealed partial class SystemLab
 
     public SystemLab() : this(ExplorationTorch()) { }
 
-    private SystemLab(SpacecraftPropulsion propulsion) : this(new MovementExecution(SolarSystem.CreateCatalogue()))
+    private SystemLab(SpacecraftPropulsion propulsion) : this(AuthoredSystems.CreateSol())
     {
         var earth = celestialPositions.GetState(SolarSystem.Earth, 0);
         var radial = Vector3d.From(earth.PositionKm);
@@ -113,7 +106,7 @@ public sealed partial class SystemLab
 
     internal static SystemLab CreateLegacyFixture()
     {
-        var lab = new SystemLab(new MovementExecution(CreateLegacyCatalogue()));
+        var lab = new SystemLab(AuthoredSystems.CreateHelios());
         var position = new Position3(900_000, -200_000, 350_000);
         var r = Vector3d.From(position);
         var transverse = Vector3d.Cross(new(0, 0, 1), r);
@@ -123,9 +116,14 @@ public sealed partial class SystemLab
         return lab;
     }
 
-    internal SystemLab(MovementExecution movement)
+    private SystemLab(SystemDefinition definition) : this(new MovementExecution(definition.Catalogue), definition) { }
+
+    internal SystemLab(MovementExecution movement) : this(movement, AuthoredSystems.BindLegacyCatalogue(movement.Catalogue)) { }
+
+    private SystemLab(MovementExecution movement, SystemDefinition definition)
     {
         this.movement = movement;
+        Definition = definition;
         celestialPositions = movement.Catalogue;
         planner = new(celestialPositions);
         Geography = new(celestialPositions.Bodies);
