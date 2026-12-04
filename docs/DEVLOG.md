@@ -11,7 +11,9 @@
   order and final state. Legacy campaign files and browser entry points
   continue to use their existing format.
 - Replayed the 1,000-ship queued-arrival trace and held the two-system
-  workload constant with 1,000 dormant catalogue entries. See the
+  workload constant with 1,000 dormant catalogue entries. Recorded the owner's
+  Phase D gate approval and six outstanding architectural requirements for
+  Phases E–K in `docs/DECISIONS.md` and `docs/UNIVERSE_PHASE_D.md`. See the
   [Phase D review and commands](UNIVERSE_PHASE_D.md) and
   [review gate](https://github.com/Docbuchanan84/Quasar/issues/74).
 
@@ -56,6 +58,14 @@
   [baseline recipes and limitations](UNIVERSE_GENERATION_BASELINE.md) to compare
   Phase D coordination and an encounter-heavy control before selecting a gravity
   search optimization.
+
+## 2026-12-04 — Universe Generation 0.1 owner-reviewed plan
+
+- Recorded the approved local stellar generation scale and lifetime baseline
+  guarantees, legacy scope, discovery model, and configurable interruption design.
+- Phase D is a two-system clock and checkpoint review gate for later generation.
+  The [implementation plan](UNIVERSE_GENERATION_0_1_PLAN.md) and
+  [issue #69](https://github.com/Docbuchanan84/Quasar/issues/69) carry the details.
 
 ## 2026-12-04 — Multi-agent Codex and Antigravity workflow
 

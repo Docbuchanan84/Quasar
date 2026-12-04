@@ -51,3 +51,17 @@ The effect of partitioning depends on the event distribution and local
 hazards. No total-universe performance budget follows from these tests.
 
 The [Phase A baseline](UNIVERSE_GENERATION_BASELINE.md) for Issue [#41](https://github.com/Docbuchanan84/Quasar/issues/41) measures the separate staggered automatic-coast workload. In that fixture, eight independent partitions reduced 10,000-ship visits from **708.0 million to 88.5 million**, with no detailed gravity boundary samples in either run. The same duration offsets tend to stay together in its assignment. Those results establish that repeated fleet scans drive this workload and that partitioning can reduce them. They do not establish integration speed for arbitrary clock and orbit mixes.
+
+## Gate approval and outstanding architectural requirements (2026-12-04)
+
+The owner approved the Phase D review gate on 4 December 2026 and authorized
+Phases E–K as separate reviewable pull requests while keeping live campaign
+migrations under separate authorization. The following outstanding
+architectural requirements carry forward into subsequent phases:
+
+- Dynamic activation and deactivation of simulation contexts.
+- Bounded persistence without unnecessary dormant-system catalogues.
+- Scheduler scalability with increasing active-context counts.
+- Interstellar entity ownership and context transfers.
+- Long-duration coordinate precision and local-offset rebasing.
+- Production multi-system persistence and scoped browser integration.
