@@ -9,23 +9,26 @@ description: >-
 # Quasar Multi-Agent Workflow
 
 Use this runbook whenever starting a new task or handing work between Codex and
-Antigravity so neither agent collides with active worktrees, OneDrive sync, or
-the private hosted preview.
+Antigravity. **Coordinate exclusively through GitHub like separate human
+teammates on different machines** — never through shared local uncommitted
+files, local-only branches, or another agent's local worktree.
 
 ## 1. Pre-flight check
 
-Before creating a branch or editing any file, inspect the live Git and GitHub
+Before creating a branch or editing any file, inspect the live GitHub and Git
 state (never assume the primary OneDrive checkout or local `main` is current):
 
 ```powershell
 git fetch origin
-git worktree list
-git status -sb
 gh pr list --state open
+gh issue list --state open
+git worktree list
 ```
 
-- Do not touch, stash, or switch branches inside a dirty checkout or another
-  agent's active worktree.
+- Treat GitHub (`origin/main`, remote PR branches, Issues, and PR comments) as
+  the sole code coordination channel between Codex and Antigravity.
+- Do not touch, stash, read for handoff, or switch branches inside a dirty
+  checkout or another agent's local worktree.
 - Read `README.md`, `docs/PROJECT_PLAN.md`, `docs/DECISIONS.md`, and
   `docs/SOURCES.md` from `origin/main` (or your fresh worktree) rather than an
   older branch.

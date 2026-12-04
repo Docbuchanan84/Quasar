@@ -3,8 +3,10 @@
 ## 2026-12-04 — Multi-agent Codex and Antigravity workflow
 
 - Updated `AGENTS.md`, `CONTRIBUTING.md`, and `docs/SHARED_DESIGN_WORKFLOW.md`
-  so Codex and Antigravity share root `AGENTS.md` (18.6 KB, under the 24 KB
-  rule budget) without creating a competing `GEMINI.md`.
+  so Codex and Antigravity share root `AGENTS.md` (under the 24 KB rule budget)
+  without creating a competing `GEMINI.md`, and coordinate strictly through
+  GitHub (branches, PRs, Issues, and reviews) like separate human contributors
+  rather than sharing local worktrees or uncommitted files.
 - Standardized non-colliding branch prefixes (`codex/<task>` and `agy/<task>`),
   pre-flight checks against `origin/main` and active worktrees, isolated
   worktrees outside OneDrive (`%LOCALAPPDATA%\Quasar\worktrees`), PowerShell 7

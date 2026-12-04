@@ -40,8 +40,10 @@ for missing source access rather than guessing design decisions.
    calls for a shared design/tracking edit; verify the completed external write.
 3. Implement on a focused branch, validate, and update the development log and
    relevant decisions/plan/setup documents with the same change.
-4. Commit and push completed authorized project work; use pull requests and CI
-   for subsequent changes. Report the commit/PR and checks in the task handoff.
+4. Commit and push completed authorized project work to GitHub and coordinate
+   across agents (Codex and Antigravity) strictly through GitHub branches, pull
+   requests, issues, and CI — as if working on separate machines rather than
+   sharing local worktrees. Report the commit/PR and checks in the task handoff.
 5. Include one next step and actual limitations. Do not assume chats share hidden
    context or filesystem state. Keep a concise summary in reusable documents.
 
