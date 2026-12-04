@@ -1,5 +1,28 @@
 # Development log
 
+## 2026-12-04 — Multi-agent Codex and Antigravity workflow
+
+- Updated `AGENTS.md`, `CONTRIBUTING.md`, and `docs/SHARED_DESIGN_WORKFLOW.md`
+  so Codex and Antigravity share root `AGENTS.md` (18.6 KB, under the 24 KB
+  rule budget) without creating a competing `GEMINI.md`.
+- Standardized non-colliding branch prefixes (`codex/<task>` and `agy/<task>`),
+  pre-flight checks against `origin/main` and active worktrees, isolated
+  worktrees outside OneDrive (`%LOCALAPPDATA%\Quasar\worktrees`), PowerShell 7
+  (`pwsh`) invocation from Windows PowerShell 5.1 shells, and port `5080`
+  hosted-preview protection.
+- Added the shared workspace skill `.agents/skills/quasar-workflow/SKILL.md`
+  (discovered by both Codex and Antigravity) and the helper script
+  `scripts/New-AgentWorktree.ps1` with `-WhatIf` support.
+- Verified in an isolated worktree from `origin/main` (`00efbbb`) without
+  disturbing existing checkouts: `pwsh -NoProfile -File .\scripts\Setup.ps1`,
+  `pwsh -NoProfile -File .\scripts\Verify.ps1` (376 xUnit, 9 map, 17
+  coordinate, and 3 inspector tests, `dotnet format`, `oxlint`, renderer check,
+  and Vite build), `New-AgentWorktree.ps1 -Agent agy -Task sample-check -NoFetch -WhatIf`,
+  and live read-only Google Docs access to the Game Design Record via `gdocs`.
+- Next step: merge the workflow PR after `verify` CI passes, then decide how to
+  handle the uncommitted `codex/map-first-interface` work in the OneDrive
+  checkout and prune older merged worktrees.
+
 ## 2026-12-04 — Planets 0.2 geography
 
 - Added data-backed procedural terrain for Mercury, Venus, Earth, and Mars,
