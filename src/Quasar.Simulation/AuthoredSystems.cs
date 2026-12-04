@@ -17,7 +17,7 @@ public static class AuthoredSystems
     public static SystemDefinition CreateSol() => CreateSol(SolarSystem.CreateCatalogue());
 
     public static SystemDefinition CreateHelios(SystemReferenceFrame? frame = null) =>
-        new("helios", new(HeliosBodies), HeliosPrimary, frame);
+        new(SystemId.Authored("helios"), new(HeliosBodies), HeliosPrimary, frame);
 
     internal static SystemDefinition BindLegacyCatalogue(CelestialPositionService catalogue)
     {
@@ -25,17 +25,17 @@ public static class AuthoredSystems
             return CreateSol(catalogue);
         if (catalogue.Bodies.Count == HeliosBodies.Length && HeliosBodies.All(body =>
             catalogue.Bodies.TryGetValue(body.Id, out var saved) && saved == body))
-            return new("helios", catalogue, HeliosPrimary);
+            return new(SystemId.Authored("helios"), catalogue, HeliosPrimary);
 
         // The old lab allowed custom modifications and selected a fixture primary by local ID.
         // Preserve that convenience without treating either local ID as evidence of Galactic axes.
         var primaryId = catalogue.Bodies.ContainsKey(SolarSystem.Sun) ? SolarSystem.Sun : HeliosPrimary;
         var hasPrimary = catalogue.Bodies.TryGetValue(primaryId, out var primary) && primary.GravitationalParameterKm3PerSecond2 > 0;
-        return new("legacy-custom", catalogue, hasPrimary ? primaryId : null);
+        return new(SystemId.Authored("legacy-custom"), catalogue, hasPrimary ? primaryId : null);
     }
 
     private static SystemDefinition CreateSol(CelestialPositionService catalogue) =>
-        new("sol", catalogue, SolarSystem.Sun, SolFrame, SolarSystem.Epoch);
+        new(SystemId.Authored("sol"), catalogue, SolarSystem.Sun, SolFrame, SolarSystem.Epoch);
 
     // Standard fixed ICRS-to-Galactic matrix columns, with the J2000 ecliptic transformed
     // to equatorial coordinates by the Horizons fixed obliquity of 84381.448 arcseconds.
