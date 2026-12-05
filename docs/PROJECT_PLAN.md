@@ -34,14 +34,18 @@ recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 ## Universe Generation 0.1
 
 The [owner-reviewed implementation plan](UNIVERSE_GENERATION_0_1_PLAN.md)
-defines the current milestone and its review gates. Phases A–D (baseline
-measurement, deterministic identities and inputs, authored catalogues and
-frames, and the two-system clock demo with restart) passed the Phase D owner
-review gate on 4 December 2026. Phases E–K are now authorized as separate
-reviewable pull requests, carrying forward the six architectural requirements
-recorded in [decisions](DECISIONS.md) and [Phase D review](UNIVERSE_PHASE_D.md).
-Live campaign migrations require separate authorization. Track progress in
-[issue #69](https://github.com/Docbuchanan84/Quasar/issues/69).
+defines the milestone and its review gates. Phases A–D passed the Phase D owner
+review gate on 4 December 2026, and Phases E–K (provider decoupling, 3D
+galactic sectors, bounded main-sequence stars, system formation, physical
+catalogues, cubed-sphere planetary backbones, canonical local geography/tiles,
+sparse seeded persistence/rollback, scoped visibility-aware API, Galaxy Lab
+2D/3D workspace, and the 10 / 100 / 1,000 / 10,000 verification gate) have been
+implemented and verified in separate pull requests. See the
+[verification report](UNIVERSE_GENERATION_0_1_VERIFICATION.md) and
+[issue #69](https://github.com/Docbuchanan84/Quasar/issues/69). Physical
+iPhone 17 Pro Safari validation on `/galaxy-lab/` remains an explicit owner
+device check, and live campaign migrations or hosted deployments require
+separate owner authorization.
 
 ## Solar System starter
 
