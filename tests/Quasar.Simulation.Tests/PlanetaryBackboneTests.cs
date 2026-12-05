@@ -111,4 +111,34 @@ public sealed class PlanetaryBackboneTests
         var rebuiltSample = bounded.GetOrBuild(manifest, descriptors[0]).SampleCanonicalSurface(new(0.2, -0.5, 0));
         Assert.Equal(firstSample, rebuiltSample);
     }
+
+    [Fact]
+    public void HighZoomSurfaceSamplesRemainSmoothAcrossCubedSphereCellBoundaries()
+    {
+        var manifest = UniversePresets.CreateManifest(SeedA, UniversePresets.DevMedium);
+        var sectors = new GalacticSectorRegistry(manifest);
+        var builder = new SystemCatalogueBuilder(manifest);
+        var wetDesc = sectors.FindInSphere(new(default, sectors.GenerationRadiusParsecs), limit: 400).Items
+            .Where(s => !s.IsAuthored)
+            .SelectMany(s => builder.Build(s).Descriptors.Values)
+            .First(d => d.EnvironmentClass == PlanetaryEnvironmentClass.WetTerrestrial);
+
+        var backbone = PlanetaryBackboneBuilder.Build(manifest, wetDesc, BackboneTopologyKind.CubedSphere, 32);
+
+        // Traverse across multiple cubed-sphere cell boundaries at fine 0.05-degree steps (~5 km spacing).
+        // Continuous base elevation must never produce sudden multi-hundred-meter cliff jumps at cell edges.
+        double? previousKm = null;
+        var maxStepKm = 0.0;
+        for (var i = 0; i <= 200; i++)
+        {
+            var lonRad = (i * 0.05) * Math.PI / 180.0;
+            var sample = backbone.SampleCanonicalSurface(new(0.25, lonRad, 0), displaySpacingKm: 5.0);
+            var h = sample.NamedElevationKm!.Value;
+            if (previousKm is { } prev)
+                maxStepKm = Math.Max(maxStepKm, Math.Abs(h - prev));
+            previousKm = h;
+        }
+
+        Assert.True(maxStepKm < 0.08, $"Expected smooth elevation transitions (<80 m per 0.05° step), got {maxStepKm * 1000:0.#} m.");
+    }
 }

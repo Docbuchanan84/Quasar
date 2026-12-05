@@ -120,7 +120,8 @@ export default function UnifiedGameApp() {
   const [campaignMenuOpen, setCampaignMenuOpen] = useState(false)
   const [returnPromptOpen, setReturnPromptOpen] = useState(false)
   const [saveLabel, setSaveLabel] = useState('Checkpoint')
-  const [mobileDrawer, setMobileDrawer] = useState<'none' | 'objects' | 'inspector'>('none')
+  const [mobileObjectsOpen, setMobileObjectsOpen] = useState(false)
+  const [mobileInspectorHidden, setMobileInspectorHidden] = useState(false)
   const inspectorPaneRef = useRef<HTMLDivElement>(null)
 
   // Shared selection & multiscale camera
@@ -838,7 +839,7 @@ export default function UnifiedGameApp() {
         }
       }
       if (window.innerWidth <= 960) {
-        setMobileDrawer('inspector')
+        setMobileInspectorHidden(false)
         requestAnimationFrame(() => {
           inspectorPaneRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
         })
@@ -854,6 +855,21 @@ export default function UnifiedGameApp() {
       )
     },
     [mapSystems, activeSystemData],
+  )
+
+  const handleSelectAndFocusFromTree = useCallback(
+    (ref: GlobalObjectRef) => {
+      handleSelectObject(ref)
+      setCamera((prev) =>
+        focusObjectCamera(prev, ref, mapSystems, activeSystemData, window.innerWidth, window.innerHeight, false),
+      )
+      if (window.innerWidth <= 960) {
+        setMobileObjectsOpen(false)
+        setMobileInspectorHidden(false)
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+    },
+    [handleSelectObject, mapSystems, activeSystemData],
   )
 
   const handleToggleTrack = useCallback(
@@ -1356,7 +1372,7 @@ export default function UnifiedGameApp() {
       : null
 
   return (
-    <div className="quasar-shell">
+    <div className={`quasar-shell${route.view === 'campaign-map' ? ' is-map-view' : ''}`}>
       <header className="campaign-topbar">
         <div className="campaign-identity">
           <span className="campaign-brand">QUASAR</span>
@@ -1439,7 +1455,7 @@ export default function UnifiedGameApp() {
 
       {/* Full SimulationClock control bar on Map & Events views (Legacy & Seeded) */}
       {activeFamily === 'legacy' && legacySnapshot && (route.view === 'campaign-map' || route.view === 'campaign-events') && (
-        <div style={{ padding: '0.35rem 0.65rem 0' }}>
+        <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
           <SimulationClock
             clock={legacySnapshot}
             elapsedTicks={legacySnapshot.world.elapsedTicks}
@@ -1450,7 +1466,7 @@ export default function UnifiedGameApp() {
         </div>
       )}
       {activeFamily === 'seeded' && seededClockSnapshot && seededStatus?.hasCampaign && (route.view === 'campaign-map' || route.view === 'campaign-events') && (
-        <div style={{ padding: '0.35rem 0.65rem 0' }}>
+        <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
           <SimulationClock
             clock={seededClockSnapshot}
             elapsedTicks={seededStatus.atTicks}
@@ -1499,24 +1515,24 @@ export default function UnifiedGameApp() {
           <div className="mobile-drawer-bar">
             <button
               type="button"
-              className={`shell-btn ${mobileDrawer === 'objects' ? 'primary' : ''}`}
-              onClick={() => setMobileDrawer((d) => (d === 'objects' ? 'none' : 'objects'))}
+              className={`shell-btn ${mobileObjectsOpen ? 'primary' : ''}`}
+              onClick={() => setMobileObjectsOpen((open) => !open)}
             >
-              Objects
+              {mobileObjectsOpen ? 'Hide Objects' : 'Objects'}
             </button>
             <button
               type="button"
-              className={`shell-btn ${mobileDrawer === 'inspector' ? 'primary' : ''}`}
-              onClick={() => setMobileDrawer((d) => (d === 'inspector' ? 'none' : 'inspector'))}
+              className={`shell-btn ${!mobileInspectorHidden ? 'primary' : ''}`}
+              onClick={() => setMobileInspectorHidden((hidden) => !hidden)}
             >
-              Inspector
+              {mobileInspectorHidden ? 'Show Inspector' : 'Hide Inspector'}
             </button>
           </div>
 
           <aside
             className="workbench-pane navigator-pane"
             style={
-              typeof window !== 'undefined' && window.innerWidth <= 960 && mobileDrawer !== 'objects'
+              typeof window !== 'undefined' && window.innerWidth <= 960 && !mobileObjectsOpen
                 ? { display: 'none' }
                 : undefined
             }
@@ -1526,8 +1542,8 @@ export default function UnifiedGameApp() {
               systems={mapSystems}
               activeSystem={activeSystemData}
               selectedRef={selectedRef}
-              onSelect={handleSelectObject}
-              onFocus={handleFocusObject}
+              onSelectAndFocus={handleSelectAndFocusFromTree}
+              onOpenDetails={openDetails}
               onExpandSystem={(sys) => {
                 setSelectedRef({ kind: 'system', systemId: sys.systemId, sectorHint: sys.sectorHint })
               }}
@@ -1551,7 +1567,7 @@ export default function UnifiedGameApp() {
             ref={inspectorPaneRef}
             className="workbench-pane inspector-pane"
             style={
-              typeof window !== 'undefined' && window.innerWidth <= 960 && mobileDrawer !== 'inspector'
+              typeof window !== 'undefined' && window.innerWidth <= 960 && mobileInspectorHidden
                 ? { display: 'none' }
                 : undefined
             }
@@ -1569,7 +1585,7 @@ export default function UnifiedGameApp() {
               onOpenDetails={openDetails}
               onCloseMobile={
                 typeof window !== 'undefined' && window.innerWidth <= 960
-                  ? () => setMobileDrawer('none')
+                  ? () => setMobileInspectorHidden(true)
                   : undefined
               }
             />

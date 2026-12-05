@@ -93,24 +93,24 @@ public sealed class PlanetaryBackbone
         var cell = cells[CellIndexAt(location)];
         var dir = DirectionFromGeodetic(location);
 
-        // Continuous spherical residual constrained to keep canonical hydro class and shorelines invariant.
+        // Evaluate the continuous spherical base relief instead of nearest-cell step values so
+        // zooming in never produces square cube-cell plateaus or stair-stepped contours.
+        var baseElevation = PlanetaryBackboneBuilder.EvaluateBaseElevationKm(dir, Seed, Descriptor.EnvironmentClass);
         var radiusKm = Descriptor.EquatorialRadiusKm;
         var spanKm = Math.Max(40.0, radiusKm * Math.PI / (Resolution * 2.0));
-        var fineAmp = cell.HydroClass is (byte)PlanetaryWaterCoverage.Ocean
-            or (byte)PlanetaryWaterCoverage.InlandLiquid
-            or (byte)PlanetaryWaterCoverage.River
-            or (byte)PlanetaryWaterCoverage.FloatingIce
-            ? 0.0
-            : 0.14;
-        var detail = fineAmp > 0 ? fineAmp * BackboneNoise.FractalDetail(dir, radiusKm, spanKm, Seed, displaySpacingKm) : 0.0;
-        var elevation = cell.ElevationKm + detail;
-        // Clamp land detail above sea level on wet worlds so display LOD can never flip land/ocean membership.
-        if (Descriptor.EnvironmentClass == PlanetaryEnvironmentClass.WetTerrestrial
-            && cell.HydroClass is (byte)PlanetaryWaterCoverage.Dry or (byte)PlanetaryWaterCoverage.GroundedIce
-            && elevation <= SeaLevelKm + 0.005)
+        double fineAmp;
+        if (Descriptor.EnvironmentClass == PlanetaryEnvironmentClass.WetTerrestrial)
         {
-            elevation = Math.Max(cell.ElevationKm, SeaLevelKm + 0.005);
+            var t = Math.Clamp((baseElevation - SeaLevelKm) / 0.35, 0.0, 1.0);
+            var smooth = t * t * (3.0 - 2.0 * t);
+            fineAmp = 0.14 * smooth;
         }
+        else
+        {
+            fineAmp = 0.14;
+        }
+        var detail = fineAmp > 0 ? fineAmp * BackboneNoise.FractalDetail(dir, radiusKm, spanKm, Seed, displaySpacingKm) : 0.0;
+        var elevation = baseElevation + detail;
 
         double? liquidSurface = (cell.Flags & FlagHasLiquid) != 0 ? cell.LiquidSurfaceKm : null;
         var bedrock = cell.IceThicknessKm > 0 ? elevation - cell.IceThicknessKm : elevation;
@@ -234,22 +234,12 @@ public static class PlanetaryBackboneBuilder
         var provinces = new byte[cellCount];
         var bands = new byte[cellCount];
         var envClass = descriptor.EnvironmentClass;
-        var reliefScale = envClass switch
-        {
-            PlanetaryEnvironmentClass.AirlessRocky => 3.2,
-            PlanetaryEnvironmentClass.DryTerrestrial => 4.2,
-            PlanetaryEnvironmentClass.FrozenWorld => 2.1,
-            _ => 3.8,
-        };
 
         for (var i = 0; i < cellCount; i++)
         {
             var d = directions[i];
-            var continental = BackboneNoise.ValueNoise(d * 2.1, seed) * 0.65
-                + BackboneNoise.ValueNoise(d * 4.7, seed ^ 0x9e3779b97f4a7c15UL) * 0.25
-                + BackboneNoise.ValueNoise(d * 10.3, seed ^ 0xbf58476d1ce4e5b9UL) * 0.10;
             var tectonic = BackboneNoise.ValueNoise(d * 3.4, seed ^ 0x94d049bb133111ebUL);
-            rawElevation[i] = (float)(continental * reliefScale);
+            rawElevation[i] = (float)EvaluateBaseElevationKm(d, seed, envClass);
             provinces[i] = tectonic > 0.28 ? (byte)2 : tectonic < -0.22 ? (byte)1 : (byte)0; // 0=silicate, 1=sediment/basin, 2=volcanic
             var absLat = Math.Abs(Math.Asin(Math.Clamp(d.Z, -1.0, 1.0)));
             bands[i] = absLat > 1.15 ? (byte)2 : absLat > 0.55 ? (byte)1 : (byte)0;
@@ -280,6 +270,21 @@ public static class PlanetaryBackboneBuilder
         }
 
         return new(descriptor, seed, topology, resolution, stride, seaLevelKm, oceanFraction, cells, neighbors);
+    }
+
+    internal static double EvaluateBaseElevationKm(Vector3d d, ulong seed, PlanetaryEnvironmentClass envClass)
+    {
+        var reliefScale = envClass switch
+        {
+            PlanetaryEnvironmentClass.AirlessRocky => 3.2,
+            PlanetaryEnvironmentClass.DryTerrestrial => 4.2,
+            PlanetaryEnvironmentClass.FrozenWorld => 2.1,
+            _ => 3.8,
+        };
+        var continental = BackboneNoise.ValueNoise(d * 2.1, seed) * 0.65
+            + BackboneNoise.ValueNoise(d * 4.7, seed ^ 0x9e3779b97f4a7c15UL) * 0.25
+            + BackboneNoise.ValueNoise(d * 10.3, seed ^ 0xbf58476d1ce4e5b9UL) * 0.10;
+        return continental * reliefScale;
     }
 
     private static void BuildWetHydrology(PlanetaryGenerationDescriptor descriptor, Vector3d[] directions,
@@ -643,19 +648,22 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
             var backbone = getBackbone();
             var cell = backbone.GetCell(backbone.CellIndexAt(location));
             var coverage = (PlanetaryWaterCoverage)cell.HydroClass;
+            var bedElevation = surface.EllipsoidHeightKm is { } h
+                ? Math.Min(h, cell.LiquidSurfaceKm)
+                : cell.ElevationKm;
             return coverage switch
             {
-                PlanetaryWaterCoverage.Ocean => new(coverage, PlanetaryLiquid.Water, cell.LiquidSurfaceKm, cell.ElevationKm,
-                    Math.Max(0, cell.LiquidSurfaceKm - cell.ElevationKm), null, GeographyEvidence.Synthetic, SourceText,
+                PlanetaryWaterCoverage.Ocean => new(coverage, PlanetaryLiquid.Water, cell.LiquidSurfaceKm, bedElevation,
+                    Math.Max(0, cell.LiquidSurfaceKm - bedElevation), null, GeographyEvidence.Synthetic, SourceText,
                     "Canonical global backbone sea level."),
                 PlanetaryWaterCoverage.InlandLiquid or PlanetaryWaterCoverage.River => new(coverage, PlanetaryLiquid.Water,
-                    cell.LiquidSurfaceKm, cell.ElevationKm, Math.Max(0, cell.LiquidSurfaceKm - cell.ElevationKm), null,
+                    cell.LiquidSurfaceKm, bedElevation, Math.Max(0, cell.LiquidSurfaceKm - bedElevation), null,
                     GeographyEvidence.Synthetic, SourceText, "Canonical Priority-Flood basin/channel."),
-                PlanetaryWaterCoverage.GroundedIce => new(coverage, null, null, cell.ElevationKm - cell.IceThicknessKm,
+                PlanetaryWaterCoverage.GroundedIce => new(coverage, null, null, (surface.EllipsoidHeightKm ?? cell.ElevationKm) - cell.IceThicknessKm,
                     null, cell.IceThicknessKm, GeographyEvidence.Synthetic, SourceText,
                     desc.EnvironmentClass == PlanetaryEnvironmentClass.FrozenWorld ? "Global cryogenic ice shell." : "Polar/highland grounded ice."),
-                PlanetaryWaterCoverage.FloatingIce => new(coverage, PlanetaryLiquid.Water, cell.LiquidSurfaceKm, cell.ElevationKm,
-                    Math.Max(0, cell.LiquidSurfaceKm - cell.ElevationKm), cell.IceThicknessKm, GeographyEvidence.Synthetic, SourceText,
+                PlanetaryWaterCoverage.FloatingIce => new(coverage, PlanetaryLiquid.Water, cell.LiquidSurfaceKm, bedElevation,
+                    Math.Max(0, cell.LiquidSurfaceKm - bedElevation), cell.IceThicknessKm, GeographyEvidence.Synthetic, SourceText,
                     "Sea ice over canonical ocean basin."),
                 _ => new(PlanetaryWaterCoverage.Dry, null, null, null, null, null, GeographyEvidence.Synthetic, SourceText, null),
             };
