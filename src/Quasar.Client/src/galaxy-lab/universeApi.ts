@@ -1,7 +1,28 @@
-import type { LabObject } from '../lab'
+import type {
+  CommittedFlightPlan,
+  LabObject,
+  Position,
+  SailStatus,
+  ShipStatus,
+  Trajectory,
+} from '../lab'
 import type { GeographyEndpoint } from '../planets/planetGeography'
 
 export type UniverseMode = 'civilization' | 'omniscient'
+
+export type VesselClassOption = {
+  id: string
+  label: string
+  summary: string
+}
+
+export type SpawnedVesselResult = {
+  systemId: string
+  shipId: string
+  name: string
+  vesselClass: string
+  anchorBodyId: string
+}
 
 export type UniversePreset = {
   id: string
@@ -43,6 +64,27 @@ export type UniverseStatus = {
   cachedCatalogueCount: number
   allowDeveloperOmniscient: boolean
   activeSystemIds: string[]
+  running?: boolean
+  stopReason?: string
+  durationSeconds?: number
+  mode?: 'once' | 'continuous'
+  realTime?: boolean
+  interrupt?: {
+    sequence: number
+    atTicks: string
+    systemId: string
+    objectId: string
+    kind: string
+    message: string
+  } | null
+  flightNotice?: {
+    sequence: number
+    atTicks: string
+    systemId: string
+    objectId: string
+    kind: string
+    message: string
+  } | null
 }
 
 export type GalaxySystemSummary = {
@@ -195,7 +237,17 @@ export type ScopedSystemSnapshot = {
     vxKmPerSecond: number
     vyKmPerSecond: number
     vzKmPerSecond: number
+    name?: string | null
+    mapHeading?: Position | null
+    mapThrusting?: boolean | null
+    navigation?: LabObject['navigation']
+    shipStatus?: ShipStatus | null
+    solarSail?: SailStatus | null
+    flightPlan?: CommittedFlightPlan | null
+    trajectory?: Trajectory | null
+    flightPathVersion?: string | null
   }[]
+  flightPathVersions?: Record<string, string> | null
 }
 
 export function observerHeaders(mode: UniverseMode): Record<string, string> {
@@ -260,11 +312,17 @@ export function mapScopedSystemToLabObjects(
   for (const ship of snapshot.spacecraft) {
     objects.push({
       id: ship.id,
-      name: ship.id,
+      name: ship.name ?? ship.id,
       kind: 'spacecraft',
       position: { x: ship.xKm, y: ship.yKm, z: ship.zKm },
       velocityKmPerSecond: { x: ship.vxKmPerSecond, y: ship.vyKmPerSecond, z: ship.vzKmPerSecond },
       parentId: definition?.primaryBodyId ?? null,
+      mapHeading: ship.mapHeading ?? null,
+      mapThrusting: ship.mapThrusting ?? undefined,
+      navigation: ship.navigation ?? undefined,
+      shipStatus: ship.shipStatus ?? undefined,
+      solarSail: ship.solarSail ?? undefined,
+      flightPlan: ship.flightPlan ?? undefined,
     })
   }
   return objects
@@ -312,6 +370,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 export const universeApi = {
   getStatus: (signal?: AbortSignal) => getJson<UniverseStatus>('/api/universe/status', signal),
   getPresets: (signal?: AbortSignal) => getJson<UniversePreset[]>('/api/universe/presets', signal),
+  getVesselClasses: (signal?: AbortSignal) => getJson<VesselClassOption[]>('/api/universe/vessel-classes', signal),
   listCampaigns: (signal?: AbortSignal) => getJson<StoredCampaignSummary[]>('/api/universe/campaigns', signal),
   createCampaign: (displayName: string, presetId: string, seedHex?: string) =>
     postJson<UniverseStatus>('/api/universe/campaigns/new', {
@@ -384,6 +443,51 @@ export const universeApi = {
       '/api/universe/clock/advance',
       { instanceId, revision, deltaSeconds },
     ),
+  clockCommand: (
+    instanceId: string,
+    revision: number,
+    operation: string,
+    fields?: { durationSeconds?: number; mode?: string; realTime?: boolean },
+  ) =>
+    postJson<UniverseStatus>('/api/universe/clock/command', {
+      instanceId,
+      revision,
+      operation,
+      ...(fields ?? {}),
+    }),
+  spawnVessel: (
+    instanceId: string,
+    revision: number,
+    params: {
+      systemId: string
+      vesselClass: string
+      anchorBodyId?: string
+      displayName?: string
+      observerId?: string
+      sectorX?: number
+      sectorY?: number
+      sectorZ?: number
+    },
+  ) =>
+    postJson<{ status: UniverseStatus; spawned: SpawnedVesselResult }>('/api/universe/spacecraft/spawn', {
+      instanceId,
+      revision,
+      ...params,
+    }),
+  spacecraftCommand: (
+    instanceId: string,
+    revision: number,
+    systemId: string,
+    operation: string,
+    fields?: Record<string, unknown>,
+  ) =>
+    postJson<UniverseStatus>('/api/universe/spacecraft/command', {
+      instanceId,
+      revision,
+      systemId,
+      operation,
+      ...(fields ?? {}),
+    }),
   activateSystem: (
     instanceId: string,
     revision: number,

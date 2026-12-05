@@ -14,22 +14,25 @@ public sealed record SailPreview(SailFlightPath? Coast, SailFlightPath? Trim, Sa
 
 public sealed partial class MovementExecution
 {
-    public void AddSailcraft(string id, CelestialState state, string primary, SolarSail sail)
+    public void AddSailcraft(string id, CelestialState state, string primary, SolarSail sail, string? name = null)
     {
         ArgumentNullException.ThrowIfNull(sail);
-        if (!catalogue.Bodies.TryGetValue(SolarSystem.Sun, out var sun) || sun.Kind != CelestialBodyKind.Star)
-            throw new InvalidOperationException("Solar sails require the modeled Sun.");
-        AddShip(id, state, primary, sail, automaticPrimary: true);
+        if (FindPrimaryStar(catalogue) is null)
+            throw new InvalidOperationException("Solar sails require a modeled primary star.");
+        AddShip(id, state, primary, sail, automaticPrimary: true, name: name);
     }
 
     internal bool ContainsSpacecraft(string id) => spacecraft.ContainsKey(id);
+    internal bool IsSailcraft(string id) => spacecraft.TryGetValue(id, out var ship) && ship.Propulsion is SolarSail;
 
     internal SailStatus SailView(string id)
     {
         var ship = spacecraft[id];
         var sail = RequireSail(ship);
+        var star = FindPrimaryStar(catalogue)
+            ?? throw new InvalidOperationException("Solar sails require a modeled primary star.");
         var state = StateAt(id, ElapsedTicks);
-        var relative = OrbitalNavigation.ToLocal(catalogue, SolarSystem.Sun, ElapsedTicks, state);
+        var relative = OrbitalNavigation.ToLocal(catalogue, star.Id, ElapsedTicks, state);
         var distance = Vector3d.From(relative.PositionKm).Length;
         return new(ship.SailCourse is not null ? "Underway" : ship.Sailing is null ? "Coasting" : "Sailing", ship.Primary,
             Vector3d.From(state.VelocityKmPerSecond).Length, distance / SolarSail.AstronomicalUnitKm,
@@ -140,8 +143,12 @@ public sealed partial class MovementExecution
                 ? SolarSpeed(segment.EndTicks) - SolarSpeed(segment.StartTicks) : null;
             flybys.Add(new(body.Id, body.Name, closest - body.RadiusKm, change));
 
-            double SolarSpeed(long ticks) => Vector3d.From(OrbitalNavigation.ToLocal(catalogue, SolarSystem.Sun,
-                ticks, segment.StateAt(ticks)).VelocityKmPerSecond).Length;
+            double SolarSpeed(long ticks)
+            {
+                var starId = FindPrimaryStar(catalogue)?.Id ?? SolarSystem.Sun;
+                return Vector3d.From(OrbitalNavigation.ToLocal(catalogue, starId,
+                    ticks, segment.StateAt(ticks)).VelocityKmPerSecond).Length;
+            }
         }
         return [.. flybys];
     }

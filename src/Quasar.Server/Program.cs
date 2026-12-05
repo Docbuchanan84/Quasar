@@ -33,7 +33,8 @@ public static class QuasarHost
         builder.Services.AddSingleton(sp => new UniverseSession(
             sp.GetRequiredService<SqliteCampaignStore>(),
             sp.GetRequiredService<PlanetarySurveyPacks>(),
-            allowDevOmniscient));
+            allowDevOmniscient,
+            sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(sp => new LabSession(startWithWorld: false, clock: sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(sp => new CampaignLifecycle(sp.GetRequiredService<LabSession>(),
             sp.GetRequiredService<ICampaignStore>(), settings, sp.GetRequiredService<TimeProvider>(),
@@ -60,6 +61,7 @@ public static class QuasarHost
         builder.Services.AddSingleton<ArrivalNotifications>();
         builder.Services.AddHostedService(sp => sp.GetRequiredService<ArrivalNotifications>());
         builder.Services.AddHostedService<LabRunner>();
+        builder.Services.AddHostedService<UniverseRunner>();
         var app = builder.Build();
 
         app.Use(async (context, next) =>

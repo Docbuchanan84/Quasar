@@ -41,6 +41,7 @@ export type LegacyControlsBundle = {
   readonly onCommand: (operation: string, fields?: Record<string, unknown>) => Promise<boolean>
   readonly onSailPreview: (next: SailPreview | null) => void
   readonly onLaunchSelect: (localId: string) => void
+  readonly sailPreviewEndpoint?: { readonly url: string; readonly headers?: Record<string, string> }
 }
 
 export type UniversalInspectorProps = {
@@ -179,10 +180,10 @@ export default function UniversalInspector({
 
   // Resolve system-local object (body, spacecraft, installation)
   const obj = activeSystem?.objects.find((o) => objectRefKey(o.ref) === key)
-  const legacyWorld = legacy?.snapshot.world
-  const legacyObj: LabObject | undefined =
-    family === 'legacy' && legacyWorld && obj
-      ? legacyWorld.objects.find((o) => o.id === obj.localId)
+  const controlWorld = legacy?.snapshot.world
+  const controlObj: LabObject | undefined =
+    controlWorld && obj
+      ? controlWorld.objects.find((o) => o.id === obj.localId)
       : undefined
   const scopedBodyDef =
     family === 'seeded' && obj && seededDefinition?.systemId === activeSystem?.systemId
@@ -223,9 +224,9 @@ export default function UniversalInspector({
       </div>
 
       {/* Legacy spacecraft quick launch buttons when eligible */}
-      {family === 'legacy' && legacy && legacyWorld && (
+      {family === 'legacy' && legacy && controlWorld && (
         <>
-          {legacyWorld.canLaunchSailcraft && (
+          {controlWorld.canLaunchSailcraft && (
             <button
               type="button"
               className="shell-btn"
@@ -239,7 +240,7 @@ export default function UniversalInspector({
               Launch Sundiver Sail Trial
             </button>
           )}
-          {legacyWorld.canLaunchSurveyor && (
+          {controlWorld.canLaunchSurveyor && (
             <button
               type="button"
               className="shell-btn"
@@ -256,11 +257,11 @@ export default function UniversalInspector({
         </>
       )}
 
-      {/* Legacy active course plotting panel */}
-      {family === 'legacy' && legacy && legacy.plotting && legacyWorld && (
+      {/* Active course plotting panel (Legacy & Seeded) */}
+      {legacy && legacy.plotting && controlWorld && (
         <CoursePanel
           inputs={legacy.plotting}
-          objects={legacyWorld.objects}
+          objects={controlWorld.objects}
           preview={legacy.preview}
           routes={legacy.routes}
           reachable={legacy.reachable}
@@ -277,11 +278,11 @@ export default function UniversalInspector({
         />
       )}
 
-      {/* Full legacy spacecraft inspector & controls */}
-      {family === 'legacy' && legacy && legacyObj?.kind === 'spacecraft' ? (
+      {/* Full spacecraft inspector & controls (Legacy & Seeded) */}
+      {legacy && controlObj?.kind === 'spacecraft' ? (
         <SpacecraftInspector
-          key={`${legacy.snapshot.instanceId}:${legacyObj.id}`}
-          ship={legacyObj}
+          key={`${legacy.snapshot.instanceId}:${activeSystem?.systemId ?? 'sys'}:${controlObj.id}`}
+          ship={controlObj}
           snapshot={legacy.snapshot}
           online={legacy.online}
           pending={legacy.pending}
@@ -289,10 +290,11 @@ export default function UniversalInspector({
           onCommand={legacy.onCommand}
           onPlot={(arrivalKind) => {
             legacy.onSailPreview(null)
-            legacy.onPlottingChange({ shipId: legacyObj.id, destinationId: '', arrivalKind })
+            legacy.onPlottingChange({ shipId: controlObj.id, destinationId: '', arrivalKind })
           }}
           sailPreview={legacy.sailPreview}
           onSailPreview={legacy.onSailPreview}
+          sailPreviewEndpoint={legacy.sailPreviewEndpoint}
         />
       ) : (
         <>
@@ -360,17 +362,10 @@ export default function UniversalInspector({
             </dl>
           )}
 
-          {family === 'seeded' && obj?.kind === 'spacecraft' && (
-            <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
-              Active orbital telemetry from the seeded simulation clock. Player-issued flight orders for multi-system
-              campaigns are planned for a future gameplay milestone.
-            </p>
-          )}
-
-          {family === 'legacy' && legacy && legacyObj && legacyObj.kind !== 'station' && (
+          {family === 'legacy' && legacy && controlObj && controlObj.kind !== 'station' && (
             <CelestialInspector
-              key={`${legacy.snapshot.instanceId}:${legacyObj.id}`}
-              object={legacyObj}
+              key={`${legacy.snapshot.instanceId}:${controlObj.id}`}
+              object={controlObj}
               instanceId={legacy.snapshot.instanceId}
               online={legacy.online}
             />

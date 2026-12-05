@@ -21,9 +21,12 @@ internal sealed class SailTrajectory
         Order = order;
         EndTicks = checked(order.StartTicks + (long)order.DurationSeconds * TimeSpan.TicksPerSecond);
         var mu = catalogue.GetEnvironment(primary).GravitationalParameterKm3PerSecond2;
-        var solarPrimary = primary == SolarSystem.Sun;
+        var star = MovementExecution.FindPrimaryStar(catalogue)
+            ?? throw new InvalidOperationException("Solar sails require a modeled primary star.");
+        var starId = star.Id;
+        var solarPrimary = primary == starId;
         stepTicks = (solarPrimary ? 600L : 30L) * TimeSpan.TicksPerSecond;
-        var minimumSolarRadius = Math.Max(1, catalogue.Bodies[SolarSystem.Sun].RadiusKm);
+        var minimumSolarRadius = Math.Max(1, star.RadiusKm);
         var maximumSailAcceleration = sail.FaceOnAcceleration(minimumSolarRadius) / 1000;
         acceleration = Acceleration;
         var durationTicks = EndTicks - order.StartTicks;
@@ -57,7 +60,7 @@ internal sealed class SailTrajectory
             if (!solarPrimary)
             {
                 var primaryState = catalogue.GetState(primary, at);
-                var sun = catalogue.GetState(SolarSystem.Sun, at);
+                var sun = catalogue.GetState(starId, at);
                 var offset = TrajectoryPlanner.Subtract(primaryState, sun);
                 velocity += Vector3d.From(offset.VelocityKmPerSecond);
                 var sunToShip = position + Vector3d.From(offset.PositionKm);

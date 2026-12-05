@@ -421,17 +421,16 @@ export default function ContextualWorkspaces({
     )
   }
 
-  // 3. Spacecraft Workspace
+  // 3. Spacecraft Workspace (Legacy & Seeded)
   if (target.kind === 'spacecraft') {
     const obj = activeSystem?.objects.find((o) => o.localId === target.spacecraftId)
-    const legacyShip =
-      family === 'legacy' && legacy
-        ? legacy.snapshot.world.objects.find((o) => o.id === target.spacecraftId && o.kind === 'spacecraft')
-        : undefined
+    const controlShip = legacy
+      ? legacy.snapshot.world.objects.find((o) => o.id === target.spacecraftId && o.kind === 'spacecraft')
+      : undefined
     return (
       <div className="shell-page">
         {headerBar(obj?.name ?? target.spacecraftId, 'Spacecraft Workspace')}
-        {family === 'legacy' && legacy && legacyShip ? (
+        {legacy && controlShip ? (
           <div className="shell-card">
             {legacy.plotting && (
               <CoursePanel
@@ -455,7 +454,7 @@ export default function ContextualWorkspaces({
               />
             )}
             <SpacecraftInspector
-              ship={legacyShip}
+              ship={controlShip}
               snapshot={legacy.snapshot}
               online={legacy.online}
               pending={legacy.pending}
@@ -463,10 +462,11 @@ export default function ContextualWorkspaces({
               onCommand={legacy.onCommand}
               onPlot={(arrivalKind) => {
                 legacy.onSailPreview(null)
-                legacy.onPlottingChange({ shipId: legacyShip.id, destinationId: '', arrivalKind })
+                legacy.onPlottingChange({ shipId: controlShip.id, destinationId: '', arrivalKind })
               }}
               sailPreview={legacy.sailPreview}
               onSailPreview={legacy.onSailPreview}
+              sailPreviewEndpoint={legacy.sailPreviewEndpoint}
             />
           </div>
         ) : (
@@ -499,13 +499,9 @@ export default function ContextualWorkspaces({
               </dl>
             ) : (
               <p className="muted" style={{ margin: 0 }}>
-                Spacecraft telemetry is unavailable in the current scope.
+                Spacecraft telemetry is unavailable in the current scope. Focus its system on the map to load live controls.
               </p>
             )}
-            <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
-              Seeded multi-system spacecraft navigation orders and refueling controls are scoped for a subsequent
-              gameplay milestone.
-            </p>
           </div>
         )}
       </div>

@@ -24,13 +24,14 @@ function Encounters({ label, flybys }: { label: string; flybys: SailFlyby[] }) {
   )
 }
 
-export default function SailPanel({ ship, shipId, disabledReason, preview, onPreview, onCommand }: {
+export default function SailPanel({ ship, shipId, disabledReason, preview, onPreview, onCommand, sailPreviewEndpoint }: {
   ship: SailStatus
   shipId: string
   disabledReason: string
   preview: SailPreview | null
   onPreview: (preview: SailPreview | null) => void
   onCommand: (operation: string, fields: Record<string, unknown>) => Promise<boolean>
+  sailPreviewEndpoint?: { readonly url: string; readonly headers?: Record<string, string> }
 }) {
   const [angle, setAngle] = useState('35')
   const [duration, setDuration] = useState('86400')
@@ -57,9 +58,14 @@ export default function SailPanel({ ship, shipId, disabledReason, preview, onPre
     request.current?.abort()
     request.current = controller
     setLoading(true)
-    const params = withTrim ? new URLSearchParams({ angleDegrees: angle, durationSeconds: duration }) : ''
+    const params = withTrim ? new URLSearchParams({ angleDegrees: angle, durationSeconds: duration }) : new URLSearchParams()
+    const baseUrl = sailPreviewEndpoint?.url ?? '/api/lab/sail-preview'
+    const separator = baseUrl.includes('?') ? '&' : '?'
+    const qs = params.toString()
+    const url = qs ? `${baseUrl}${separator}${qs}` : baseUrl
     try {
-      const response = await fetch(`/api/lab/sail-preview?${params}`, {
+      const response = await fetch(url, {
+        headers: sailPreviewEndpoint?.headers,
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
         cache: 'no-store',
       })
