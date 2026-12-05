@@ -1,0 +1,369 @@
+import type { LabObject } from '../lab'
+import type { GeographyEndpoint } from '../planets/planetGeography'
+
+export type UniverseMode = 'civilization' | 'omniscient'
+
+export type UniversePreset = {
+  id: string
+  label: string
+  radiusParsecs: number
+  sectorWidthParsecs: number
+  densityPerCubicParsec: number
+}
+
+export type StoredCampaignSummary = {
+  id: string
+  displayName: string
+  createdUtc: string
+  updatedUtc: string
+  headSequence: string
+}
+
+export type UniverseStatus = {
+  instanceId: string
+  revision: number
+  hasCampaign: boolean
+  campaign: StoredCampaignSummary | null
+  lastCheckpoint: {
+    id: string
+    sequence: string
+    kind: string
+    label: string | null
+    createdUtc: string
+  } | null
+  dirty: boolean
+  seedHex: string | null
+  regionName: string | null
+  generationRadiusParsecs: number | null
+  atTicks: string
+  lastEventSequence: number
+  activeContextCount: number
+  loadedContextCount: number
+  cataloguesMaterialized: number
+  cachedCatalogueCount: number
+  allowDeveloperOmniscient: boolean
+  activeSystemIds: string[]
+}
+
+export type GalaxySystemSummary = {
+  systemId: string
+  displayName: string
+  xParsecs: number
+  yParsecs: number
+  zParsecs: number
+  sectorX: number
+  sectorY: number
+  sectorZ: number
+  isAuthored: boolean
+  isActive: boolean
+  knowledgeLevel: string
+}
+
+export type GalaxyPage = {
+  instanceId: string
+  mode: string
+  observerId: string
+  items: GalaxySystemSummary[]
+  nextCursor: string | null
+  returnedCount: number
+  activeContextCount: number
+}
+
+export type ScopedBodyDefinition = {
+  localId: string
+  scopedId: string
+  name: string
+  kind: string
+  parentId: string | null
+  radiusKm: number
+  gravitationalParameterKm3PerSecond2: number
+  semiMajorAxisKm: number | null
+  eccentricity: number | null
+  inclinationDegrees: number | null
+  environmentClass: string | null
+  massEarth: number | null
+  equilibriumTemperatureK: number | null
+  estimatedSurfaceTemperatureK: number | null
+  surfacePressurePa: number | null
+  hasSolidSurface: boolean
+  isSurveyed: boolean
+}
+
+export type ScopedBelt = {
+  id: string
+  name: string
+  kind: string
+  innerRadiusAu: number
+  outerRadiusAu: number
+  estimatedMassEarth: number
+}
+
+export type ScopedSystemDefinition = {
+  instanceId: string
+  systemId: string
+  displayName: string
+  mode: string
+  observerId: string
+  knowledgeLevel: string
+  isAuthored: boolean
+  isActive: boolean
+  sectorX: number
+  sectorY: number
+  sectorZ: number
+  xParsecs: number
+  yParsecs: number
+  zParsecs: number
+  spectralClass: string | null
+  stellarMassSolar: number | null
+  stellarLuminositySolar: number | null
+  stellarTemperatureK: number | null
+  stellarAgeGyr: number | null
+  primaryBodyId: string | null
+  bodies: ScopedBodyDefinition[]
+  belts: ScopedBelt[]
+}
+
+export type ScopedSystemSnapshot = {
+  instanceId: string
+  revision: number
+  systemId: string
+  mode: string
+  observerId: string
+  knowledgeLevel: string
+  isActive: boolean
+  atTicks: string
+  bodies: {
+    localId: string
+    name: string
+    kind: string
+    parentId: string | null
+    radiusKm: number
+    xKm: number
+    yKm: number
+    zKm: number
+    vxKmPerSecond: number
+    vyKmPerSecond: number
+    vzKmPerSecond: number
+  }[]
+  spacecraft: {
+    id: string
+    xKm: number
+    yKm: number
+    zKm: number
+    vxKmPerSecond: number
+    vyKmPerSecond: number
+    vzKmPerSecond: number
+  }[]
+}
+
+export function observerHeaders(mode: UniverseMode): Record<string, string> {
+  return mode === 'omniscient' ? { 'X-Quasar-Developer-View': '1' } : {}
+}
+
+export function buildScopedGeographyEndpoint(
+  system: Pick<GalaxySystemSummary, 'systemId' | 'sectorX' | 'sectorY' | 'sectorZ'>,
+  bodyId: string,
+  mode: UniverseMode,
+  observerId: string,
+): GeographyEndpoint {
+  const queryParams: Record<string, string> = {
+    systemId: system.systemId,
+    bodyId,
+    mode,
+    observerId,
+    sectorX: String(system.sectorX),
+    sectorY: String(system.sectorY),
+    sectorZ: String(system.sectorZ),
+  }
+  return {
+    baseUrl: '/api/universe/system/geography',
+    queryParams,
+    headers: observerHeaders(mode),
+    cacheScope: `${mode}:${observerId}:${system.systemId}:${bodyId}`,
+  }
+}
+
+export function mapScopedSystemToLabObjects(
+  definition: ScopedSystemDefinition | null,
+  snapshot: ScopedSystemSnapshot | null,
+): LabObject[] {
+  if (!snapshot) return []
+  const byId = new Map<string, ScopedBodyDefinition>()
+  for (const body of definition?.bodies ?? []) byId.set(body.localId, body)
+
+  const objects: LabObject[] = snapshot.bodies.map((body) => {
+    const def = byId.get(body.localId)
+    const kind = body.kind.toLowerCase()
+    return {
+      id: body.localId,
+      name: body.name,
+      kind,
+      position: { x: body.xKm, y: body.yKm, z: body.zKm },
+      velocityKmPerSecond: { x: body.vxKmPerSecond, y: body.vyKmPerSecond, z: body.vzKmPerSecond },
+      parentId: body.parentId,
+      radiusKm: body.radiusKm,
+      orbit:
+        def?.semiMajorAxisKm != null && def.eccentricity != null
+          ? {
+              semiMajorAxisKm: def.semiMajorAxisKm,
+              eccentricity: def.eccentricity,
+              inclinationRadians: ((def.inclinationDegrees ?? 0) * Math.PI) / 180,
+              longitudeOfAscendingNodeRadians: 0,
+              argumentOfPeriapsisRadians: 0,
+            }
+          : null,
+    }
+  })
+
+  for (const ship of snapshot.spacecraft) {
+    objects.push({
+      id: ship.id,
+      name: ship.id,
+      kind: 'spacecraft',
+      position: { x: ship.xKm, y: ship.yKm, z: ship.zKm },
+      velocityKmPerSecond: { x: ship.vxKmPerSecond, y: ship.vyKmPerSecond, z: ship.vzKmPerSecond },
+      parentId: definition?.primaryBodyId ?? null,
+    })
+  }
+  return objects
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const data = (await response.json()) as { error?: string }
+    if (data?.error) return data.error
+  } catch {
+    // ignore malformed error body
+  }
+  return `Request failed with HTTP ${response.status}.`
+}
+
+async function getJson<T>(url: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  const response = await fetch(url, {
+    signal,
+    headers: { Accept: 'application/json', ...(headers ?? {}) },
+  })
+  if (!response.ok) throw new Error(await readError(response))
+  return (await response.json()) as T
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) throw new Error(await readError(response))
+  return (await response.json()) as T
+}
+
+export const universeApi = {
+  getStatus: (signal?: AbortSignal) => getJson<UniverseStatus>('/api/universe/status', signal),
+  getPresets: (signal?: AbortSignal) => getJson<UniversePreset[]>('/api/universe/presets', signal),
+  listCampaigns: (signal?: AbortSignal) => getJson<StoredCampaignSummary[]>('/api/universe/campaigns', signal),
+  createCampaign: (displayName: string, presetId: string, seedHex?: string) =>
+    postJson<UniverseStatus>('/api/universe/campaigns/new', {
+      displayName,
+      presetId,
+      seedHex: seedHex?.trim() || undefined,
+      activateSol: true,
+    }),
+  saveCampaign: (instanceId: string, revision: number, label: string) =>
+    postJson<{ id: string; sequence: string; label: string }>('/api/universe/campaigns/save', {
+      instanceId,
+      revision,
+      label,
+    }),
+  loadCampaign: (instanceId: string, revision: number, campaignId: string) =>
+    postJson<UniverseStatus>('/api/universe/campaigns/load', { instanceId, revision, campaignId }),
+  queryGalaxy: (
+    mode: UniverseMode,
+    observerId: string,
+    radiusParsecs: number,
+    limit: number,
+    cursor?: string | null,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({
+      mode,
+      observerId,
+      radiusParsecs: String(radiusParsecs),
+      limit: String(limit),
+    })
+    if (cursor) qs.set('cursor', cursor)
+    return getJson<GalaxyPage>(`/api/universe/galaxy?${qs}`, signal, observerHeaders(mode))
+  },
+  getSystemDefinition: (
+    system: Pick<GalaxySystemSummary, 'systemId' | 'sectorX' | 'sectorY' | 'sectorZ'>,
+    mode: UniverseMode,
+    observerId: string,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({
+      systemId: system.systemId,
+      mode,
+      observerId,
+      sectorX: String(system.sectorX),
+      sectorY: String(system.sectorY),
+      sectorZ: String(system.sectorZ),
+    })
+    return getJson<ScopedSystemDefinition>(`/api/universe/system/definition?${qs}`, signal, observerHeaders(mode))
+  },
+  getSystemSnapshot: (
+    system: Pick<GalaxySystemSummary, 'systemId' | 'sectorX' | 'sectorY' | 'sectorZ'>,
+    mode: UniverseMode,
+    observerId: string,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({
+      systemId: system.systemId,
+      mode,
+      observerId,
+      sectorX: String(system.sectorX),
+      sectorY: String(system.sectorY),
+      sectorZ: String(system.sectorZ),
+    })
+    return getJson<ScopedSystemSnapshot>(`/api/universe/system/snapshot?${qs}`, signal, observerHeaders(mode))
+  },
+  advanceClock: (instanceId: string, revision: number, deltaSeconds: number) =>
+    postJson<{ status: UniverseStatus; advance: { atTicks: string; contextProbes: number; contextCommits: number } }>(
+      '/api/universe/clock/advance',
+      { instanceId, revision, deltaSeconds },
+    ),
+  activateSystem: (
+    instanceId: string,
+    revision: number,
+    system: Pick<GalaxySystemSummary, 'systemId' | 'sectorX' | 'sectorY' | 'sectorZ'>,
+  ) =>
+    postJson<UniverseStatus>('/api/universe/system/activate', {
+      instanceId,
+      revision,
+      systemId: system.systemId,
+      targetScopeSystemId: system.systemId,
+      sectorX: system.sectorX,
+      sectorY: system.sectorY,
+      sectorZ: system.sectorZ,
+      includeScoutShip: true,
+    }),
+  deactivateSystem: (instanceId: string, revision: number, systemId: string) =>
+    postJson<UniverseStatus>('/api/universe/system/deactivate', { instanceId, revision, systemId }),
+  recordSurvey: (
+    instanceId: string,
+    revision: number,
+    observerId: string,
+    system: Pick<GalaxySystemSummary, 'systemId' | 'sectorX' | 'sectorY' | 'sectorZ'>,
+    level: 'detected' | 'visited' | 'surveyed',
+    localBodyId?: string,
+  ) =>
+    postJson<UniverseStatus>('/api/universe/knowledge/survey', {
+      instanceId,
+      revision,
+      observerId,
+      systemId: system.systemId,
+      level,
+      localBodyId,
+      sectorX: system.sectorX,
+      sectorY: system.sectorY,
+      sectorZ: system.sectorZ,
+    }),
+}

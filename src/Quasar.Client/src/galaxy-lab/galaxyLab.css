@@ -1,0 +1,294 @@
+.galaxy-app {
+  min-height: 100dvh;
+  background: #0a121b;
+  color: #e6f0f8;
+  padding: env(safe-area-inset-top) 0.85rem env(safe-area-inset-bottom);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.galaxy-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid #1d3147;
+  padding: 0.6rem 0;
+}
+
+.galaxy-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  background: #101d2b;
+  border: 1px solid #1f364d;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+}
+
+.galaxy-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 0.75rem;
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 900px) {
+  .galaxy-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.galaxy-card {
+  background: #0e1926;
+  border: 1px solid #1d3248;
+  border-radius: 8px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.galaxy-card h2,
+.galaxy-card h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9bc4e6;
+}
+
+.galaxy-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.galaxy-form-row input,
+.galaxy-form-row select {
+  background: #09121c;
+  color: #e6f0f8;
+  border: 1px solid #26415c;
+  border-radius: 6px;
+  padding: 0.45rem 0.55rem;
+  min-height: 40px;
+  font-size: 0.9rem;
+}
+
+.galaxy-btn {
+  background: #16304a;
+  color: #e6f0f8;
+  border: 1px solid #2d557d;
+  border-radius: 6px;
+  padding: 0.45rem 0.75rem;
+  min-height: 40px;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.galaxy-btn:hover:not(:disabled) {
+  background: #1f4163;
+}
+
+.galaxy-btn.primary {
+  background: #1d5d8c;
+  border-color: #4aa3df;
+}
+
+.galaxy-btn.active {
+  background: #235d85;
+  border-color: #6bc4ff;
+}
+
+.galaxy-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid #274460;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  background: #0d1a27;
+  color: #b7d2e8;
+  border: 0;
+  padding: 0.4rem 0.7rem;
+  min-height: 38px;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.segmented button.active {
+  background: #1f557d;
+  color: #ffffff;
+}
+
+.galaxy-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.galaxy-list-item {
+  width: 100%;
+  text-align: left;
+  background: #0a141f;
+  border: 1px solid #1a2f45;
+  border-radius: 6px;
+  padding: 0.5rem 0.65rem;
+  color: #e6f0f8;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+}
+
+.galaxy-list-item.selected {
+  border-color: #6bc4ff;
+  background: #13283d;
+}
+
+.galaxy-badges {
+  display: flex;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.badge {
+  font-size: 0.72rem;
+  padding: 0.14rem 0.4rem;
+  border-radius: 999px;
+  background: #173049;
+  color: #a9d5f7;
+  border: 1px solid #2b5075;
+}
+
+.badge.active-sim {
+  background: #154534;
+  border-color: #36a97b;
+  color: #a2f5cf;
+}
+
+.badge.omni {
+  background: #462b16;
+  border-color: #c27834;
+  color: #ffd3a1;
+}
+
+.galaxy-map-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.galaxy-map-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.galaxy-svg {
+  width: 100%;
+  max-height: 460px;
+  background: radial-gradient(circle at center, #0e1e30 0%, #071018 100%);
+  border: 1px solid #1e354d;
+  border-radius: 8px;
+}
+
+.galaxy-ring {
+  fill: none;
+  stroke: #21405e;
+  stroke-width: 1;
+}
+
+.galaxy-ring.subtle {
+  stroke-dasharray: 4 4;
+  opacity: 0.6;
+}
+
+.galaxy-axis {
+  stroke: #1b324a;
+  stroke-width: 1;
+}
+
+.galaxy-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.galaxy-star {
+  fill: #9bd2ff;
+}
+
+.galaxy-star.sol {
+  fill: #ffd86b;
+}
+
+.galaxy-active-ring {
+  fill: none;
+  stroke: #4ad49a;
+  stroke-width: 1.5;
+}
+
+.galaxy-selected-ring {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+
+.galaxy-label {
+  fill: #cbe3f7;
+  font-size: 10px;
+  pointer-events: none;
+}
+
+.galaxy-viewport {
+  position: relative;
+  height: 460px;
+  min-height: 320px;
+  border: 1px solid #1e354d;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #08111a;
+}
+
+.galaxy-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.84rem;
+  color: #b7d2e8;
+}
+
+.galaxy-error {
+  background: #3d1820;
+  border: 1px solid #9e394a;
+  color: #ffd5dc;
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.88rem;
+}
+
+.muted {
+  color: #8eb0cc;
+  font-size: 0.84rem;
+}

@@ -9,6 +9,7 @@ export default defineConfig({
     rolldownOptions: {
       input: [
         fileURLToPath(new URL('./index.html', import.meta.url)),
+        fileURLToPath(new URL('./galaxy-lab/index.html', import.meta.url)),
         fileURLToPath(new URL('./torch-designer/index.html', import.meta.url)),
       ],
     },

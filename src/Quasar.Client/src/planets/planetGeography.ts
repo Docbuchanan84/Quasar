@@ -74,45 +74,72 @@ export type InspectionLocation = Coordinate & { heightKm: number; depthKm?: numb
 type ScopedResult<T> = { key: string; value: T | null; error: string | null }
 type TileResult = { key: string; tiles: TerrainTile[]; error: string | null; autoInterval: number }
 
+export type GeographyEndpoint = {
+  baseUrl: string
+  queryParams?: Record<string, string>
+  headers?: Record<string, string>
+  cacheScope?: string
+}
+
 export const geographyPath = (bodyId: string) => `${planetPath(bodyId)}/geography`
 
-async function fetchJson<T>(url: string, signal: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal, headers: { Accept: 'application/json' } })
+function buildGeographyUrl(endpoint: GeographyEndpoint, suffix: string, extra?: Record<string, string>) {
+  const search = new URLSearchParams(endpoint.queryParams ?? {})
+  if (extra) {
+    for (const [k, v] of Object.entries(extra)) search.set(k, v)
+  }
+  const qs = search.toString()
+  return qs ? `${endpoint.baseUrl}${suffix}?${qs}` : `${endpoint.baseUrl}${suffix}`
+}
+
+function defaultEndpoint(bodyId: string): GeographyEndpoint {
+  return { baseUrl: geographyPath(bodyId), cacheScope: bodyId }
+}
+
+async function fetchJson<T>(url: string, signal: AbortSignal, extraHeaders?: Record<string, string>): Promise<T> {
+  const response = await fetch(url, { signal, headers: { Accept: 'application/json', ...(extraHeaders ?? {}) } })
   if (!response.ok) throw new Error(`Geography request returned HTTP ${response.status}.`)
   return response.json() as Promise<T>
 }
 
-export function useGeographyMetadata(bodyId: string, instanceId: string, online: boolean) {
+export function useGeographyMetadata(bodyId: string, instanceId: string, online: boolean, endpoint?: GeographyEndpoint) {
   const [result, setResult] = useState<ScopedResult<GeographyMetadata>>()
-  const key = `${bodyId}:${instanceId}`
+  const target = endpoint ?? defaultEndpoint(bodyId)
+  const scope = target.cacheScope ?? target.baseUrl
+  const url = buildGeographyUrl(target, '')
+  const headerKey = JSON.stringify(target.headers ?? {})
+  const key = `${scope}:${instanceId}:${url}:${headerKey}`
   useEffect(() => {
-    if (!instanceId || !online) return
+    if (!instanceId || !online || !bodyId) return
     const controller = new AbortController()
-    void fetchJson<GeographyMetadata>(geographyPath(bodyId), controller.signal).then((value) => {
+    void fetchJson<GeographyMetadata>(url, controller.signal, target.headers).then((value) => {
       if (!controller.signal.aborted) setResult({ key, value, error: null })
     }, () => {
       if (!controller.signal.aborted) setResult({ key, value: null, error: 'Geography information is unavailable.' })
     })
     return () => controller.abort()
-  }, [bodyId, instanceId, online, key])
+  }, [bodyId, instanceId, online, key, url, headerKey]) // eslint-disable-line react-hooks/exhaustive-deps
   return result?.key === key ? result : undefined
 }
 
 export function useGeographyPoint(bodyId: string, instanceId: string, version: string | undefined,
-  location: InspectionLocation | null, online: boolean) {
+  location: InspectionLocation | null, online: boolean, endpoint?: GeographyEndpoint) {
   const [result, setResult] = useState<ScopedResult<GeographyPoint>>()
+  const target = endpoint ?? defaultEndpoint(bodyId)
+  const scope = target.cacheScope ?? target.baseUrl
   const latitude = location?.latitudeDegrees
   const longitude = location?.longitudeDegrees
   const height = location?.heightKm
   const depth = location?.depthKm ?? 5
-  const key = `${bodyId}:${instanceId}:${version}:${latitude}:${longitude}:${height}:${depth}`
+  const headerKey = JSON.stringify(target.headers ?? {})
+  const key = `${scope}:${instanceId}:${version}:${latitude}:${longitude}:${height}:${depth}:${headerKey}`
   useEffect(() => {
-    if (!instanceId || !online || latitude == null || longitude == null || height == null || !version) return
+    if (!instanceId || !online || latitude == null || longitude == null || height == null || !version || !bodyId) return
     const controller = new AbortController()
-    const search = new URLSearchParams({
+    const url = buildGeographyUrl(target, '/point', {
       latitudeDegrees: String(latitude), longitudeDegrees: String(longitude), heightKm: String(height), depthKm: String(depth), version,
     })
-    void fetchJson<GeographyPoint>(`${geographyPath(bodyId)}/point?${search}`, controller.signal).then((value) => {
+    void fetchJson<GeographyPoint>(url, controller.signal, target.headers).then((value) => {
       if (controller.signal.aborted) return
       if (value.version === version && value.instanceId === instanceId) setResult({ key, value, error: null })
       else setResult({ key, value: null, error: 'The campaign changed. Inspect the location again.' })
@@ -120,7 +147,7 @@ export function useGeographyPoint(bodyId: string, instanceId: string, version: s
       if (!controller.signal.aborted) setResult({ key, value: null, error: 'The point could not be inspected.' })
     })
     return () => controller.abort()
-  }, [bodyId, depth, instanceId, version, latitude, longitude, height, online, key])
+  }, [bodyId, depth, instanceId, version, latitude, longitude, height, online, key, headerKey]) // eslint-disable-line react-hooks/exhaustive-deps
   return result?.key === key ? result : undefined
 }
 
@@ -152,17 +179,20 @@ export type TerrainDisplay = {
 }
 
 export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | null | undefined, online: boolean,
-  equatorialRadiusKm: number, selection: Omit<TerrainStyle, 'intervalMetres'>, manualInterval: number | null) {
+  equatorialRadiusKm: number, selection: Omit<TerrainStyle, 'intervalMetres'>, manualInterval: number | null,
+  endpoint?: GeographyEndpoint) {
   const visible = useVisibleDocument()
   const [results, setResults] = useState<TileResult>()
   const [plan, setPlan] = useState(initialPlan)
   const [retry, setRetry] = useState(0)
   const cache = useRef(new Map<string, TerrainTile>())
+  const target = endpoint ?? defaultEndpoint(bodyId)
+  const scope = target.cacheScope ?? target.baseUrl
   const version = metadata?.version
   const sourceFloor = metadata?.verticalUncertaintyMetres ?? null
   const maximumLevel = metadata?.maxTileLevel ?? 0
   const enabled = (selection.layer !== 'imagery' || selection.contours) && !!metadata?.hasTerrain
-  const requested = `${bodyId}:${version}:${plan.key}`
+  const requested = `${scope}:${version}:${plan.key}`
   const reportView = useCallback((view: TerrainView) => {
     if (!enabled) return
     const next = visibleTerrainPlan(view, maximumLevel)
@@ -178,11 +208,12 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
       const loaded = new Map<string, TerrainTile>()
       async function readTiles() {
         for (let address = queue.shift(); address && !controller.signal.aborted; address = queue.shift()) {
-          const key = `${bodyId}:${version}:${tileKey(address)}`
+          const key = `${scope}:${version}:${tileKey(address)}`
           let tile = cache.current.get(key)
           if (!tile) {
             try {
-              const data = await fetchJson<TerrainTile>(`${geographyPath(bodyId)}/tiles/${tileKey(address)}?version=${encodeURIComponent(version!)}`, controller.signal)
+              const tileUrl = buildGeographyUrl(target, `/tiles/${tileKey(address)}`, { version: version! })
+              const data = await fetchJson<TerrainTile>(tileUrl, controller.signal, target.headers)
               tile = validateTile(data, address)
             } catch {
               continue
@@ -210,7 +241,7 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
       })
     }, 90)
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [bodyId, enabled, online, plan, requested, retry, selection.bathymetry, sourceFloor, version, visible])
+  }, [bodyId, enabled, online, plan, requested, retry, scope, selection.bathymetry, sourceFloor, version, visible]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const sourceMinimum = contourStepAtLeast(sourceFloor ?? 1)
   const minContour = useMemo(() => {
@@ -228,7 +259,7 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
   }, [results, selection.bathymetry, sourceMinimum])
   const intervalMetres = Math.max(minContour, manualInterval ?? results?.autoInterval ?? 100)
   const { layer, contours, bathymetry } = selection
-  const sameVersion = results?.key.startsWith(`${bodyId}:${version}:`)
+  const sameVersion = results?.key.startsWith(`${scope}:${version}:`)
   const visuals = useMemo(() => enabled && sameVersion && results?.tiles
     ? results.tiles.map((tile) => makeTerrainVisual(tile, { layer, contours, bathymetry, intervalMetres }, equatorialRadiusKm))
     : [], [bathymetry, contours, enabled, equatorialRadiusKm, intervalMetres, layer, results, sameVersion])

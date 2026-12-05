@@ -1,5 +1,21 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 Galaxy Lab workspace and seeded campaign entry
+
+- Added the `/galaxy-lab/` multi-page client entry
+  (`src/Quasar.Client/galaxy-lab/index.html`, `GalaxyLabApp.tsx`,
+  `GalaxyMapCanvas.tsx`, `universeApi.ts`, `galaxyLab.css`), linked from
+  `SiteNav.tsx` and built in `vite.config.ts`.
+- Extended `useGeographyMetadata`, `useGeographyPoint`, and `useTerrainDisplay`
+  in `src/Quasar.Client/src/planets/planetGeography.ts` with optional
+  authority-scoped `GeographyEndpoint` support so generated worlds render in
+  the existing `PlanetMap2d` (PixiJS) and `PlanetMap3d` (Babylon.js) workspaces
+  and generated star systems render in the existing `SystemMap` and `SpaceMap`
+  workspaces.
+- Added `src/Quasar.Client/scripts/test-galaxy-lab.mjs` (wired into
+  `Verify.ps1`) and [Galaxy Lab](GALAXY_LAB.md) for
+  [Phase J2 issue #84](https://github.com/Docbuchanan84/Quasar/issues/84).
+
 ## 2026-12-04 — Universe Generation 0.1 scoped universe API and visibility-aware geography
 
 - Added `UniverseSession` (`src/Quasar.Server/UniverseSession.cs`) and

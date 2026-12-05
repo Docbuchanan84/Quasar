@@ -1,5 +1,6 @@
 const pages = [
   { href: '/', label: 'System Lab' },
+  { href: '/galaxy-lab/', label: 'Galaxy Lab' },
   { href: '/torch-designer/', label: 'Torch Designer' },
 ] as const
 
