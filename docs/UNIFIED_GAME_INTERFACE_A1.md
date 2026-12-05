@@ -38,6 +38,11 @@ viewport width.
 | Earth details | Surface view with a separate facts and geography panel. | The panel starts at y=1,053 / 898 px below the surface controls and map. |
 | Torch design | Inputs and results in two columns. | Inputs and results stack in portrait. Landscape restores two columns. |
 
+In both touch viewports, tapping Earth in the legacy tree updated the
+inspector in place. Its heading stayed below the viewport, at y=1,175 px
+after the portrait tap and y=758 px after the landscape tap. Desktop 3D
+initialized the Babylon canvas and displayed Focus Selected Object.
+
 Verified selection of Earth in the desktop tree, opening
 `/?body=planet-earth` and returning to `/?select=planet-earth`. A 30-second
 stock-versus-draft torch test returned 9 kg propellant and 300.05 m/s for
@@ -77,7 +82,9 @@ knowledge-scoped. Unknown systems are omitted or return an unavailable result.
 Detected systems expose the primary star. Visited systems can expose bodies and
 orbits, with terrain gated on survey knowledge. Galaxy Lab can enter developer
 omniscient mode and stores prior model selections across mode changes. A
-downgrade can leave preceding data visible while replacement reads resolve.
+downgrade kept the generated planet name and class visible even after a
+civilization geography request returned 404 and the page displayed its
+unavailable message. This was reproduced in the disposable browser.
 The current snapshot also returns active spacecraft in visible systems without
 a demonstrated contact-level visibility projection. Review the player ship
 projection before exposing those rows or related event history. Keep raw
