@@ -14,6 +14,7 @@ try {
         Invoke-QuasarCommand npm.cmd run check:renderers
         Invoke-QuasarCommand npm.cmd run test:maps
         Invoke-QuasarCommand npm.cmd run test:coordinates
+        Invoke-QuasarCommand npm.cmd run test:multiscale
         Invoke-QuasarCommand npm.cmd run test:inspector
         Invoke-QuasarCommand npm.cmd run test:galaxy
         Invoke-QuasarCommand npm.cmd run build
