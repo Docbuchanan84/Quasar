@@ -1,0 +1,198 @@
+import type { Campaign } from '../campaigns.ts'
+import {
+  observerHeaders,
+  UniverseApiError,
+  type GalaxyPage,
+  type ScopedSystemDefinition,
+  type UniverseMode,
+} from '../galaxy-lab/universeApi.ts'
+import type { CampaignFamily, SystemFrameBasis, Vec3 } from '../map-multiscale/types.ts'
+
+export type ShellForegroundSelection = {
+  readonly family: CampaignFamily | null
+  readonly campaignId: string | null
+}
+
+export type ContinueTargetView = {
+  readonly available: boolean
+  readonly mode: 'attach-active' | 'load-checkpoint' | 'none'
+  readonly family: CampaignFamily | null
+  readonly campaignId: string | null
+  readonly displayName: string | null
+  readonly running: boolean
+  readonly dirty: boolean
+  readonly reason: string | null
+}
+
+export type StoredCampaignEntryView = {
+  readonly family: CampaignFamily
+  readonly id: string
+  readonly displayName: string
+  readonly createdUtc: string | null
+  readonly updatedUtc: string | null
+  readonly headSequence: number | null
+  readonly error: string | null
+}
+
+export type LegacyFamilyShellView = {
+  readonly hasCampaign: boolean
+  readonly campaign: Campaign | null
+  readonly instanceId: string
+  readonly revision: number
+  readonly running: boolean
+  readonly dirty: boolean
+  readonly atTicks: string | null
+  readonly recoveryError: string | null
+}
+
+export type SeededFamilyShellView = {
+  readonly hasCampaign: boolean
+  readonly campaign: Campaign | null
+  readonly instanceId: string
+  readonly revision: number
+  readonly dirty: boolean
+  readonly atTicks: string
+  readonly regionName: string | null
+  readonly allowDeveloperOmniscient: boolean
+}
+
+export type ShellStateView = {
+  readonly foreground: ShellForegroundSelection
+  readonly continueTarget: ContinueTargetView
+  readonly legacy: LegacyFamilyShellView
+  readonly seeded: SeededFamilyShellView
+  readonly storedCampaigns: readonly StoredCampaignEntryView[]
+}
+
+export type ScopedCampaignEventView = {
+  readonly sequence: number
+  readonly atTicks: string
+  readonly systemId: string
+  readonly objectId: string
+  readonly kind: string
+  readonly message: string
+}
+
+export type ScopedEventsPageView = {
+  readonly instanceId: string
+  readonly mode: string
+  readonly observerId: string
+  readonly items: readonly ScopedCampaignEventView[]
+}
+
+export type ScopedSystemDefinitionWithFrame = ScopedSystemDefinition & {
+  readonly frame?: {
+    readonly anchorParsecs: Vec3
+    readonly offsetKm: Vec3
+    readonly xAxis: Vec3
+    readonly yAxis: Vec3
+    readonly zAxis: Vec3
+    readonly epochTicks: string
+  } | null
+}
+
+async function readError(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: string }
+    if (body?.error) return body.error
+  } catch {
+    // ignore malformed error
+  }
+  return `Request failed with HTTP ${response.status}.`
+}
+
+async function getJson<T>(url: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  const response = await fetch(url, {
+    signal,
+    cache: 'no-store',
+    headers: { Accept: 'application/json', ...(headers ?? {}) },
+  })
+  if (!response.ok) throw new UniverseApiError(await readError(response), response.status)
+  return (await response.json()) as T
+}
+
+async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) throw new UniverseApiError(await readError(response), response.status)
+  return (await response.json()) as T
+}
+
+export const shellApi = {
+  getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
+  setForeground: (family: CampaignFamily, campaignId: string) =>
+    postJson<ShellForegroundSelection>('/api/shell/foreground', { family, campaignId }),
+  queryGalaxyBounds: (
+    mode: UniverseMode,
+    observerId: string,
+    bounds: { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number },
+    limit = 200,
+    cursor?: string | null,
+    includeSummary = false,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({
+      mode,
+      observerId,
+      minX: String(bounds.minX),
+      minY: String(bounds.minY),
+      minZ: String(bounds.minZ),
+      maxX: String(bounds.maxX),
+      maxY: String(bounds.maxY),
+      maxZ: String(bounds.maxZ),
+      limit: String(limit),
+      includeSummary: includeSummary ? 'true' : 'false',
+    })
+    if (cursor) qs.set('cursor', cursor)
+    return getJson<GalaxyPage & { truncated?: boolean }>(`/api/universe/galaxy?${qs}`, signal, observerHeaders(mode))
+  },
+  queryNearestSystems: (
+    mode: UniverseMode,
+    observerId: string,
+    center: Vec3,
+    maxRadiusParsecs = 50,
+    count = 10,
+    includeSummary = false,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({
+      mode,
+      observerId,
+      x: String(center.x),
+      y: String(center.y),
+      z: String(center.z),
+      maxRadiusParsecs: String(maxRadiusParsecs),
+      count: String(count),
+      includeSummary: includeSummary ? 'true' : 'false',
+    })
+    return getJson<GalaxyPage>(`/api/universe/galaxy/nearest?${qs}`, signal, observerHeaders(mode))
+  },
+  getSeededEvents: (mode: UniverseMode, observerId: string, limit = 100, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ mode, observerId, limit: String(limit) })
+    return getJson<ScopedEventsPageView>(`/api/universe/events?${qs}`, signal, observerHeaders(mode))
+  },
+}
+
+export function frameFromScopedDefinition(def: ScopedSystemDefinitionWithFrame): SystemFrameBasis {
+  if (def.frame) {
+    return {
+      anchorParsecs: def.frame.anchorParsecs,
+      offsetKm: def.frame.offsetKm,
+      xAxis: def.frame.xAxis,
+      yAxis: def.frame.yAxis,
+      zAxis: def.frame.zAxis,
+      epochTicks: def.frame.epochTicks,
+    }
+  }
+  return {
+    anchorParsecs: { x: def.xParsecs, y: def.yParsecs, z: def.zParsecs },
+    offsetKm: { x: 0, y: 0, z: 0 },
+    xAxis: { x: 1, y: 0, z: 0 },
+    yAxis: { x: 0, y: 1, z: 0 },
+    zAxis: { x: 0, y: 0, z: 1 },
+  }
+}

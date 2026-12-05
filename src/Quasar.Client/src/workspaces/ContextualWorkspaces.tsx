@@ -1,0 +1,564 @@
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import MapBoundary from '../MapBoundary.tsx'
+import { GeographyControls, GeographyPointDetails } from '../planets/PlanetGeographyInspector.tsx'
+import {
+  useGeographyMetadata,
+  useGeographyPoint,
+  useTerrainDisplay,
+  type InspectionLocation,
+} from '../planets/planetGeography.ts'
+import type { Coordinate, MapDatum } from '../planets/planetary.ts'
+import type { TerrainStyle } from '../planets/terrainTiles.ts'
+import {
+  buildScopedGeographyEndpoint,
+  type ScopedBodyDefinition,
+  type UniverseMode,
+} from '../galaxy-lab/universeApi.ts'
+import type { MapStarSystemItem, MapSystemData } from '../map-multiscale/mapDataTypes.ts'
+import { KM_PER_AU } from '../map-multiscale/precision.ts'
+import {
+  objectRefKey,
+  type CampaignFamily,
+  type GlobalObjectRef,
+} from '../map-multiscale/types.ts'
+import type { ScopedSystemDefinitionWithFrame } from '../shell/shellApi.ts'
+import type { LegacyControlsBundle } from '../shell/UniversalInspector.tsx'
+import SpacecraftInspector from '../SpacecraftInspector.tsx'
+import CoursePanel from '../CoursePanel.tsx'
+import '../planets/planets.css'
+
+const LegacyPlanetWorkspace = lazy(() => import('../planets/PlanetWorkspace.tsx'))
+const PlanetMap2d = lazy(() => import('../planets/PlanetMap2d.tsx'))
+const PlanetMap3d = lazy(() => import('../planets/PlanetMap3d.tsx'))
+
+function SeededBodyGeographyPanel({
+  system,
+  body,
+  instanceId,
+  mode,
+  observerId,
+}: {
+  readonly system: Pick<MapStarSystemItem, 'systemId' | 'displayName' | 'sectorHint'>
+  readonly body: ScopedBodyDefinition
+  readonly instanceId: string
+  readonly mode: UniverseMode
+  readonly observerId: string
+}) {
+  const [view, setView] = useState<'2d' | '3d'>('2d')
+  const [style, setStyle] = useState<Omit<TerrainStyle, 'intervalMetres'>>({
+    layer: 'elevation',
+    contours: true,
+    bathymetry: false,
+  })
+  const [manualInterval, setManualInterval] = useState<number | null>(null)
+  const [inspectLocation, setInspectLocation] = useState<InspectionLocation | null>({
+    latitudeDegrees: 0,
+    longitudeDegrees: 0,
+    heightKm: 0,
+    depthKm: 5,
+  })
+
+  const endpoint = useMemo(
+    () =>
+      buildScopedGeographyEndpoint(
+        {
+          systemId: system.systemId,
+          sectorX: system.sectorHint.x,
+          sectorY: system.sectorHint.y,
+          sectorZ: system.sectorHint.z,
+        },
+        body.localId,
+        mode,
+        observerId,
+      ),
+    [system, body.localId, mode, observerId],
+  )
+
+  const metadataResult = useGeographyMetadata(body.localId, instanceId, true, endpoint)
+  const metadata = metadataResult?.value ?? null
+  const terrain = useTerrainDisplay(
+    body.localId,
+    metadata,
+    true,
+    body.radiusKm,
+    style,
+    manualInterval,
+    endpoint,
+  )
+  const pointResult = useGeographyPoint(
+    body.localId,
+    instanceId,
+    metadata?.version,
+    inspectLocation,
+    true,
+    endpoint,
+  )
+
+  const datum: MapDatum = useMemo(
+    () => ({
+      datumId: metadata?.verticalDatum ?? `${body.localId}-datum`,
+      kind: body.hasSolidSurface ? 'SolidSurface' : 'AtmosphericPressureLevel',
+      equatorialRadiusKm: Math.max(1, body.radiusKm),
+      polarRadiusKm: Math.max(1, body.radiusKm),
+    }),
+    [body.hasSolidSurface, body.localId, body.radiusKm, metadata?.verticalDatum],
+  )
+
+  const handlePoint = useCallback((coord: Coordinate) => {
+    setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })
+  }, [])
+
+  const MapView = view === '2d' ? PlanetMap2d : PlanetMap3d
+
+  return (
+    <div className="shell-card">
+      <div className="shell-row">
+        <div>
+          <h3 style={{ margin: 0 }}>
+            {body.name} · {body.environmentClass ?? body.kind}
+          </h3>
+          <span className="muted" style={{ fontSize: '0.8rem' }}>
+            {system.displayName} · Radius {body.radiusKm.toFixed(1)} km ·{' '}
+            {body.hasSolidSurface ? 'Solid surface' : '1 bar atmospheric pressure reference'}
+          </span>
+        </div>
+        <div className="ms-segmented" role="group" aria-label="Surface projection">
+          <button type="button" className={view === '2d' ? 'active' : ''} onClick={() => setView('2d')}>
+            2D Surface
+          </button>
+          <button type="button" className={view === '3d' ? 'active' : ''} onClick={() => setView('3d')}>
+            3D Globe
+          </button>
+        </div>
+      </div>
+
+      {metadataResult?.error && (
+        <div className="shell-error" role="alert">
+          {metadataResult.error} (Survey this world or switch to Developer Omniscient in Developer Tools to inspect.)
+        </div>
+      )}
+
+      {metadata && (
+        <GeographyControls
+          metadata={metadata}
+          style={style}
+          onStyle={setStyle}
+          manualInterval={manualInterval}
+          onInterval={setManualInterval}
+          intervalMetres={terrain.intervalMetres}
+          minContour={terrain.minContour}
+          loading={terrain.loading}
+          error={terrain.error}
+          retry={terrain.retry}
+        />
+      )}
+
+      {metadata?.hasTerrain ? (
+        <div style={{ position: 'relative', height: 420, borderRadius: 6, overflow: 'hidden', border: '1px solid #1e3548' }}>
+          <MapBoundary key={view}>
+            <Suspense fallback={<div className="ms-loading">Loading {view.toUpperCase()} planetary view…</div>}>
+              <MapView
+                datum={datum}
+                terrain={terrain.display}
+                entities={[]}
+                selectedId=""
+                target={inspectLocation}
+                choosingPoint={true}
+                onSelect={() => {}}
+                onPoint={handlePoint}
+              />
+            </Suspense>
+          </MapBoundary>
+        </div>
+      ) : (
+        <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+          {metadata
+            ? 'No solid surface terrain for this body (atmospheric pressure-level world).'
+            : 'Loading planetary geography metadata…'}
+        </p>
+      )}
+
+      {pointResult?.value && (
+        <GeographyPointDetails point={pointResult.value} pressureReference={!body.hasSolidSurface} />
+      )}
+    </div>
+  )
+}
+
+export type ContextualWorkspacesProps = {
+  readonly family: CampaignFamily
+  readonly target: GlobalObjectRef
+  readonly detailsUrl: string
+  readonly systems: readonly MapStarSystemItem[]
+  readonly activeSystem: MapSystemData | null
+  readonly seededDefinition: ScopedSystemDefinitionWithFrame | null
+  readonly seededInstanceId: string
+  readonly observerMode: UniverseMode
+  readonly observerId: string
+  readonly legacy?: LegacyControlsBundle
+  readonly onBackToMap: () => void
+  readonly onFocusOnMap: (ref: GlobalObjectRef) => void
+  readonly onOpenTarget: (ref: GlobalObjectRef) => void
+}
+
+export default function ContextualWorkspaces({
+  family,
+  target,
+  detailsUrl,
+  systems,
+  activeSystem,
+  seededDefinition,
+  seededInstanceId,
+  observerMode,
+  observerId,
+  legacy,
+  onBackToMap,
+  onFocusOnMap,
+  onOpenTarget,
+}: ContextualWorkspacesProps) {
+  const headerBar = (title: string, eyebrow: string) => (
+    <div className="shell-card">
+      <div className="shell-row">
+        <div>
+          <span className="inspector-eyebrow">{eyebrow}</span>
+          <h2 style={{ margin: '0.15rem 0 0', fontSize: '1.2rem' }}>{title}</h2>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+          <button type="button" className="shell-btn" onClick={onBackToMap}>
+            ← Back to Map
+          </button>
+          <button type="button" className="shell-btn" onClick={() => onFocusOnMap(target)}>
+            Focus on Map
+          </button>
+          <a
+            className="shell-btn"
+            href={detailsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+          >
+            Open in New Window ↗
+          </a>
+        </div>
+      </div>
+    </div>
+  )
+
+  // 1. Star System Workspace
+  if (target.kind === 'system') {
+    const sys = systems.find((s) => s.systemId === target.systemId)
+    const def = seededDefinition?.systemId === target.systemId ? seededDefinition : null
+    const objs = activeSystem?.systemId === target.systemId ? activeSystem.objects : []
+    return (
+      <div className="shell-page">
+        {headerBar(sys?.displayName ?? def?.displayName ?? target.systemId, 'Star System Workspace')}
+        <div className="shell-card">
+          <dl className="inspector-facts">
+            <div>
+              <dt>Spectral Class</dt>
+              <dd>{def?.spectralClass ?? sys?.spectralClass ?? '—'}</dd>
+            </div>
+            <div>
+              <dt>Knowledge</dt>
+              <dd>{def?.knowledgeLevel ?? sys?.knowledgeLevel ?? 'Unknown'}</dd>
+            </div>
+            {def?.stellarMassSolar != null && (
+              <div>
+                <dt>Stellar Mass</dt>
+                <dd>{def.stellarMassSolar.toFixed(2)} M☉</dd>
+              </div>
+            )}
+            {def?.stellarLuminositySolar != null && (
+              <div>
+                <dt>Luminosity</dt>
+                <dd>{def.stellarLuminositySolar.toFixed(2)} L☉</dd>
+              </div>
+            )}
+            {def?.stellarTemperatureK != null && (
+              <div>
+                <dt>Effective Temp</dt>
+                <dd>{def.stellarTemperatureK.toFixed(0)} K</dd>
+              </div>
+            )}
+            {def?.stellarAgeGyr != null && (
+              <div>
+                <dt>Age</dt>
+                <dd>{def.stellarAgeGyr.toFixed(2)} Gyr</dd>
+              </div>
+            )}
+          </dl>
+        </div>
+
+        <div className="shell-card">
+          <h3 style={{ margin: 0 }}>Bodies &amp; Orbital Assets ({objs.length})</h3>
+          {objs.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>
+              Focus this system on the map to load its orbital bodies and telemetry.
+            </p>
+          ) : (
+            <table className="shell-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Type</th>
+                  <th>Radius</th>
+                  <th>Orbit SMA</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {objs.map((obj) => (
+                  <tr key={objectRefKey(obj.ref)}>
+                    <td>{obj.name}</td>
+                    <td>{obj.kind}</td>
+                    <td>{obj.radiusKm > 0 ? `${obj.radiusKm.toLocaleString(undefined, { maximumFractionDigits: 1 })} km` : '—'}</td>
+                    <td>
+                      {obj.orbit
+                        ? obj.orbit.semiMajorAxisKm >= KM_PER_AU * 0.1
+                          ? `${(obj.orbit.semiMajorAxisKm / KM_PER_AU).toFixed(3)} AU`
+                          : `${obj.orbit.semiMajorAxisKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km`
+                        : '—'}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '0.35rem' }}>
+                        <button type="button" className="nav-tree-focus" onClick={() => onFocusOnMap(obj.ref)}>
+                          Map
+                        </button>
+                        <button type="button" className="nav-tree-focus" onClick={() => onOpenTarget(obj.ref)}>
+                          Details
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // 2. Celestial Body Workspace (Legacy authored OR Seeded generated/authored)
+  if (target.kind === 'body') {
+    if (family === 'legacy') {
+      return (
+        <div className="shell-page">
+          {headerBar(
+            activeSystem?.objects.find((o) => o.localId === target.bodyId)?.name ?? target.bodyId,
+            'Celestial Body Workspace',
+          )}
+          <Suspense fallback={<div className="shell-card">Loading planetary workspace…</div>}>
+            <LegacyPlanetWorkspace bodyId={target.bodyId} />
+          </Suspense>
+        </div>
+      )
+    }
+
+    const sys = systems.find((s) => s.systemId === target.systemId) ?? {
+      systemId: target.systemId,
+      displayName: seededDefinition?.displayName ?? target.systemId,
+      sectorHint: target.sectorHint ?? { x: 0, y: 0, z: 0 },
+    }
+    const scopedBody = seededDefinition?.bodies.find((b) => b.localId === target.bodyId)
+    return (
+      <div className="shell-page">
+        {headerBar(scopedBody?.name ?? target.bodyId, 'Celestial Body Workspace')}
+        {scopedBody ? (
+          <>
+            <div className="shell-card">
+              <dl className="inspector-facts">
+                <div>
+                  <dt>Kind</dt>
+                  <dd>{scopedBody.kind}</dd>
+                </div>
+                <div>
+                  <dt>Environment</dt>
+                  <dd>{scopedBody.environmentClass ?? (scopedBody.isSurveyed ? 'Surveyed' : 'Unsurveyed')}</dd>
+                </div>
+                <div>
+                  <dt>Radius</dt>
+                  <dd>{scopedBody.radiusKm.toLocaleString(undefined, { maximumFractionDigits: 1 })} km</dd>
+                </div>
+                {scopedBody.massEarth != null && (
+                  <div>
+                    <dt>Mass</dt>
+                    <dd>{scopedBody.massEarth.toFixed(3)} M⊕</dd>
+                  </div>
+                )}
+                {scopedBody.equilibriumTemperatureK != null && (
+                  <div>
+                    <dt>Eq. Temp</dt>
+                    <dd>{scopedBody.equilibriumTemperatureK.toFixed(0)} K</dd>
+                  </div>
+                )}
+                {scopedBody.estimatedSurfaceTemperatureK != null && (
+                  <div>
+                    <dt>Surface Temp</dt>
+                    <dd>{scopedBody.estimatedSurfaceTemperatureK.toFixed(0)} K</dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+            {scopedBody.kind.toLowerCase() !== 'star' && (
+              <SeededBodyGeographyPanel
+                system={sys}
+                body={scopedBody}
+                instanceId={seededInstanceId}
+                mode={observerMode}
+                observerId={observerId}
+              />
+            )}
+          </>
+        ) : (
+          <div className="shell-card">
+            <p className="muted" style={{ margin: 0 }}>
+              Loading celestial body definition for {target.bodyId}…
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // 3. Spacecraft Workspace
+  if (target.kind === 'spacecraft') {
+    const obj = activeSystem?.objects.find((o) => o.localId === target.spacecraftId)
+    const legacyShip =
+      family === 'legacy' && legacy
+        ? legacy.snapshot.world.objects.find((o) => o.id === target.spacecraftId && o.kind === 'spacecraft')
+        : undefined
+    return (
+      <div className="shell-page">
+        {headerBar(obj?.name ?? target.spacecraftId, 'Spacecraft Workspace')}
+        {family === 'legacy' && legacy && legacyShip ? (
+          <div className="shell-card">
+            {legacy.plotting && (
+              <CoursePanel
+                inputs={legacy.plotting}
+                objects={legacy.snapshot.world.objects}
+                preview={legacy.preview}
+                routes={legacy.routes}
+                reachable={legacy.reachable}
+                selectedLabel={
+                  legacy.selectedRoute?.id === legacy.preview?.previewId ? legacy.selectedRoute?.label : undefined
+                }
+                onSelectRoute={legacy.onSelectRoute}
+                error={legacy.courseError}
+                loading={legacy.courseLoading}
+                disabled={legacy.disabled}
+                running={legacy.snapshot.running}
+                onChange={legacy.onPlottingChange}
+                onRecalculate={legacy.onRecalculate}
+                onCancel={() => legacy.onPlottingChange(null)}
+                onIssue={legacy.onCommitCourse}
+              />
+            )}
+            <SpacecraftInspector
+              ship={legacyShip}
+              snapshot={legacy.snapshot}
+              online={legacy.online}
+              pending={legacy.pending}
+              plotting={Boolean(legacy.plotting)}
+              onCommand={legacy.onCommand}
+              onPlot={(arrivalKind) => {
+                legacy.onSailPreview(null)
+                legacy.onPlottingChange({ shipId: legacyShip.id, destinationId: '', arrivalKind })
+              }}
+              sailPreview={legacy.sailPreview}
+              onSailPreview={legacy.onSailPreview}
+            />
+          </div>
+        ) : (
+          <div className="shell-card">
+            {obj ? (
+              <dl className="inspector-facts">
+                <div>
+                  <dt>System</dt>
+                  <dd>{activeSystem?.displayName ?? target.systemId ?? 'Interstellar'}</dd>
+                </div>
+                <div>
+                  <dt>Position X / Y / Z</dt>
+                  <dd>
+                    {obj.positionKm.x.toFixed(1)}, {obj.positionKm.y.toFixed(1)}, {obj.positionKm.z.toFixed(1)} km
+                  </dd>
+                </div>
+                {obj.velocityKmPerSecond && (
+                  <div>
+                    <dt>Velocity</dt>
+                    <dd>
+                      {Math.hypot(
+                        obj.velocityKmPerSecond.x,
+                        obj.velocityKmPerSecond.y,
+                        obj.velocityKmPerSecond.z,
+                      ).toFixed(3)}{' '}
+                      km/s
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>
+                Spacecraft telemetry is unavailable in the current scope.
+              </p>
+            )}
+            <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+              Seeded multi-system spacecraft navigation orders and refueling controls are scoped for a subsequent
+              gameplay milestone.
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  // 4. Installation Workspace
+  const inst =
+    target.kind === 'installation'
+      ? activeSystem?.objects.find((o) => o.localId === target.installationId)
+      : undefined
+  const parent = inst?.parentId ? activeSystem?.objects.find((o) => o.localId === inst.parentId) : undefined
+  return (
+    <div className="shell-page">
+      {headerBar(inst?.name ?? objectRefKey(target), 'Installation Workspace')}
+      <div className="shell-card">
+        <dl className="inspector-facts">
+          <div>
+            <dt>System</dt>
+            <dd>{activeSystem?.displayName ?? ('systemId' in target ? target.systemId : '—')}</dd>
+          </div>
+          <div>
+            <dt>Parent Body</dt>
+            <dd>{parent?.name ?? ('bodyId' in target ? (target.bodyId ?? 'Orbital') : '—')}</dd>
+          </div>
+          {inst && (
+            <>
+              <div>
+                <dt>Position X / Y / Z</dt>
+                <dd>
+                  {inst.positionKm.x.toFixed(1)}, {inst.positionKm.y.toFixed(1)}, {inst.positionKm.z.toFixed(1)} km
+                </dd>
+              </div>
+              {inst.orbit && (
+                <div>
+                  <dt>Orbit SMA</dt>
+                  <dd>{inst.orbit.semiMajorAxisKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km</dd>
+                </div>
+              )}
+            </>
+          )}
+        </dl>
+        {parent && (
+          <div>
+            <button type="button" className="shell-btn" onClick={() => onOpenTarget(parent.ref)}>
+              Inspect {parent.name}
+            </button>
+          </div>
+        )}
+        <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+          Facility production, docking queues, and population modules are not yet modeled in this milestone.
+        </p>
+      </div>
+    </div>
+  )
+}

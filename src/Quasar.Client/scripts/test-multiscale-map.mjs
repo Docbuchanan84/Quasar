@@ -44,6 +44,15 @@ import {
   resolveScaleBand,
 } from '../src/map-multiscale/scaleAndLod.ts'
 import { objectRefKey } from '../src/map-multiscale/types.ts'
+import {
+  applyTrackedAnchor,
+  createInitialCamera,
+  focusObjectCamera,
+  formatLocationAndScale,
+  panCamera2d,
+  zoomCameraAtPoint,
+} from '../src/map-multiscale/cameraActions.ts'
+import { buildRouteUrl, parseRouteUrl } from '../src/shell/routing.ts'
 
 test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
   const scenarios = [
@@ -462,4 +471,129 @@ test('measured workstation micro-benchmark: 2,500-system galactic frame + 100-bo
       `(${lastVisibleCount} in viewport -> ${lastClusterCount} clusters); ` +
       `100-body system LOD+float32 rebase: ${systemAvgMs.toFixed(4)} ms/frame (${lastShownBodies} visible).`,
   )
+})
+
+test('B2 camera actions separate Focus vs Track, release Track on pan, and zoom smoothly from galaxy to system', () => {
+  const solSystem = {
+    systemId: 'authored/sol',
+    displayName: 'Sol',
+    sectorHint: { x: 0, y: 0, z: 0 },
+    anchorParsecs: { x: 0, y: 0, z: 0 },
+    isAuthored: true,
+    isActive: true,
+    knowledgeLevel: 'surveyed',
+  }
+  const earthRef = { kind: 'body', systemId: 'authored/sol', bodyId: 'planet-earth', bodyKind: 'planet' }
+  const activeSystem = {
+    systemId: 'authored/sol',
+    displayName: 'Sol',
+    primaryBodyId: 'star-sun',
+    frame: createSolFrameBasis(),
+    objects: [
+      {
+        ref: { kind: 'body', systemId: 'authored/sol', bodyId: 'star-sun', bodyKind: 'star' },
+        localId: 'star-sun',
+        name: 'Sun',
+        kind: 'star',
+        parentId: null,
+        positionKm: { x: 0, y: 0, z: 0 },
+        velocityKmPerSecond: null,
+        radiusKm: 696_340,
+        orbit: null,
+      },
+      {
+        ref: earthRef,
+        localId: 'planet-earth',
+        name: 'Earth',
+        kind: 'planet',
+        parentId: 'star-sun',
+        positionKm: { x: KM_PER_AU, y: 0, z: 0 },
+        velocityKmPerSecond: { x: 0, y: 29.78, z: 0 },
+        radiusKm: 6_371,
+        orbit: null,
+      },
+    ],
+    belts: [],
+    courses: [],
+    elapsedTicks: '0',
+    advancing: false,
+    knowledgeLevel: 'surveyed',
+    isActive: true,
+  }
+
+  let cam = createInitialCamera({ lockToSingleSystem: false, viewportMinPx: 720 })
+  assert.equal(cam.anchor.kind, 'galactic')
+  assert.equal(formatLocationAndScale(cam, null, [solSystem], 720, 'ly').bandLabel, 'Galactic')
+
+  // Zoom continuously into Sol -> enters system frame automatically
+  cam = zoomCameraAtPoint(cam, 5e8, 640, 360, 1280, 720, [solSystem], activeSystem)
+  assert.equal(cam.anchor.kind, 'system')
+  assert.equal(cam.anchor.systemId, 'authored/sol')
+
+  // Focus is one-shot (trackedRef remains null)
+  cam = focusObjectCamera(cam, earthRef, [solSystem], activeSystem, 1280, 720, false)
+  assert.equal(cam.trackedRef, null)
+  assert.equal(cam.anchor.kind, 'system')
+  assert.equal(cam.anchor.offsetKm.x, KM_PER_AU)
+
+  // Track sets trackedRef and follows Earth when Earth moves
+  cam = focusObjectCamera(cam, earthRef, [solSystem], activeSystem, 1280, 720, true)
+  assert.deepEqual(cam.trackedRef, earthRef)
+  const movedSystem = {
+    ...activeSystem,
+    objects: [
+      activeSystem.objects[0],
+      { ...activeSystem.objects[1], positionKm: { x: KM_PER_AU + 1_000, y: 500, z: 0 } },
+    ],
+  }
+  cam = applyTrackedAnchor(cam, movedSystem)
+  assert.equal(cam.anchor.offsetKm.x, KM_PER_AU + 1_000)
+
+  // Panning releases Track cleanly
+  cam = panCamera2d(cam, 20, -10)
+  assert.equal(cam.trackedRef, null)
+})
+
+test('unified shell router preserves legacy deep links and round-trips slash-namespaced GlobalObjectRefs', () => {
+  assert.deepEqual(parseRouteUrl('/', ''), { view: 'menu' })
+  assert.deepEqual(parseRouteUrl('/', '?body=planet-geography-test'), {
+    view: 'legacy-body',
+    bodyId: 'planet-geography-test',
+  })
+  assert.deepEqual(parseRouteUrl('/', '?select=ship-pathfinder'), {
+    view: 'campaign-map',
+    family: 'legacy',
+    campaignId: 'active',
+    legacySelectId: 'ship-pathfinder',
+  })
+
+  const detailsRoute = {
+    view: 'campaign-details',
+    family: 'seeded',
+    campaignId: '11111111-2222-3333-4444-555555555555',
+    target: {
+      kind: 'body',
+      systemId: 'generated/abcdef0123456789',
+      bodyId: 'generated/planet-01',
+      bodyKind: 'planet',
+      sectorHint: { x: 2, y: -1, z: 3 },
+    },
+  }
+  const url = buildRouteUrl(detailsRoute)
+  const parsedUrl = new URL(url, 'http://127.0.0.1')
+  assert.deepEqual(parseRouteUrl(parsedUrl.pathname, parsedUrl.search), detailsRoute)
+
+  const engUrl = buildRouteUrl({
+    view: 'campaign-engineering',
+    family: 'legacy',
+    campaignId: 'abc',
+    tab: 'ships',
+  })
+  const parsedEng = new URL(engUrl, 'http://127.0.0.1')
+  assert.deepEqual(parseRouteUrl(parsedEng.pathname, parsedEng.search), {
+    view: 'campaign-engineering',
+    family: 'legacy',
+    campaignId: 'abc',
+    tab: 'ships',
+  })
 })
