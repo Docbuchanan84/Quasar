@@ -25,7 +25,14 @@ public static class QuasarHost
             sp.GetRequiredService<ILogger<PlanetarySurveyPacks>>().LogWarning("{Problem}", problem)));
         builder.Services.AddSingleton<PlanetaryGeographyWork>();
         builder.Services.AddResponseCompression();
-        builder.Services.AddSingleton<ICampaignStore>(new SqliteCampaignStore(paths.DataRoot, settings.Autosave.RecoveryCheckpoints));
+        var campaignStore = new SqliteCampaignStore(paths.DataRoot, settings.Autosave.RecoveryCheckpoints);
+        builder.Services.AddSingleton(campaignStore);
+        builder.Services.AddSingleton<ICampaignStore>(campaignStore);
+        var allowDevOmniscient = builder.Configuration.GetValue("Quasar:Universe:AllowDeveloperOmniscient", true);
+        builder.Services.AddSingleton(sp => new UniverseSession(
+            sp.GetRequiredService<SqliteCampaignStore>(),
+            sp.GetRequiredService<PlanetarySurveyPacks>(),
+            allowDevOmniscient));
         builder.Services.AddSingleton(sp => new LabSession(startWithWorld: false, clock: sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(sp => new CampaignLifecycle(sp.GetRequiredService<LabSession>(),
             sp.GetRequiredService<ICampaignStore>(), settings, sp.GetRequiredService<TimeProvider>(),
@@ -57,7 +64,9 @@ public static class QuasarHost
         app.Use(async (context, next) =>
         {
             if (context.Request.Path == "/" || context.Request.Path == "/index.html"
-                || context.Request.Path.StartsWithSegments("/torch-designer") || context.Request.Path.StartsWithSegments("/api"))
+                || context.Request.Path.StartsWithSegments("/torch-designer")
+                || context.Request.Path.StartsWithSegments("/galaxy-lab")
+                || context.Request.Path.StartsWithSegments("/api"))
             {
                 context.Response.Headers.CacheControl = "no-store";
             }
@@ -78,8 +87,9 @@ public static class QuasarHost
             catch (CampaignUnavailableException error) { await CampaignEndpoints.Unavailable(error).ExecuteAsync(context); }
         });
         app.UseWhen(context => HttpMethods.IsGet(context.Request.Method)
-            && context.Request.Path.StartsWithSegments("/api/lab/planets")
-            && context.Request.Path.Value?.Contains("/geography/", StringComparison.Ordinal) == true,
+            && (context.Request.Path.StartsWithSegments("/api/lab/planets")
+                || context.Request.Path.StartsWithSegments("/api/universe/system/geography"))
+            && context.Request.Path.Value?.Contains("/geography", StringComparison.Ordinal) == true,
             branch => branch.UseResponseCompression());
         app.UseDefaultFiles();
         app.UseStaticFiles();
@@ -193,6 +203,7 @@ public static class QuasarHost
         app.MapPlanetaryWorkspace();
         app.MapPlanetaryGeography();
         app.MapCampaignEndpoints();
+        app.MapUniverseEndpoints();
         app.MapArrivalNotificationEndpoints();
         app.MapTorchDesigner();
         return app;

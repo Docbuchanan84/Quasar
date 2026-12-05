@@ -1,5 +1,19 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 scoped universe API and visibility-aware geography
+
+- Added `UniverseSession` (`src/Quasar.Server/UniverseSession.cs`) and
+  `UniverseEndpoints` (`src/Quasar.Server/UniverseEndpoints.cs`), wired in
+  `src/Quasar.Server/Program.cs` under `/api/universe` alongside legacy Sol
+  `/api/lab` and `/api/campaigns` routes.
+- Kept read/inspection scope strictly separate from physical context activation,
+  enforced bounded galaxy paging, implemented server-side minimal civilization
+  visibility projection vs. header- and policy-authorized developer omniscient
+  access (`X-Quasar-Developer-View: 1`), authority-aware geography tile cache
+  keys, and stale/cross-scope command protection.
+- Added `UniverseApiTests` and [scoped universe API](SCOPED_UNIVERSE_API.md)
+  for [Phase J1 issue #83](https://github.com/Docbuchanan84/Quasar/issues/83).
+
 ## 2026-12-04 — Universe Generation 0.1 seeded campaign persistence and bounded materialization
 
 - Upgraded `MultiSystemCampaign` with dynamic `ActivateContext` /
