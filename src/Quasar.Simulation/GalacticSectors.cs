@@ -74,7 +74,13 @@ public static class UniversePresets
         long generationEpochTicks = 0, ImmutableArray<GenerationStagePin> additionalStages = default)
     {
         var stages = ImmutableArray.CreateBuilder<GenerationStagePin>();
-        stages.Add(new(GalacticSectorRegistry.StageName, GalacticSectorRegistry.StageVersion, []));
+        var extraNames = additionalStages.IsDefaultOrEmpty
+            ? []
+            : additionalStages.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        if (!extraNames.Contains(GalacticSectorRegistry.StageName))
+            stages.Add(new(GalacticSectorRegistry.StageName, GalacticSectorRegistry.StageVersion, []));
+        if (!extraNames.Contains(StellarGenerator.StageName))
+            stages.Add(new(StellarGenerator.StageName, StellarGenerator.StageVersion, []));
         if (!additionalStages.IsDefaultOrEmpty)
             stages.AddRange(additionalStages);
         return new(seed, region ?? Local100LightYears, generationEpochTicks, UniverseManifest.CurrentIdentityVersion, stages.ToImmutable());
