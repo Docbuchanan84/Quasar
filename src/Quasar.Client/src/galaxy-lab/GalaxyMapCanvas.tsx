@@ -82,8 +82,11 @@ export default function GalaxyMapCanvas({
                 }
               }}
             >
-              {system.isActive && <circle cx={px} cy={py} r={r + 4.5} className="galaxy-active-ring" />}
-              {selected && <circle cx={px} cy={py} r={r + 8} className="galaxy-selected-ring" />}
+              {(system.wetWorldCount ?? 0) > 0 && (
+                <circle cx={px} cy={py} r={r + 2.6} className="galaxy-wet-ring" />
+              )}
+              {system.isActive && <circle cx={px} cy={py} r={r + 5} className="galaxy-active-ring" />}
+              {selected && <circle cx={px} cy={py} r={r + 8.5} className="galaxy-selected-ring" />}
               <circle
                 cx={px}
                 cy={py}

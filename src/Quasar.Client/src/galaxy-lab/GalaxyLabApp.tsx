@@ -14,6 +14,8 @@ import type { TerrainStyle } from '../planets/terrainTiles'
 import GalaxyMapCanvas from './GalaxyMapCanvas'
 import {
   buildScopedGeographyEndpoint,
+  filterVisibleSystems,
+  formatSystemGlance,
   mapScopedSystemToLabObjects,
   universeApi,
   UniverseApiError,
@@ -22,6 +24,7 @@ import {
   type ScopedSystemDefinition,
   type ScopedSystemSnapshot,
   type StoredCampaignSummary,
+  type SystemListFilter,
   type UniverseMode,
   type UniversePreset,
   type UniverseStatus,
@@ -194,6 +197,7 @@ export default function GalaxyLabApp() {
   const [saveLabel, setSaveLabel] = useState('Checkpoint')
 
   const [systems, setSystems] = useState<GalaxySystemSummary[]>([])
+  const [systemFilter, setSystemFilter] = useState<SystemListFilter>('all')
   const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [selectedSystem, setSelectedSystem] = useState<GalaxySystemSummary | null>(null)
   const [definition, setDefinition] = useState<ScopedSystemDefinition | null>(null)
@@ -254,7 +258,7 @@ export default function GalaxyLabApp() {
       const controller = new AbortController()
       try {
         const radius = Math.min(250, Math.max(10, (generationRadiusParsecs ?? 35) + 5))
-        const page = await universeApi.queryGalaxy(mode, observerId, radius, 100, cursor, controller.signal)
+        const page = await universeApi.queryGalaxy(mode, observerId, radius, 50, cursor, controller.signal, true)
         if (reqId !== galaxyRequestRef.current) return
         setSystems((prev) => (append ? [...prev, ...page.items] : page.items))
         setNextCursor(page.nextCursor)
@@ -277,7 +281,7 @@ export default function GalaxyLabApp() {
     const reqId = ++galaxyRequestRef.current
     const controller = new AbortController()
     const radius = Math.min(250, Math.max(10, generationRadius + 5))
-    void universeApi.queryGalaxy(mode, observerId, radius, 100, null, controller.signal).then(
+    void universeApi.queryGalaxy(mode, observerId, radius, 50, null, controller.signal, true).then(
       (page) => {
         if (controller.signal.aborted || reqId !== galaxyRequestRef.current) return
         setSystems(page.items)
@@ -435,6 +439,23 @@ export default function GalaxyLabApp() {
       setBusy(false)
     }
   }
+
+  const filteredSystems = useMemo(
+    () => filterVisibleSystems(systems, systemFilter),
+    [systems, systemFilter],
+  )
+  const wetSystemCount = useMemo(
+    () => systems.filter((s) => (s.wetWorldCount ?? 0) > 0).length,
+    [systems],
+  )
+  const planetSystemCount = useMemo(
+    () => systems.filter((s) => (s.planetCount ?? 0) > 0).length,
+    [systems],
+  )
+  const activeSystemCount = useMemo(
+    () => systems.filter((s) => s.isActive).length,
+    [systems],
+  )
 
   const systemObjects = useMemo(
     () => mapScopedSystemToLabObjects(definition, snapshot),
@@ -618,35 +639,95 @@ export default function GalaxyLabApp() {
 
           {status?.hasCampaign && (
             <div className="galaxy-card">
-              <h3>Visible Systems ({systems.length})</h3>
+              <h3>
+                Visible Systems ({filteredSystems.length}
+                {systemFilter !== 'all' ? ` / ${systems.length}` : ''})
+              </h3>
+              <div className="galaxy-filter-chips" role="group" aria-label="Filter visible systems">
+                <button
+                  type="button"
+                  className={`galaxy-chip ${systemFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setSystemFilter('all')}
+                >
+                  All ({systems.length})
+                </button>
+                <button
+                  type="button"
+                  className={`galaxy-chip ${systemFilter === 'wet' ? 'active' : ''}`}
+                  onClick={() => setSystemFilter('wet')}
+                >
+                  Wet worlds ({wetSystemCount})
+                </button>
+                <button
+                  type="button"
+                  className={`galaxy-chip ${systemFilter === 'planets' ? 'active' : ''}`}
+                  onClick={() => setSystemFilter('planets')}
+                >
+                  Has planets ({planetSystemCount})
+                </button>
+                <button
+                  type="button"
+                  className={`galaxy-chip ${systemFilter === 'active' ? 'active' : ''}`}
+                  onClick={() => setSystemFilter('active')}
+                >
+                  Active ({activeSystemCount})
+                </button>
+              </div>
               <ul className="galaxy-list">
-                {systems.map((sys) => (
-                  <li key={sys.systemId}>
-                    <button
-                      type="button"
-                      className={`galaxy-list-item ${selectedSystem?.systemId === sys.systemId ? 'selected' : ''}`}
-                      onClick={() => {
-                        setSelectedSystem(sys)
-                        setSelectedBody(null)
-                        setTab('system')
-                      }}
-                    >
-                      <span>
-                        {sys.displayName}
-                        <br />
-                        <span className="muted">
-                          ({sys.xParsecs.toFixed(1)}, {sys.yParsecs.toFixed(1)}, {sys.zParsecs.toFixed(1)}) pc
-                        </span>
-                      </span>
-                      <span className="galaxy-badges">
-                        {sys.isActive && <span className="badge active-sim">active</span>}
-                        <span className={`badge ${sys.knowledgeLevel === 'omniscient' ? 'omni' : ''}`}>
-                          {sys.knowledgeLevel}
-                        </span>
-                      </span>
-                    </button>
+                {filteredSystems.map((sys) => {
+                  const distanceLy =
+                    sys.distanceLightYears ??
+                    Math.hypot(sys.xParsecs, sys.yParsecs, sys.zParsecs) * 3.261563777
+                  return (
+                    <li key={sys.systemId}>
+                      <button
+                        type="button"
+                        className={`galaxy-list-item galaxy-system-row ${selectedSystem?.systemId === sys.systemId ? 'selected' : ''}`}
+                        onClick={() => {
+                          setSelectedSystem(sys)
+                          setSelectedBody(null)
+                          setTab('system')
+                        }}
+                      >
+                        <div className="galaxy-system-row-top">
+                          <span className="galaxy-system-title">
+                            <span>{sys.displayName}</span>
+                            {sys.spectralClass && <span className="badge spectral">{sys.spectralClass}</span>}
+                            <span className="muted">{distanceLy.toFixed(1)} ly</span>
+                          </span>
+                          <span className="galaxy-badges">
+                            {sys.isActive && <span className="badge active-sim">active</span>}
+                            <span className={`badge ${sys.knowledgeLevel === 'omniscient' ? 'omni' : ''}`}>
+                              {sys.knowledgeLevel}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="galaxy-system-row-meta">
+                          <span className="muted">{formatSystemGlance(sys)}</span>
+                          <span className="galaxy-badges">
+                            {(sys.wetWorldCount ?? 0) > 0 && (
+                              <span className="badge wet">{sys.wetWorldCount} wet</span>
+                            )}
+                            {(sys.rockyWorldCount ?? 0) > 0 && (
+                              <span className="badge rocky">{sys.rockyWorldCount} rocky</span>
+                            )}
+                            {(sys.frozenWorldCount ?? 0) > 0 && (
+                              <span className="badge frozen">{sys.frozenWorldCount} frozen</span>
+                            )}
+                            {(sys.giantWorldCount ?? 0) > 0 && (
+                              <span className="badge giant">{sys.giantWorldCount} giant</span>
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  )
+                })}
+                {filteredSystems.length === 0 && (
+                  <li className="muted" style={{ padding: '0.5rem 0.25rem' }}>
+                    No systems in the loaded page match this filter.
                   </li>
-                ))}
+                )}
               </ul>
               {nextCursor && (
                 <button
@@ -678,7 +759,7 @@ export default function GalaxyLabApp() {
             <div className="galaxy-card">
               <h2>Galaxy Region Overview</h2>
               <GalaxyMapCanvas
-                systems={systems}
+                systems={filteredSystems}
                 selectedSystemId={selectedSystem?.systemId ?? null}
                 radiusParsecs={status.generationRadiusParsecs ?? 20}
                 onSelect={(sys) => {
