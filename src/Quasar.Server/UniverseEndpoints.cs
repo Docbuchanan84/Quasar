@@ -1,0 +1,257 @@
+using Quasar.Server.Persistence;
+using Quasar.Simulation;
+
+namespace Quasar.Server;
+
+internal static class UniverseEndpoints
+{
+    public const string DeveloperViewHeader = "X-Quasar-Developer-View";
+
+    internal static void MapUniverseEndpoints(this WebApplication app)
+    {
+        var api = app.MapGroup("/api/universe");
+
+        api.MapGet("/status", (UniverseSession session) => Results.Ok(session.Status()));
+        api.MapGet("/presets", () => Results.Ok(UniverseSession.Presets));
+        api.MapGet("/campaigns", (UniverseSession session) => Results.Ok(session.ListSeededCampaigns()));
+
+        api.MapPost("/campaigns/new", (CreateSeededRequest request, UniverseSession session) =>
+            Handle(() => Results.Json(
+                session.CreateCampaign(request.DisplayName, request.SeedHex, request.PresetId, request.ActivateSol ?? true),
+                statusCode: StatusCodes.Status201Created)));
+
+        api.MapPost("/campaigns/save", (SaveSeededRequest request, UniverseSession session) =>
+            Handle(() => Results.Json(
+                session.SaveNamed(request.Version, request.Label),
+                statusCode: StatusCodes.Status201Created)));
+
+        api.MapPost("/campaigns/load", (LoadSeededRequest request, UniverseSession session) =>
+            Handle(() => Results.Ok(session.LoadCampaign(request.Version, request.CampaignId))));
+
+        api.MapGet("/galaxy", (string? mode, string? observerId, double? centerX, double? centerY, double? centerZ,
+            double? radiusParsecs, int? limit, string? cursor, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.QueryGalaxy(observer, centerX ?? 0, centerY ?? 0, centerZ ?? 0,
+                    radiusParsecs ?? 100.0, limit ?? 100, cursor));
+            }));
+
+        api.MapGet("/system/definition", (string systemId, string? mode, string? observerId,
+            int? sectorX, int? sectorY, int? sectorZ, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var hint = SectorHint(sectorX, sectorY, sectorZ);
+                return Results.Ok(session.GetSystemDefinition(observer, systemId, hint));
+            }));
+
+        api.MapGet("/system/snapshot", (string systemId, string? mode, string? observerId,
+            int? sectorX, int? sectorY, int? sectorZ, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var hint = SectorHint(sectorX, sectorY, sectorZ);
+                return Results.Ok(session.GetSystemSnapshot(observer, systemId, hint));
+            }));
+
+        api.MapGet("/system/geography", (string systemId, string bodyId,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var (_, _, world) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
+                return Results.Ok(world.Describe());
+            }));
+
+        api.MapGet("/system/geography/point", (string systemId, string bodyId,
+            double latitudeDegrees, double longitudeDegrees, double? heightKm, double? depthKm, string? version,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session, PlanetaryGeographyWork work, CancellationToken cancellationToken) =>
+            HandleAsync(async () =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var (instanceId, _, world) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
+                var definition = world.Describe();
+                RequireVersion(version, definition);
+                var point = PlanetaryCoordinates.Normalize(new GeodeticPosition(
+                    double.DegreesToRadians(latitudeDegrees),
+                    double.DegreesToRadians(longitudeDegrees % 360.0),
+                    heightKm ?? 0.0));
+                var canonical = await work.Service.QueryPointAsync(world, point, depthKm ?? 5.0, cancellationToken);
+                var sample = canonical.Sample;
+                return Results.Ok(new
+                {
+                    systemId,
+                    bodyId,
+                    definition.Version,
+                    instanceId,
+                    LatitudeDegrees = double.RadiansToDegrees(point.LatitudeRadians),
+                    LongitudeDegrees = double.RadiansToDegrees(point.LongitudeRadians),
+                    point.HeightKm,
+                    sample.Surface.NamedElevationKm,
+                    sample.Surface.EllipsoidHeightKm,
+                    sample.ClearanceKm,
+                    sample.DepthBelowGroundKm,
+                    sample.ClearanceAboveBedKm,
+                    sample.ClearanceAboveLiquidKm,
+                    sample.SlopeDegrees,
+                    sample.SlopeSpacingKm,
+                    definition.VerticalDatum,
+                    definition.Source,
+                    sample.Surface.Evidence,
+                    definition.EffectiveResolutionKm,
+                    canonical.VerticalUncertaintyMetres,
+                    sample.Water,
+                    sample.Geology,
+                    sample.Atmosphere,
+                    canonical.NearbyRiverName,
+                });
+            }));
+
+        api.MapGet("/system/geography/tiles/{level:int}/{x:int}/{y:int}",
+            (string systemId, string bodyId, int level, int x, int y, string? version,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session, PlanetaryGeographyWork work, CancellationToken cancellationToken) =>
+            HandleAsync(async () =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var (_, scopeKey, world) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
+                var definition = world.Describe();
+                RequireVersion(version, definition);
+                if (!definition.HasTerrain)
+                    return Results.NotFound(new { error = definition.Status });
+                if (level < 0 || level > definition.MaxTileLevel || x < 0 || x >= (2 << level) || y < 0 || y >= (1 << level))
+                    return Results.BadRequest(new { error = "Invalid visible tile address." });
+                var tile = await work.GetTile(world, definition, level, x, y, cancellationToken, scopeKey);
+                if (version is not null && tile.HeightsMetres.Any(height => height.HasValue))
+                    context.Response.Headers.CacheControl = "private, max-age=300";
+                return Results.Ok(tile);
+            }));
+
+        api.MapPost("/clock/advance", (AdvanceUniverseRequest request, UniverseSession session) =>
+            Handle(() =>
+            {
+                var (status, advance) = session.AdvanceClock(request.Version, request.DeltaSeconds);
+                return Results.Ok(new { status, advance });
+            }));
+
+        api.MapPost("/system/activate", (ActivateSystemRequest request, UniverseSession session) =>
+            Handle(() =>
+            {
+                if (string.IsNullOrWhiteSpace(request.SystemId))
+                    throw new ArgumentException("systemId is required.");
+                if (!string.IsNullOrWhiteSpace(request.TargetScopeSystemId)
+                    && !string.Equals(request.TargetScopeSystemId, request.SystemId, StringComparison.Ordinal))
+                    throw new ArgumentException("Command target scope does not match systemId.");
+                return Results.Ok(session.ActivateSystem(request.Version, request.SystemId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.IncludeScoutShip ?? true));
+            }));
+
+        api.MapPost("/system/deactivate", (DeactivateSystemRequest request, UniverseSession session) =>
+            Handle(() =>
+            {
+                if (string.IsNullOrWhiteSpace(request.SystemId))
+                    throw new ArgumentException("systemId is required.");
+                return Results.Ok(session.DeactivateSystem(request.Version, request.SystemId));
+            }));
+
+        api.MapPost("/knowledge/survey", (RecordSurveyRequest request, UniverseSession session) =>
+            Handle(() =>
+            {
+                var level = ParseLevel(request.Level);
+                return Results.Ok(session.RecordSurvey(request.Version, request.ObserverId ?? "civ-sol",
+                    request.SystemId, level, request.LocalBodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
+    }
+
+    private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
+    {
+        var header = context.Request.Headers[DeveloperViewHeader].ToString();
+        var hasDeveloperHeader = string.Equals(header, "1", StringComparison.Ordinal)
+            || string.Equals(header, "true", StringComparison.OrdinalIgnoreCase);
+        return session.AuthorizeObserver(mode, observerId, hasDeveloperHeader);
+    }
+
+    private static SectorAddress? SectorHint(int? x, int? y, int? z) =>
+        x.HasValue && y.HasValue && z.HasValue ? new SectorAddress(x.Value, y.Value, z.Value) : null;
+
+    private static SystemKnowledgeLevel ParseLevel(string? text) =>
+        (text?.Trim().ToLowerInvariant()) switch
+        {
+            "detected" => SystemKnowledgeLevel.Detected,
+            "visited" => SystemKnowledgeLevel.Visited,
+            "surveyed" => SystemKnowledgeLevel.Surveyed,
+            _ => throw new ArgumentException("Survey level must be 'detected', 'visited', or 'surveyed'.")
+        };
+
+    private static void RequireVersion(string? expected, GeographyDescription definition)
+    {
+        if (expected is not null && expected != definition.Version)
+            throw new InvalidOperationException("The planetary geography changed. Refresh the world definition.");
+    }
+
+    private static IResult Handle(Func<IResult> operation)
+    {
+        try { return operation(); }
+        catch (UniverseForbiddenException error) { return Results.Json(new { code = "forbidden", error = error.Message }, statusCode: StatusCodes.Status403Forbidden); }
+        catch (CampaignUnavailableException error) { return CampaignEndpoints.Unavailable(error); }
+        catch (KeyNotFoundException error) { return Results.NotFound(new { code = "not_found", error = error.Message }); }
+        catch (CheckpointConflictException error) { return Results.Conflict(new { code = "checkpoint_conflict", error = error.Message }); }
+        catch (InvalidOperationException error) { return Results.Conflict(new { code = "conflict", error = error.Message }); }
+        catch (InvalidDataException error) { return Results.Json(new { code = "invalid_data", error = error.Message }, statusCode: StatusCodes.Status422UnprocessableEntity); }
+        catch (Exception error) when (error is ArgumentException or ArithmeticException or FormatException)
+        { return Results.BadRequest(new { code = "invalid_request", error = error.Message }); }
+    }
+
+    private static async Task<IResult> HandleAsync(Func<Task<IResult>> operation)
+    {
+        try { return await operation(); }
+        catch (UniverseForbiddenException error) { return Results.Json(new { code = "forbidden", error = error.Message }, statusCode: StatusCodes.Status403Forbidden); }
+        catch (CampaignUnavailableException error) { return CampaignEndpoints.Unavailable(error); }
+        catch (KeyNotFoundException error) { return Results.NotFound(new { code = "not_found", error = error.Message }); }
+        catch (Exception error) when (error is GeographyBusyException or PlanetaryLocalGeographyBusyException)
+        { return Results.Json(new { code = "busy", error = error.Message }, statusCode: StatusCodes.Status429TooManyRequests); }
+        catch (InvalidOperationException error) { return Results.Conflict(new { code = "conflict", error = error.Message }); }
+        catch (InvalidDataException error) { return Results.Json(new { code = "invalid_data", error = error.Message }, statusCode: StatusCodes.Status422UnprocessableEntity); }
+        catch (Exception error) when (error is ArgumentException or ArithmeticException or FormatException)
+        { return Results.BadRequest(new { code = "invalid_request", error = error.Message }); }
+    }
+
+    private sealed record CreateSeededRequest(string DisplayName, string? SeedHex = null, string? PresetId = null, bool? ActivateSol = true);
+
+    private sealed record SaveSeededRequest(string InstanceId, long Revision, string Label)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record LoadSeededRequest(string InstanceId, long Revision, Guid CampaignId)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record AdvanceUniverseRequest(string InstanceId, long Revision, long DeltaSeconds)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record ActivateSystemRequest(string InstanceId, long Revision, string? SystemId = null,
+        string? TargetScopeSystemId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null,
+        bool? IncludeScoutShip = true)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record DeactivateSystemRequest(string InstanceId, long Revision, string? SystemId = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RecordSurveyRequest(string InstanceId, long Revision, string SystemId, string Level,
+        string? ObserverId = null, string? LocalBodyId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+}
