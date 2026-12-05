@@ -240,9 +240,12 @@
   cursor: not-allowed;
 }
 
-/* Active Map 3-pane workspace */
-.map-workbench {
+/* Active Map 3-pane workspace — override global index.css `main { max-width; margin: auto; padding }` */
+main.map-workbench {
   flex: 1;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   display: grid;
   grid-template-columns: 270px minmax(0, 1fr) 330px;
   gap: 0.65rem;
@@ -552,16 +555,25 @@
     grid-template-columns: 1fr;
   }
 
-  .map-workbench {
-    grid-template-columns: 1fr;
+  main.map-workbench {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    grid-template-columns: minmax(0, 1fr);
     min-height: auto;
-    padding: 0.45rem;
-    padding-bottom: calc(3.8rem + env(safe-area-inset-bottom, 0));
+    padding: 0.25rem;
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0));
+    gap: 0.45rem;
   }
 
   .workbench-map-col {
     order: 1;
-    min-height: 54dvh;
+    width: 100%;
+    min-height: 58dvh;
+  }
+
+  .workbench-pane {
+    width: 100%;
   }
 
   .workbench-pane.navigator-pane {
@@ -574,6 +586,7 @@
 
   .mobile-drawer-bar {
     display: flex;
+    width: 100%;
     gap: 0.4rem;
     order: 2;
   }

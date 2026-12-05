@@ -131,11 +131,12 @@ export default function UnifiedGameApp() {
   const [plotting, setPlotting] = useState<PlotInputs | null>(null)
   const [sailDraft, setSailDraft] = useState<SailPreview | null>(null)
   const [selectedRoute, setSelectedRoute] = useState<{ id: string; label: string } | null>(null)
+  const activeFamilyRef = useRef<CampaignFamily | null>(null)
 
   const onLegacyInstanceChange = useCallback((next: Snapshot | null) => {
     setPlotting(null)
     setSailDraft(null)
-    if (next) {
+    if (next && activeFamilyRef.current === 'legacy') {
       const meta = legacySystemMeta(next)
       const defaultObj =
         next.world.objects.find((o) => o.kind === 'spacecraft') ?? next.world.objects[0]
@@ -236,6 +237,10 @@ export default function UnifiedGameApp() {
       : route.view === 'campaign-engineering' || route.view === 'tools'
         ? route.family
         : null
+
+  useEffect(() => {
+    activeFamilyRef.current = activeFamily
+  }, [activeFamily])
 
   const activeCampaignId: string | null =
     route.view === 'campaign-map' || route.view === 'campaign-details' || route.view === 'campaign-events'
@@ -726,6 +731,7 @@ export default function UnifiedGameApp() {
   const handleLoadCampaign = async (family: CampaignFamily, campaignId: string) => {
     setBusy(true)
     setBannerError(null)
+    setSelectedRef(null)
     try {
       if (family === 'seeded') {
         if (shellState?.seeded.hasCampaign && shellState.seeded.campaign?.id === campaignId) {

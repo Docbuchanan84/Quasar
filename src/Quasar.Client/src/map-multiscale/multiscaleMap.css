@@ -89,30 +89,30 @@
   background: rgba(9, 19, 28, 0.88);
 }
 
-.ms-segmented button {
+.multiscale-map-shell .ms-segmented button {
   border: 0;
   background: transparent;
   color: #9cb6ca;
-  padding: 0.34rem 0.65rem;
+  padding: 0.28rem 0.6rem;
   font-size: 0.78rem;
   cursor: pointer;
-  min-height: 32px;
+  min-height: 34px;
 }
 
-.ms-segmented button.active {
+.multiscale-map-shell .ms-segmented button.active {
   background: #1c4461;
   color: #f0f7fc;
 }
 
-.ms-btn {
+.multiscale-map-shell .ms-btn {
   border: 1px solid #29455c;
   border-radius: 4px;
   background: rgba(9, 19, 28, 0.88);
   color: #d5e4ef;
-  padding: 0.34rem 0.65rem;
+  padding: 0.28rem 0.6rem;
   font-size: 0.78rem;
   cursor: pointer;
-  min-height: 32px;
+  min-height: 34px;
 }
 
 .ms-btn:hover:not(:disabled) {
