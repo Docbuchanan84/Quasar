@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 canonical local geography and bounded view tiles
+
+- Added `PlanetaryLocalGeographyService`, `CanonicalPointGeography`,
+  `CanonicalGeographyTile`, `PlanetaryLocalGeographyOptions`,
+  `PlanetaryLocalGeographyStats`, and `PlanetaryLocalGeographyBusyException` in
+  `src/Quasar.Simulation/PlanetaryLocalGeography.cs` to unify headless local
+  geography point queries and bounded view-tile generation under an explicit
+  byte-budgeted LRU cache, single-flight miss coalescing, and bounded
+  worker/queue admission.
+- Refactored `PlanetaryGeographyWork` in
+  `src/Quasar.Server/PlanetaryGeographyEndpoints.cs` to delegate tile sampling
+  and bounded queueing to `PlanetaryLocalGeographyService` while preserving
+  existing HTTP contracts and surfacing tile provenance (`worldVersion`,
+  `source`, `verticalDatum`, `tileSpacingKm`).
+- Added `PlanetaryLocalGeographyTests`, 2D/3D tile-coordinate consistency test
+  in `src/Quasar.Client/scripts/map-coordinates.test.mjs`, and
+  [planetary local geography](PLANETARY_LOCAL_GEOGRAPHY.md) for
+  [Phase H2 issue #81](https://github.com/Docbuchanan84/Quasar/issues/81).
+
 ## 2026-12-04 — Universe Generation 0.1 planetary environment backbones
 
 - Added `PlanetaryBackbone`, `PlanetaryBackboneBuilder`,

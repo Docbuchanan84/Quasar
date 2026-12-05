@@ -11,6 +11,10 @@ export type TerrainTile = TileAddress & {
   riverLines?: number[][][] | null
   geologyUnits?: (string | null)[] | null
   resourceMaterials?: (string | null)[] | null
+  worldVersion?: string | null
+  source?: string | null
+  verticalDatum?: string | null
+  tileSpacingKm?: number | null
 }
 
 export type TerrainBounds = { west: number; east: number; north: number; south: number }
