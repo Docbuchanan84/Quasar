@@ -1,5 +1,22 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 bounded main-sequence stellar descriptors
+
+- Added `StellarGenerator`, `StellarDescriptor`, `SpectralClassLetter`, and
+  `StellarPopulationSummary` in `src/Quasar.Simulation/StellarDescriptors.cs`
+  for stage `stellar-descriptors` v1, and included the stage pin in
+  `UniversePresets.CreateManifest`.
+- Implemented a bounded two-segment Kroupa IMF (`0.08–2.50` solar masses)
+  truncated by main-sequence lifetime at the system's regional age, continuous
+  piecewise mass–luminosity and mass–radius relations with bounded metallicity
+  shifts, exact IAU Stefan–Boltzmann closure, and `A0V`–`M9V` classification
+  while preserving exact authored Sol constants.
+- Added `StellarDescriptorTests` covering Sol parity, Stefan–Boltzmann closure,
+  breakpoint monotonicity, age-survival conditioning, M-dwarf-dominated
+  population statistics, and stage-pin validation. See
+  [stellar descriptors](STELLAR_DESCRIPTORS.md) and
+  [Phase F2 issue](https://github.com/Docbuchanan84/Quasar/issues/77).
+
 ## 2026-12-04 — Universe Generation 0.1 bounded 3D sectors and system summaries
 
 - Added `GalacticSectorRegistry`, `SystemSummary`, `GalacticBounds`,
