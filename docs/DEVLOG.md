@@ -1,5 +1,35 @@
 # Development log
 
+## 2026-12-05 — Unified Game Interface 0.1 complete implementation (Issue #105)
+
+- Completed and merged Wave 1 ([PR #106](https://github.com/Docbuchanan84/Quasar/pull/106)
+  A1 audit, [PR #107](https://github.com/Docbuchanan84/Quasar/pull/107) A2 multiscale
+  feasibility & proof suite, [PR #108](https://github.com/Docbuchanan84/Quasar/pull/108)
+  A3 reconciled contract) and minimal host adapters H1–H5
+  ([PR #109](https://github.com/Docbuchanan84/Quasar/pull/109)).
+- Implemented the unified multiscale 2D (PixiJS) and 3D (Babylon.js) map engine
+  (`src/Quasar.Client/src/map-multiscale/`): floating-origin `float64` coordinates,
+  `2^k` 3D scale bands (`camera.radius ∈ [16, 256]`), `float64` 2D polyline clipping,
+  `2.5×` Galactic ↔ System hysteresis, true-scale planet discs/spheres, `O(N)`
+  spatial-grid overlap clustering (`1.40 ms/frame` for 2,500 systems), adaptive
+  `pc/ly/AU/km/m` scale bar, and shared 2D/3D screen-space picking.
+- Implemented the unified game shell (`src/Quasar.Client/src/shell/`),
+  contextual object workspaces (`src/Quasar.Client/src/workspaces/`), and
+  Engineering (`src/Quasar.Client/src/engineering/`): Main Menu with active-first
+  Continue across both save families, Return-to-Menu pause/leave-running prompt,
+  lazy searchable hierarchical navigator, universal inspector with preserved real
+  legacy spacecraft/course/sail controls, consolidated authored/generated planet
+  workspaces with detached desktop window support, embedded Fusion Torch Designer,
+  Event History, and separated Developer Tools (`/tools`) with authority-switch
+  cache purge.
+- Verified locally with `scripts/Verify.ps1` (449 .NET Release tests, 45 client
+  tests across maps/coordinates/multiscale/inspector/galaxy, `oxlint` 0 warnings,
+  `dotnet format`, renderer loading/bundling, and Vite production build).
+- Physical **iPhone 17 Pro Safari** testing (portrait/landscape touch, 2D/3D
+  multiscale zoom, inspector reveal, and live preview deployment) remains an
+  explicit owner acceptance step; live host port `5080` and existing saves were
+  not modified.
+
 ## 2026-12-05 — Unified Game Interface 0.1 A1 audit
 
 - Audited the existing system, galaxy, planetary and engineering routes and

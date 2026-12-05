@@ -33,13 +33,24 @@ recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 
 ## Unified Game Interface 0.1
 
-[Issue #105](https://github.com/Docbuchanan84/Quasar/issues/105) tracks the
-owner-approved map-first interface milestone. The [A1 audit and shell
-proposal](UNIFIED_GAME_INTERFACE_A1.md) covers current capabilities and the
-proposed routing, selection and inspector behavior. Combine A1 with the A2
-multiscale feasibility work for owner review at A3. Merge the reviewed
-contract before beginning Wave 2 implementation. The Universe Generation 0.1
-physical-iPhone check remains a separate acceptance gate.
+[Issue #105](https://github.com/Docbuchanan84/Quasar/issues/105) consolidates
+System Lab, Galaxy Lab, planetary workspaces, and Engineering into one
+map-first game interface under the [A3 joint contract](UNIFIED_GAME_INTERFACE_CONTRACT.md):
+
+- **Wave 1 (A1–A3, PRs #106–#108):** Audited baseline surfaces, proved
+  floating-origin + power-of-two scale-band precision (`1 cm/px` to `0.97 pc/px`),
+  and merged the reconciled shell/map/identity contract.
+- **Wave 2–3 (H1–H5 PR #109 + Unified UI PR):** Implemented host foreground &
+  scoped AABB/nearest/frame/event adapters, the unified 2D/3D multiscale map
+  engine (`src/map-multiscale/`), Main Menu with active-first Continue across
+  legacy and seeded families, hierarchical object navigator, universal inspector
+  (preserving real ship/course/sail controls), contextual object workspaces
+  (consolidating authored and generated planetary views + detached desktop tabs),
+  Engineering (Component Designer with embedded Fusion Torch Designer + Ship
+  Designer), Event History, and separated Developer Tools (`/tools`).
+- **Owner acceptance pending:** Desktop + physical **iPhone 17 Pro Safari**
+  portrait/landscape touch & WebGL validation (alongside the separate #69
+  physical-device gate) before deploying to the live private host or closing #105.
 
 ## Universe Generation 0.1
 

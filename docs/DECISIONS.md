@@ -1,13 +1,33 @@
 # Quasar decision record
 
-## Proposed — Unified Game Interface 0.1 shell contract (2026-12-05)
+## Approved — Unified Game Interface 0.1 shell, multiscale map, and host adapters (2026-12-05)
 
-The approved direction in [issue #105](https://github.com/Docbuchanan84/Quasar/issues/105)
-calls for one map-first interface. The [A1 proposal](UNIFIED_GAME_INTERFACE_A1.md)
-describes an application shell, scoped campaign and object references, separate
-selection and camera actions, and continued support for both save families.
-Route encoding, host resume selection, observer-safe projection and the map
-boundary are open for joint A3 owner review with the A2 feasibility evidence.
+**Status: Approved & Implemented (pending owner device/UX acceptance).** The owner
+authorized full execution of [issue #105](https://github.com/Docbuchanan84/Quasar/issues/105)
+under the reconciled [A3 joint contract](UNIFIED_GAME_INTERFACE_CONTRACT.md)
+combining [A1](UNIFIED_GAME_INTERFACE_A1.md) (PR #106) and
+[A2](MULTISCALE_MAP_FEASIBILITY.md) (PR #107).
+
+Implemented choices:
+- **Shell & routing:** Main Menu (`/`), Active Campaign (`/campaign/map`,
+  `/campaign/details`, `/campaign/engineering`, `/campaign/events`), and separated
+  Developer Tools (`/tools`), preserving legacy `/?select=`, `/?body=`,
+  `/galaxy-lab/`, and `/torch-designer/` compatibility.
+- **Host adapters H1–H5 (PR #109):** Read-only `/api/shell/state` +
+  `/api/shell/foreground` active-first Continue tracker across both save families
+  without altering SQLite schemas, AABB/nearest galactic read queries,
+  `SystemReferenceFrame` serialization on system definitions, bounded
+  `SystemId → SectorAddress` indexing, and observer visibility on spacecraft and
+  seeded events.
+- **Unified multiscale 2D/3D map engine:** Single `MultiscaleCameraState` shared
+  by PixiJS 2D and Babylon.js 3D across 18.5 orders of magnitude (`1 cm/px` to
+  `0.97 pc/px`), dual-component `float64` floating origin, power-of-two `2^k`
+  3D scale bands, `float64` 2D polyline clipping, `2.5×` Galactic ↔ System
+  hysteresis, data-driven `primaryBodyId` LOD, and `O(N)` spatial-grid overlap
+  clustering/disambiguation.
+- **Deferred (unchanged):** Seeded multi-system flight orders, seeded host
+  Continuous clock, persistent ship/component design libraries, and live hosted
+  deployment remain outside this approval until separately authorized.
 
 ## Approved — Universe Generation 0.1 Phase D review gate and Phases E–K authorization (2026-12-04)
 
