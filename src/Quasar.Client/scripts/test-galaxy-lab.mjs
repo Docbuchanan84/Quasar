@@ -59,6 +59,8 @@ test('mapScopedSystemToLabObjects converts generated bodies and active spacecraf
         semiMajorAxisKm: null,
         eccentricity: null,
         inclinationDegrees: null,
+        longitudeOfAscendingNodeDegrees: null,
+        argumentOfPeriapsisDegrees: null,
         environmentClass: null,
         massEarth: null,
         equilibriumTemperatureK: null,
@@ -78,6 +80,8 @@ test('mapScopedSystemToLabObjects converts generated bodies and active spacecraf
         semiMajorAxisKm: 1.496e8,
         eccentricity: 0.02,
         inclinationDegrees: 2.5,
+        longitudeOfAscendingNodeDegrees: 45,
+        argumentOfPeriapsisDegrees: 120,
         environmentClass: 'WetTerrestrial',
         massEarth: 1.0,
         equilibriumTemperatureK: 260,
@@ -143,6 +147,8 @@ test('mapScopedSystemToLabObjects converts generated bodies and active spacecraf
   assert.equal(objects.length, 3)
   assert.equal(objects[1].kind, 'planet')
   assert.equal(objects[1].orbit?.semiMajorAxisKm, 1.496e8)
+  assert.ok(Math.abs((objects[1].orbit?.longitudeOfAscendingNodeRadians ?? 0) - Math.PI / 4) < 1e-12)
+  assert.ok(Math.abs((objects[1].orbit?.argumentOfPeriapsisRadians ?? 0) - (2 * Math.PI) / 3) < 1e-12)
   assert.equal(objects[2].kind, 'spacecraft')
   assert.equal(objects[2].id, 'scout-1')
 })

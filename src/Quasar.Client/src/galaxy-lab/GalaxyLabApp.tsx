@@ -16,6 +16,7 @@ import {
   buildScopedGeographyEndpoint,
   mapScopedSystemToLabObjects,
   universeApi,
+  UniverseApiError,
   type GalaxySystemSummary,
   type ScopedBodyDefinition,
   type ScopedSystemDefinition,
@@ -337,6 +338,19 @@ export default function GalaxyLabApp() {
     }
   }
 
+  const handleCommandError = useCallback(
+    (err: unknown, fallback: string) => {
+      const message = err instanceof Error ? err.message : fallback
+      if (err instanceof UniverseApiError && err.status === 409) {
+        setError(`${message} Session state refreshed; review before retrying.`)
+        void refreshMeta()
+      } else {
+        setError(message)
+      }
+    },
+    [refreshMeta],
+  )
+
   const handleSave = async () => {
     if (!status?.hasCampaign) return
     setBusy(true)
@@ -346,7 +360,7 @@ export default function GalaxyLabApp() {
       setNotice(`Saved checkpoint #${saved.sequence} ("${saved.label}").`)
       await refreshMeta()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save seeded campaign.')
+      handleCommandError(err, 'Failed to save seeded campaign.')
     } finally {
       setBusy(false)
     }
@@ -364,7 +378,7 @@ export default function GalaxyLabApp() {
       setTab('galaxy')
       setNotice(`Loaded campaign "${loaded.campaign?.displayName ?? campaignId}".`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load seeded campaign.')
+      handleCommandError(err, 'Failed to load seeded campaign.')
     } finally {
       setBusy(false)
     }
@@ -381,7 +395,7 @@ export default function GalaxyLabApp() {
         `Advanced shared clock (+${deltaSeconds}s) · probes: ${res.advance.contextProbes}, commits: ${res.advance.contextCommits}.`,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Clock advance failed.')
+      handleCommandError(err, 'Clock advance failed.')
     } finally {
       setBusy(false)
     }
@@ -396,7 +410,7 @@ export default function GalaxyLabApp() {
       setStatus(next)
       setNotice(`Activated ${system.displayName} with a scout vessel on the shared clock.`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not activate system.')
+      handleCommandError(err, 'Could not activate system.')
     } finally {
       setBusy(false)
     }
@@ -411,7 +425,7 @@ export default function GalaxyLabApp() {
       setStatus(next)
       setNotice(`Recorded full survey of ${system.displayName} for ${observerId}.`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not record survey.')
+      handleCommandError(err, 'Could not record survey.')
     } finally {
       setBusy(false)
     }
@@ -487,6 +501,9 @@ export default function GalaxyLabApp() {
             <button type="button" className="galaxy-btn" disabled={busy} onClick={() => void handleAdvance(604800)}>
               +7d
             </button>
+            <button type="button" className="galaxy-btn" disabled={busy} onClick={() => void refreshMeta()}>
+              Refresh
+            </button>
           </div>
         )}
 
@@ -500,8 +517,11 @@ export default function GalaxyLabApp() {
       </section>
 
       {error && (
-        <div className="galaxy-error" role="alert">
-          {error}
+        <div className="galaxy-error" role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+          <span>{error}</span>
+          <button type="button" className="galaxy-btn" onClick={() => void refreshMeta()}>
+            Refresh state
+          </button>
         </div>
       )}
       {notice && (

@@ -80,6 +80,8 @@ export type ScopedBodyDefinition = {
   semiMajorAxisKm: number | null
   eccentricity: number | null
   inclinationDegrees: number | null
+  longitudeOfAscendingNodeDegrees: number | null
+  argumentOfPeriapsisDegrees: number | null
   environmentClass: string | null
   massEarth: number | null
   equilibriumTemperatureK: number | null
@@ -208,8 +210,8 @@ export function mapScopedSystemToLabObjects(
               semiMajorAxisKm: def.semiMajorAxisKm,
               eccentricity: def.eccentricity,
               inclinationRadians: ((def.inclinationDegrees ?? 0) * Math.PI) / 180,
-              longitudeOfAscendingNodeRadians: 0,
-              argumentOfPeriapsisRadians: 0,
+              longitudeOfAscendingNodeRadians: ((def.longitudeOfAscendingNodeDegrees ?? 0) * Math.PI) / 180,
+              argumentOfPeriapsisRadians: ((def.argumentOfPeriapsisDegrees ?? 0) * Math.PI) / 180,
             }
           : null,
     }
@@ -228,6 +230,16 @@ export function mapScopedSystemToLabObjects(
   return objects
 }
 
+export class UniverseApiError extends Error {
+  readonly status: number
+
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'UniverseApiError'
+    this.status = status
+  }
+}
+
 async function readError(response: Response): Promise<string> {
   try {
     const data = (await response.json()) as { error?: string }
@@ -243,7 +255,7 @@ async function getJson<T>(url: string, signal?: AbortSignal, headers?: Record<st
     signal,
     headers: { Accept: 'application/json', ...(headers ?? {}) },
   })
-  if (!response.ok) throw new Error(await readError(response))
+  if (!response.ok) throw new UniverseApiError(await readError(response), response.status)
   return (await response.json()) as T
 }
 
@@ -253,7 +265,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
   })
-  if (!response.ok) throw new Error(await readError(response))
+  if (!response.ok) throw new UniverseApiError(await readError(response), response.status)
   return (await response.json()) as T
 }
 
