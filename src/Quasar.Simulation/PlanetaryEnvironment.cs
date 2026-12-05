@@ -11,8 +11,8 @@ public static class PlanetaryEnvironment
     {
         location = PlanetaryCoordinates.Normalize(location);
         var surface = world.SampleSurface(location);
-        var water = PlanetaryHydrology.At(world.Body.Id, location, surface);
-        var material = PlanetaryGeology.Profile(world.Body.Id, world.Seed, location, surface, water, maximumDepthKm, world.Shape?.EquatorialRadiusKm);
+        var water = world.SampleWater(location, surface);
+        var material = world.SampleGeologyProfile(location, surface, water, maximumDepthKm);
         var air = world.SampleAtmosphere(location, surface);
         var clearance = location.HeightKm - surface.EllipsoidHeightKm;
         var liquidClearance = location.HeightKm - water.LiquidSurfaceHeightKm;
