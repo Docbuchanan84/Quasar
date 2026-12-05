@@ -36,11 +36,13 @@ public sealed class MultiSystemCampaign
         public MovementExecution Movement { get; } = movement;
         public long SearchedThrough = searchedThrough;
         public MovementExecution.PreparedAdvance? Next;
+        public long Generation;
     }
 
     private readonly Lock gate = new();
     private readonly SortedDictionary<string, Context> contexts = new(StringComparer.Ordinal);
-    private readonly KeyValuePair<string, Context>[] active;
+    private readonly SortedDictionary<string, Context> active = new(StringComparer.Ordinal);
+    private readonly PriorityQueue<(string Id, long Generation), long> boundaryHeap = new();
     private readonly CampaignInterruption interruption;
     private readonly List<CampaignEvent> events;
     private long elapsedTicks;
@@ -73,11 +75,161 @@ public sealed class MultiSystemCampaign
                 movement.PrepareAdvance(movement.ElapsedTicks, elapsedTicks).HasBoundary)
                 throw new InvalidDataException("A context has an unresolved boundary at or before the campaign clock.");
             var definition = RestoreDefinition(system, movement);
-            if (!contexts.TryAdd(system.SystemId, new(definition, movement, elapsedTicks)))
-                throw new InvalidDataException("Duplicate system identity in the campaign.");
+            AddContextInternal(definition, movement);
         }
-        active = [.. contexts.Where(entry => entry.Value.Movement.HasSpacecraft)];
         ValidateHistory();
+    }
+
+    private MultiSystemCampaign(long atTicks, long lastEventSequence, CampaignInterruption interruption,
+        IEnumerable<(SystemDefinition Definition, MovementExecution Movement)> initialContexts,
+        IEnumerable<CampaignEvent> initialEvents)
+    {
+        if (atTicks < 0 || lastEventSequence < 0 || !Enum.IsDefined(interruption))
+            throw new InvalidDataException("Invalid multi-system campaign clock or interruption settings.");
+        elapsedTicks = atTicks;
+        this.lastEventSequence = lastEventSequence;
+        this.interruption = interruption;
+        events = [.. initialEvents];
+        if (this.lastEventSequence != events.Count)
+            throw new InvalidDataException("Event sequence count disagrees with campaign history.");
+        foreach (var (definition, movement) in initialContexts)
+        {
+            if (movement.ElapsedTicks < 0 || movement.ElapsedTicks > elapsedTicks)
+                throw new InvalidDataException("Invalid campaign context or materialized tick.");
+            if (elapsedTicks > 0 && movement.HasSpacecraft &&
+                movement.PrepareAdvance(movement.ElapsedTicks, elapsedTicks).HasBoundary)
+                throw new InvalidDataException("A context has an unresolved boundary at or before the campaign clock.");
+            AddContextInternal(definition, movement);
+        }
+        ValidateHistory(allowDeactivatedEventSystems: true);
+    }
+
+    internal static MultiSystemCampaign CreateForSeeded(long atTicks, long lastEventSequence,
+        CampaignInterruption interruption,
+        IEnumerable<(SystemDefinition Definition, MovementExecution Movement)> initialContexts,
+        IEnumerable<CampaignEvent> initialEvents) =>
+        new(atTicks, lastEventSequence, interruption, initialContexts, initialEvents);
+
+    private void AddContextInternal(SystemDefinition definition, MovementExecution movement)
+    {
+        var context = new Context(definition, movement, elapsedTicks);
+        if (!contexts.TryAdd(definition.Id.Value, context))
+            throw new InvalidDataException("Duplicate system identity in the campaign.");
+        if (movement.HasSpacecraft)
+            active[definition.Id.Value] = context;
+    }
+
+    public CampaignInterruption Interruption => interruption;
+
+    public long LastEventSequence
+    {
+        get { lock (gate) return lastEventSequence; }
+    }
+
+    public int LoadedContextCount
+    {
+        get { lock (gate) return contexts.Count; }
+    }
+
+    public int ActiveContextCount
+    {
+        get { lock (gate) return active.Count; }
+    }
+
+    public ImmutableArray<SystemId> LoadedSystemIds
+    {
+        get { lock (gate) return [.. contexts.Keys.Select(SystemId.Parse)]; }
+    }
+
+    public ImmutableArray<SystemId> ActiveSystemIds
+    {
+        get { lock (gate) return [.. active.Keys.Select(SystemId.Parse)]; }
+    }
+
+    public bool ContainsContext(SystemId systemId)
+    {
+        lock (gate) return contexts.ContainsKey(systemId.Value);
+    }
+
+    public bool IsActive(SystemId systemId)
+    {
+        lock (gate) return active.ContainsKey(systemId.Value);
+    }
+
+    /// <summary>Dynamically loads and activates a system context at the current campaign clock.</summary>
+    public void ActivateContext(SystemDefinition definition, MovementExecution movement)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(movement);
+        if (!ReferenceEquals(definition.Catalogue, movement.Catalogue))
+            throw new ArgumentException("The movement owner belongs to a different catalogue.", nameof(movement));
+        lock (gate)
+        {
+            if (movement.ElapsedTicks < 0 || movement.ElapsedTicks > elapsedTicks)
+                throw new InvalidOperationException("Context elapsed ticks cannot exceed the campaign clock.");
+            if (elapsedTicks > 0 && movement.HasSpacecraft
+                && movement.PrepareAdvance(movement.ElapsedTicks, elapsedTicks).HasBoundary)
+                throw new InvalidOperationException("Context has an unresolved boundary before the campaign clock.");
+            if (contexts.ContainsKey(definition.Id.Value))
+                throw new InvalidOperationException($"System context '{definition.Id.Value}' is already loaded.");
+            AddContextInternal(definition, movement);
+        }
+    }
+
+    /// <summary>Removes a dormant (spacecraft-free) system context from active scheduling and memory.</summary>
+    public bool DeactivateContext(SystemId systemId)
+    {
+        lock (gate)
+        {
+            if (!contexts.TryGetValue(systemId.Value, out var context))
+                return false;
+            if (context.Movement.HasSpacecraft)
+                throw new InvalidOperationException($"Cannot deactivate system '{systemId.Value}' while spacecraft remain active.");
+            context.Generation++;
+            context.Next = null;
+            active.Remove(systemId.Value);
+            contexts.Remove(systemId.Value);
+            return true;
+        }
+    }
+
+    public bool TryGetDefinition(SystemId systemId, out SystemDefinition? definition)
+    {
+        lock (gate)
+        {
+            if (contexts.TryGetValue(systemId.Value, out var context))
+            {
+                definition = context.Definition;
+                return true;
+            }
+            definition = null;
+            return false;
+        }
+    }
+
+    public ImmutableArray<CampaignContextState> CaptureContexts()
+    {
+        lock (gate)
+            return [.. contexts.Select(entry => CampaignContextState.Capture(entry.Value.Definition, entry.Value.Movement))];
+    }
+
+    internal ImmutableArray<(SystemDefinition Definition, long ElapsedTicks, ImmutableArray<SpacecraftState> Spacecraft)> CaptureSparseContexts()
+    {
+        lock (gate)
+            return [.. contexts.Select(entry => (entry.Value.Definition, entry.Value.Movement.ElapsedTicks, entry.Value.Movement.ExportSpacecraft()))];
+    }
+
+    public ImmutableArray<string> SpacecraftIds(SystemId systemId)
+    {
+        lock (gate)
+            return contexts.TryGetValue(systemId.Value, out var ctx)
+                ? [.. ctx.Movement.ExportSpacecraft().Select(ship => ship.Id)]
+                : [];
+    }
+
+    public ImmutableArray<CampaignEvent> AllEvents()
+    {
+        lock (gate) return [.. events];
     }
 
     private static SystemDefinition RestoreDefinition(CampaignContextState state, MovementExecution movement)
@@ -92,7 +244,7 @@ public sealed class MultiSystemCampaign
         }
     }
 
-    private void ValidateHistory()
+    private void ValidateHistory(bool allowDeactivatedEventSystems = false)
     {
         long previousTick = 0;
         var sameTick = new List<PendingCampaignEvent>();
@@ -101,9 +253,17 @@ public sealed class MultiSystemCampaign
             var entry = events[index];
             if (entry is null || entry.Id is null || entry.Sequence != index + 1 || entry.AtTicks < previousTick
                 || entry.AtTicks > elapsedTicks || entry.Id.Ordinal < 0 || string.IsNullOrWhiteSpace(entry.Id.SystemId)
-                || !contexts.TryGetValue(entry.Id.SystemId, out var context) || string.IsNullOrWhiteSpace(entry.Id.SpacecraftId)
-                || !context.Movement.ContainsSpacecraft(entry.Id.SpacecraftId) || string.IsNullOrWhiteSpace(entry.Kind))
+                || string.IsNullOrWhiteSpace(entry.Id.SpacecraftId) || string.IsNullOrWhiteSpace(entry.Kind))
                 throw new InvalidDataException("Invalid multi-system event history.");
+            if (contexts.TryGetValue(entry.Id.SystemId, out var context))
+            {
+                if (!allowDeactivatedEventSystems && !context.Movement.ContainsSpacecraft(entry.Id.SpacecraftId))
+                    throw new InvalidDataException("Invalid multi-system event history.");
+            }
+            else if (!allowDeactivatedEventSystems)
+            {
+                throw new InvalidDataException("Invalid multi-system event history.");
+            }
             if (entry.AtTicks != previousTick)
             {
                 RequireCanonicalOrder();
@@ -177,37 +337,56 @@ public sealed class MultiSystemCampaign
             var emitted = new List<CampaignEvent>();
             var probes = 0;
             var commits = 0;
+            if (active.Count == 0)
+            {
+                elapsedTicks = deadline;
+                return new(elapsedTicks, false, [], 0, 0);
+            }
+
+            // Probe active contexts whose known horizon falls short of deadline.
+            foreach (var (id, context) in active)
+                ProbeIfNeeded(id, context, deadline, ref probes);
+
             while (deadline > elapsedTicks)
             {
-                var earliest = deadline;
-                foreach (var (_, context) in active)
+                // Discard stale heap entries from previous generations or deactivated contexts.
+                while (boundaryHeap.TryPeek(out var top, out _)
+                    && (!active.TryGetValue(top.Id, out var topCtx) || topCtx.Generation != top.Generation || topCtx.Next is null))
                 {
-                    if (context.Next is null && context.SearchedThrough < deadline)
-                    {
-                        var prepared = context.Movement.PrepareAdvance(context.SearchedThrough, deadline);
-                        probes++;
-                        if (prepared.HasBoundary)
-                            context.Next = prepared;
-                        else
-                            context.SearchedThrough = deadline;
-                    }
-                    earliest = Math.Min(earliest, context.Next?.AtTicks ?? deadline);
+                    boundaryHeap.Dequeue();
                 }
 
-                var staged = new List<(Context Context, MovementExecution Movement)>();
-                var effects = new List<PendingCampaignEvent>();
-                foreach (var (id, context) in active)
-                {
-                    if (context.Next is not { } next || next.AtTicks != earliest) continue;
-                    var movement = context.Movement.StageBoundary(next);
-                    PrepareChain(id, movement, next, effects);
-                    staged.Add((context, movement));
-                }
-
-                if (staged.Count == 0)
+                if (!boundaryHeap.TryPeek(out _, out var earliest) || earliest > deadline)
                 {
                     elapsedTicks = deadline;
                     break;
+                }
+
+                var dueIds = new List<string>();
+                while (boundaryHeap.TryPeek(out var candidate, out var atTicks) && atTicks == earliest)
+                {
+                    boundaryHeap.Dequeue();
+                    if (active.TryGetValue(candidate.Id, out var ctx)
+                        && ctx.Generation == candidate.Generation
+                        && ctx.Next is { } next && next.AtTicks == earliest)
+                    {
+                        dueIds.Add(candidate.Id);
+                    }
+                }
+
+                if (dueIds.Count == 0)
+                    continue;
+
+                dueIds.Sort(StringComparer.Ordinal);
+                var staged = new List<(string Id, Context Context, MovementExecution Movement)>(dueIds.Count);
+                var effects = new List<PendingCampaignEvent>();
+                foreach (var id in dueIds)
+                {
+                    var context = active[id];
+                    var next = context.Next!;
+                    var movement = context.Movement.StageBoundary(next);
+                    PrepareChain(id, movement, next, effects);
+                    staged.Add((id, context, movement));
                 }
 
                 var resolved = CampaignEventChain.Resolve(effects);
@@ -221,10 +400,11 @@ public sealed class MultiSystemCampaign
 
                 events.AddRange(published);
                 emitted.AddRange(published);
-                foreach (var (context, movement) in staged)
+                foreach (var (_, context, movement) in staged)
                 {
                     context.Movement.CommitBoundary(movement);
                     context.Next = null;
+                    context.Generation++;
                     context.SearchedThrough = earliest;
                 }
                 lastEventSequence = finalSequence;
@@ -232,8 +412,31 @@ public sealed class MultiSystemCampaign
                 commits += staged.Count;
                 if (interruption == CampaignInterruption.PauseOnArrival && resolved.Any(EndsFlight))
                     return new(elapsedTicks, true, [.. emitted], probes, commits);
+
+                // Only re-probe the contexts that actually committed at this boundary.
+                foreach (var (id, context, _) in staged)
+                    ProbeIfNeeded(id, context, deadline, ref probes);
             }
             return new(elapsedTicks, false, [.. emitted], probes, commits);
+        }
+    }
+
+    private void ProbeIfNeeded(string id, Context context, long deadline, ref int probes)
+    {
+        if (context.Next is null && context.SearchedThrough < deadline)
+        {
+            var prepared = context.Movement.PrepareAdvance(context.SearchedThrough, deadline);
+            probes++;
+            if (prepared.HasBoundary)
+            {
+                context.Next = prepared;
+                context.Generation++;
+                boundaryHeap.Enqueue((id, context.Generation), prepared.AtTicks);
+            }
+            else
+            {
+                context.SearchedThrough = deadline;
+            }
         }
     }
 

@@ -99,7 +99,7 @@ public sealed partial class SqliteCampaignStore
         using var command = ReadPayloads(connection, transaction, "ORDER BY sequence");
         using var reader = command.ExecuteReader();
         while (reader.Read())
-            ReadCheckpoint(reader, campaign);
+            VerifyStoredCheckpoint(reader, campaign);
     }
 
     private static void RequireStandaloneBackup(string path)
