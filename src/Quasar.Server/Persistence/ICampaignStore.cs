@@ -41,6 +41,7 @@ public interface ICampaignStore
     CampaignInfo CreateCampaign(string displayName, string gameBuild, SystemLabState initialState);
     IReadOnlyList<CampaignDiscovery> ListCampaigns();
     CampaignInfo GetCampaign(Guid campaignId);
+    bool IsSeededCampaign(Guid campaignId) => false;
     void MigrateCampaign(Guid campaignId);
 
     IReadOnlyList<CheckpointInfo> ListCheckpoints(Guid campaignId);

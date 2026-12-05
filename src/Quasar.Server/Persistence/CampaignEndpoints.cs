@@ -25,12 +25,14 @@ internal static class CampaignEndpoints
             });
         });
         api.MapGet("", (ICampaignStore store, ILogger<CampaignLifecycle> logger) => Respond(logger, () =>
-            Results.Ok(store.ListCampaigns().Select(entry => new
-            {
-                entry.Id,
-                entry.Campaign,
-                Error = entry.Error is null ? null : "Campaign metadata could not be read."
-            }))));
+            Results.Ok(store.ListCampaigns()
+                .Where(entry => entry.Campaign is null || !store.IsSeededCampaign(entry.Id))
+                .Select(entry => new
+                {
+                    entry.Id,
+                    entry.Campaign,
+                    Error = entry.Error is null ? null : "Campaign metadata could not be read."
+                }))));
         api.MapGet("/{campaignId:guid}/checkpoints", (Guid campaignId, ICampaignStore store,
             ILogger<CampaignLifecycle> logger) => Respond(logger, () => Results.Ok(store.DiscoverCheckpoints(campaignId))));
 

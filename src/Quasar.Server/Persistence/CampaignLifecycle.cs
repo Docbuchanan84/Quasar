@@ -25,7 +25,8 @@ public sealed class CampaignLifecycle(LabSession session, ICampaignStore store, 
                 var lastPlayed = recorded;
                 if (lastPlayed is null)
                 {
-                    var entry = store.ListCampaigns().FirstOrDefault(entry => entry.Campaign?.HeadSequence > 0
+                    var entry = store.ListCampaigns().FirstOrDefault(entry =>
+                        (entry.Campaign?.HeadSequence > 0 && !store.IsSeededCampaign(entry.Id))
                         || entry.Error is not null);
                     if (entry is null) return;
                     lastPlayed = entry.Id;
