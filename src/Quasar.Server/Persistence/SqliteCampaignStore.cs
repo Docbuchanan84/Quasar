@@ -162,6 +162,7 @@ public sealed partial class SqliteCampaignStore : ICampaignStore
         using var transaction = connection.BeginTransaction();
         var campaign = ReadCampaign(connection, transaction, campaignId);
         RequireHead(campaign, expectedHead);
+        RequireCompatibleCampaignKind(connection, transaction, expectSeeded: false);
         ApplyMigrations(connection, transaction, ReadSchemaVersion(connection, transaction));
 
         var info = InsertCheckpoint(connection, transaction, campaign, kind, label, gameBuild, state, payload);

@@ -1,5 +1,22 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 seeded campaign persistence and bounded materialization
+
+- Upgraded `MultiSystemCampaign` with dynamic `ActivateContext` /
+  `DeactivateContext` lifecycle and a `PriorityQueue` boundary heap so advancing
+  scales cleanly with active-context counts while keeping dormant work at zero.
+- Added `SeededCampaign`, `SeededCampaignCheckpoint`, `SeededContextDelta`,
+  `CivilizationKnowledgeState`, and `UniverseGeneratorPins` in
+  `src/Quasar.Simulation/SeededCampaign.cs`, persisting manifest-pinned sparse
+  active contexts and knowledge without dormant-system catalogues.
+- Extended `SqliteCampaignStore` in
+  `src/Quasar.Server/Persistence/SqliteCampaignStore.Seeded.cs` for seeded
+  create/save/load/recovery/backup/rollback under storage format `1001` with
+  explicit old-reader rejection and strict isolation from legacy v1–v14 Sol
+  campaigns (no live campaign migration).
+- Added `SeededPersistenceTests` and [seeded persistence](SEEDED_PERSISTENCE.md)
+  for [Phase I issue #82](https://github.com/Docbuchanan84/Quasar/issues/82).
+
 ## 2026-12-04 — Universe Generation 0.1 canonical local geography and bounded view tiles
 
 - Added `PlanetaryLocalGeographyService`, `CanonicalPointGeography`,

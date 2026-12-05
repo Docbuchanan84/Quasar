@@ -10,7 +10,32 @@ public sealed partial class MovementExecution
     /// <summary>Capture on the simulation writer. The result can be serialized after releasing the writer.</summary>
     public SimulationState ExportState() => new(SimulationState.CurrentFormatVersion, ElapsedTicks,
         [.. catalogue.Bodies.Values.OrderBy(body => body.Id, StringComparer.Ordinal).Select(ExportBody)],
-        [.. spacecraft.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => ExportShip(pair.Key, pair.Value))]);
+        ExportSpacecraft());
+
+    internal ImmutableArray<SpacecraftState> ExportSpacecraft() =>
+        [.. spacecraft.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => ExportShip(pair.Key, pair.Value))];
+
+    internal static MovementExecution RestoreWithCatalogue(CelestialPositionService catalogue, long elapsedTicks,
+        ImmutableArray<SpacecraftState> spacecraft)
+    {
+        ArgumentNullException.ThrowIfNull(catalogue);
+        Require(elapsedTicks >= 0, "Elapsed ticks cannot be negative.");
+        Require(!spacecraft.IsDefault, "Missing spacecraft list.");
+        try
+        {
+            catalogue.GetStates(elapsedTicks);
+            var restored = new MovementExecution(catalogue) { ElapsedTicks = elapsedTicks };
+            foreach (var ship in spacecraft)
+                restored.RestoreShip(ship);
+            restored.ScheduleRestoredBoundaries();
+            return restored;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
+            or ArithmeticException or KeyNotFoundException)
+        {
+            throw new InvalidDataException("Invalid spacecraft physics in seeded system context.", exception);
+        }
+    }
 
     /// <summary>Build a new execution owner or throw InvalidDataException. No existing world is involved.</summary>
     public static MovementExecution RestoreState(SimulationState state) => RestoreState(state, enrichLegacySol: false);
