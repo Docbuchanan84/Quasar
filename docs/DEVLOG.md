@@ -1,5 +1,21 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 planetary environment backbones
+
+- Added `PlanetaryBackbone`, `PlanetaryBackboneBuilder`,
+  `PlanetaryBackboneCache`, and `GeneratedPlanetaryEnvironmentRegistry` in
+  `src/Quasar.Simulation/PlanetaryBackbone.cs` for stage
+  `planetary-environment` v1, wired into Phase E's
+  `IPlanetaryEnvironmentProviderRegistry` seam.
+- Implemented both `CubedSphere` (adopted default, `6×32²` / `6×64²`) and
+  `LatitudeLongitude` comparator topologies with Priority-Flood acyclic
+  drainage, canonical wet/frozen/dry/airless/pressure-level recipes, zero-error
+  pole/antimeridian seams, LOD-invariant hydro classes, and a byte-budgeted LRU
+  cache with single-flight deduplication.
+- Added `PlanetaryBackboneTests`, `scripts/Benchmark-PlanetaryBackbone.cs`, and
+  [planetary backbones](PLANETARY_BACKBONES.md) for
+  [Phase H1 issue #80](https://github.com/Docbuchanan84/Quasar/issues/80).
+
 ## 2026-12-04 — Universe Generation 0.1 physical descriptors and celestial catalogues
 
 - Added `SystemCatalogueBuilder`, `GeneratedSystemCatalogue`,
