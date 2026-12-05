@@ -1,0 +1,724 @@
+import { useEffect, useRef, useState } from 'react'
+import { Application, Container, Graphics, GraphicsPath, Text } from 'pixi.js'
+import { courseColor } from '../lab.ts'
+import { MapGesture, wheelPixels } from '../mapGestures.ts'
+import { MapMotion } from '../mapMotion.ts'
+import { shipPlumeBlue, tacticalHeadingAngle } from '../shipMapMarker.ts'
+import {
+  committedHighlight,
+  committedPattern,
+  courseDashPaths,
+  courseStrokeKind,
+  previewPattern,
+  visibleCourseSegments,
+} from '../courseStrokes.ts'
+import { panCamera2d, zoomCameraAtPoint } from './cameraActions.ts'
+import {
+  mapObjectColor,
+  mapObjectPriority,
+  sampleOrbitKm,
+  spectralColor,
+  toBodyLodInput,
+  toLabObjectShim,
+  type MapRendererProps,
+} from './mapDataTypes.ts'
+import {
+  KM_PER_LIGHT_YEAR,
+  KM_PER_PARSEC,
+  ZERO_VEC3,
+  clipPolylineToViewport,
+  displacementGalacticKm,
+  projectRelativeKmTo2dCss,
+  subtractVec3,
+} from './precision.ts'
+import { clusterScreenMarkers, evaluateBodyLod, pickMarkersAtPoint } from './scaleAndLod.ts'
+import { objectRefKey, type ScreenMarker, type Vec2 } from './types.ts'
+
+function buildDashPath(paths: { x: number; y: number }[][]) {
+  const path = new GraphicsPath()
+  for (const points of paths) {
+    path.moveTo(points[0].x, points[0].y)
+    for (let i = 1; i < points.length; i++) path.lineTo(points[i].x, points[i].y)
+  }
+  return path
+}
+
+export default function MultiscaleMap2d(props: MapRendererProps) {
+  const hostRef = useRef<HTMLDivElement>(null)
+  const propsRef = useRef(props)
+  const redrawRef = useRef<() => void>(() => {})
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    propsRef.current = props
+    redrawRef.current()
+  }, [props])
+
+  useEffect(() => {
+    const element = hostRef.current!
+    let disposed = false
+    const app = new Application()
+    let cleanup = () => {}
+
+    void (async () => {
+      await app.init({
+        background: '#09131c',
+        resizeTo: element,
+        antialias: true,
+        resolution: Math.min(devicePixelRatio, 2),
+        autoDensity: true,
+        preference: 'webgl',
+      })
+      if (disposed) {
+        app.destroy({ removeView: true, releaseGlobalResources: false }, { children: true })
+        return
+      }
+
+      element.appendChild(app.canvas)
+      app.stop()
+      app.canvas.setAttribute(
+        'aria-label',
+        'Multiscale 2D tactical and galactic map. Drag to pan, wheel or pinch to zoom, tap objects to inspect.',
+      )
+
+      const root = new Container()
+      const gridLayer = new Graphics()
+      const beltLayer = new Graphics()
+      const orbitLayer = new Graphics()
+      const courseLayer = new Graphics()
+      const dashLayer = new Graphics()
+      const markerLayer = new Graphics()
+      const labelLayer = new Container()
+      root.addChild(gridLayer, beltLayer, orbitLayer, courseLayer, dashLayer, markerLayer, labelLayer)
+      app.stage.addChild(root)
+
+      const labelPool = new Map<string, Text>()
+      const orbitSampleCache = new Map<string, ReturnType<typeof sampleOrbitKm>>()
+      const motion = new MapMotion()
+      const gesture = new MapGesture()
+      const pointers = gesture.pointers
+      const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+
+      let lastMarkers: ScreenMarker[] = []
+      let animatedCourses: { preview: boolean; segments: ReturnType<typeof visibleCourseSegments> }[] = []
+      let visibleOnPage = true
+      let contextLost = false
+      let animationFrame = 0
+      let lastDashPaint = -Infinity
+
+      const canDraw = () => !document.hidden && visibleOnPage && !contextLost
+      const canAnimate = () =>
+        canDraw() && !reducedMotion.matches && (motion.moving || animatedCourses.length > 0)
+
+      function getLabel(key: string, color: string): Text {
+        let label = labelPool.get(key)
+        if (!label) {
+          label = new Text({
+            text: '',
+            style: {
+              fontFamily: 'monospace',
+              fontSize: 11,
+              fill: color,
+              lineHeight: 14,
+            },
+          })
+          labelPool.set(key, label)
+          labelLayer.addChild(label)
+        }
+        label.style.fill = color
+        label.visible = true
+        return label
+      }
+
+      function paintDashes(now: number) {
+        lastDashPaint = now
+        dashLayer.clear()
+        for (const course of animatedCourses) {
+          if (!course.preview && reducedMotion.matches) continue
+          if (!course.segments.length) continue
+          const pattern = course.preview ? previewPattern : committedPattern
+          const offset = reducedMotion.matches
+            ? 0
+            : ((now / 1000) * pattern.speed) % (pattern.length + pattern.gap)
+          const dashes = courseDashPaths(course.segments, pattern.length, pattern.gap, offset)
+          if (!dashes.length) continue
+          const path = buildDashPath(dashes)
+          if (course.preview) {
+            dashLayer.path(path).stroke({ color: '#624922', alpha: 0.65, width: 4.5, cap: 'round', join: 'round' })
+          }
+          dashLayer.path(path).stroke({
+            color: course.preview ? courseColor('preview') : committedHighlight,
+            alpha: course.preview ? 1 : 0.85,
+            width: course.preview ? 2.2 : 1.7,
+            cap: 'round',
+            join: 'round',
+          })
+        }
+      }
+
+      function draw() {
+        const { camera, systems, activeSystem, selectedRef, interstellarUnit } = propsRef.current
+        const now = performance.now()
+        const width = app.screen.width
+        const height = app.screen.height
+        if (width <= 0 || height <= 0) return
+
+        if (activeSystem) {
+          const shims = activeSystem.objects.map(toLabObjectShim)
+          motion.sync(shims, activeSystem.elapsedTicks, activeSystem.advancing && canDraw() && !reducedMotion.matches, now)
+        }
+        if (!canDraw()) {
+          syncAnimation()
+          return
+        }
+
+        gridLayer.clear()
+        beltLayer.clear()
+        orbitLayer.clear()
+        courseLayer.clear()
+        dashLayer.clear()
+        markerLayer.clear()
+        for (const label of labelPool.values()) label.visible = false
+        animatedCourses = []
+        lastMarkers = []
+
+        const selectedKey = selectedRef ? objectRefKey(selectedRef) : null
+        const trackedKey = camera.trackedRef ? objectRefKey(camera.trackedRef) : null
+        const kmPerPx = camera.kmPerCssPixel
+
+        if (camera.anchor.kind === 'galactic') {
+          const camPos = camera.anchor.position
+
+          // Galactic reference rings around Sol
+          if (camera.overlays.grid) {
+            const solRel = displacementGalacticKm(
+              { anchorParsecs: ZERO_VEC3, offsetKm: ZERO_VEC3 },
+              camPos,
+            )
+            const solPt = projectRelativeKmTo2dCss(solRel, kmPerPx, width, height)
+            const unitKm = interstellarUnit === 'pc' ? KM_PER_PARSEC : KM_PER_LIGHT_YEAR
+            const stepUnits = [5, 10, 25, 50, 100, 250]
+            for (const u of stepUnits) {
+              const rPx = (u * unitKm) / kmPerPx
+              if (rPx < 24 || rPx > Math.max(width, height) * 4) continue
+              if (solPt.x + rPx >= -64 && solPt.x - rPx <= width + 64 && solPt.y + rPx >= -64 && solPt.y - rPx <= height + 64) {
+                gridLayer.circle(solPt.x, solPt.y, rPx).stroke({ color: '#1b3142', width: 1 })
+              }
+            }
+            if (solPt.x >= -20 && solPt.x <= width + 20 && solPt.y >= -20 && solPt.y <= height + 20) {
+              gridLayer.moveTo(solPt.x - 10, solPt.y).lineTo(solPt.x + 10, solPt.y).stroke({ color: '#3b586e', width: 1 })
+              gridLayer.moveTo(solPt.x, solPt.y - 10).lineTo(solPt.x, solPt.y + 10).stroke({ color: '#3b586e', width: 1 })
+            }
+          }
+
+          const rawMarkers: ScreenMarker[] = []
+          const systemByKey = new Map<string, (typeof systems)[number]>()
+
+          for (const sys of systems) {
+            const relKm = displacementGalacticKm(
+              { anchorParsecs: sys.anchorParsecs, offsetKm: ZERO_VEC3 },
+              camPos,
+            )
+            const pt = projectRelativeKmTo2dCss(relKm, kmPerPx, width, height)
+            if (pt.x < -30 || pt.x > width + 30 || pt.y < -30 || pt.y > height + 30) continue
+            const ref = { kind: 'system' as const, systemId: sys.systemId, sectorHint: sys.sectorHint }
+            const key = objectRefKey(ref)
+            systemByKey.set(key, sys)
+            const priority = (key === selectedKey ? 5 : 0) + (sys.isAuthored ? 4 : 0) + (sys.isActive ? 2 : 1)
+            rawMarkers.push({
+              ref,
+              label: sys.displayName,
+              screenX: pt.x,
+              screenY: pt.y,
+              depth: 0,
+              priority,
+            })
+          }
+
+          lastMarkers = rawMarkers
+          const clusters = clusterScreenMarkers(rawMarkers, 12)
+          const showAllLabels = camera.overlays.labels && clusters.length <= 36
+
+          for (const cluster of clusters) {
+            const pKey = objectRefKey(cluster.primary.ref)
+            const sys = systemByKey.get(pKey)
+            if (!sys) continue
+            const isSelected = cluster.members.some((m) => objectRefKey(m.ref) === selectedKey)
+            const hasWet = cluster.members.some((m) => (systemByKey.get(objectRefKey(m.ref))?.wetWorldCount ?? 0) > 0)
+            const hasActive = cluster.members.some((m) => systemByKey.get(objectRefKey(m.ref))?.isActive)
+            const color = spectralColor(sys.spectralClass, sys.isAuthored)
+            const r = sys.isAuthored ? 6 : 4.2
+            const { centerX: px, centerY: py } = cluster
+
+            if (hasWet) markerLayer.circle(px, py, r + 3).stroke({ color: '#5d9df0', width: 1.4, alpha: 0.8 })
+            if (hasActive) markerLayer.circle(px, py, r + 6).stroke({ color: '#87e4bd', width: 1.4, alpha: 0.9 })
+            if (isSelected) markerLayer.circle(px, py, r + 9.5).stroke({ color: '#ffffff', width: 1.6 })
+            markerLayer.circle(px, py, r).fill(color)
+
+            const extra = cluster.members.length - 1
+            if (camera.overlays.labels && (showAllLabels || isSelected || sys.isAuthored || hasActive || extra > 0)) {
+              const label = getLabel(`sys:${pKey}`, isSelected ? '#ffffff' : color)
+              label.text = extra > 0 ? `${sys.displayName} +${extra}` : sys.displayName
+              label.position.set(Math.max(4, Math.min(px + r + 7, width - 115)), py - 7)
+            }
+          }
+        } else if (activeSystem && activeSystem.systemId === camera.anchor.systemId) {
+          const originKm = camera.anchor.offsetKm
+          const positionByLocalId = new Map<string, { x: number; y: number; z: number }>()
+          const objByLocalId = new Map<string, (typeof activeSystem.objects)[number]>()
+
+          for (const obj of activeSystem.objects) {
+            objByLocalId.set(obj.localId, obj)
+            const pos = motion.position(toLabObjectShim(obj))
+            positionByLocalId.set(obj.localId, pos)
+          }
+
+          const selectedLocalId =
+            selectedRef && 'systemId' in selectedRef && selectedRef.systemId === activeSystem.systemId
+              ? selectedRef.kind === 'body'
+                ? selectedRef.bodyId
+                : selectedRef.kind === 'spacecraft'
+                  ? selectedRef.spacecraftId
+                  : selectedRef.kind === 'installation'
+                    ? selectedRef.installationId
+                    : null
+              : null
+          const trackedLocalId =
+            camera.trackedRef && 'systemId' in camera.trackedRef && camera.trackedRef.systemId === activeSystem.systemId
+              ? camera.trackedRef.kind === 'body'
+                ? camera.trackedRef.bodyId
+                : camera.trackedRef.kind === 'spacecraft'
+                  ? camera.trackedRef.spacecraftId
+                  : camera.trackedRef.kind === 'installation'
+                    ? camera.trackedRef.installationId
+                    : null
+              : null
+
+          // Subtle local grid crosshairs at system origin
+          if (camera.overlays.grid) {
+            const oPt = projectRelativeKmTo2dCss(subtractVec3(ZERO_VEC3, originKm), kmPerPx, width, height)
+            if (oPt.x >= -20 && oPt.x <= width + 20 && oPt.y >= -20 && oPt.y <= height + 20) {
+              gridLayer.circle(oPt.x, oPt.y, 4).stroke({ color: '#4c6578', width: 1 })
+            }
+          }
+
+          // Asteroid / Kuiper belts
+          if (camera.overlays.belts && activeSystem.belts.length > 0) {
+            const starPos = activeSystem.primaryBodyId
+              ? positionByLocalId.get(activeSystem.primaryBodyId) ?? ZERO_VEC3
+              : ZERO_VEC3
+            const starPt = projectRelativeKmTo2dCss(subtractVec3(starPos, originKm), kmPerPx, width, height)
+            for (const belt of activeSystem.belts) {
+              const rIn = belt.innerRadiusKm / kmPerPx
+              const rOut = belt.outerRadiusKm / kmPerPx
+              if (rOut < 8 || rIn > Math.max(width, height) * 4) continue
+              const midR = (rIn + rOut) / 2
+              const bandW = Math.max(1.5, Math.min(28, rOut - rIn))
+              if (starPt.x + rOut >= -64 && starPt.x - rOut <= width + 64 && starPt.y + rOut >= -64 && starPt.y - rOut <= height + 64) {
+                beltLayer.circle(starPt.x, starPt.y, midR).stroke({ color: '#4f6475', alpha: 0.22, width: bandW })
+              }
+            }
+          }
+
+          // Orbit guides clipped in float64 before PixiJS Graphics upload
+          if (camera.overlays.orbits) {
+            for (const obj of activeSystem.objects) {
+              if (!obj.orbit) continue
+              const lod = evaluateBodyLod(toBodyLodInput(obj), activeSystem.primaryBodyId, kmPerPx, selectedLocalId, trackedLocalId)
+              if (!lod.orbitVisible) continue
+              const parentPos = obj.parentId ? positionByLocalId.get(obj.parentId) ?? ZERO_VEC3 : ZERO_VEC3
+              const cacheKey = `${activeSystem.systemId}:${obj.localId}:${obj.orbit.semiMajorAxisKm}:${obj.orbit.eccentricity}`
+              let sampled = orbitSampleCache.get(cacheKey)
+              if (!sampled) {
+                sampled = sampleOrbitKm(obj.orbit, 160)
+                if (orbitSampleCache.size > 512) orbitSampleCache.clear()
+                orbitSampleCache.set(cacheKey, sampled)
+              }
+              const projected: Vec2[] = sampled.map((pt) =>
+                projectRelativeKmTo2dCss(
+                  {
+                    x: parentPos.x + pt.x - originKm.x,
+                    y: parentPos.y + pt.y - originKm.y,
+                    z: parentPos.z + pt.z - originKm.z,
+                  },
+                  kmPerPx,
+                  width,
+                  height,
+                ),
+              )
+              const strips = clipPolylineToViewport(projected, width, height, 64)
+              for (const strip of strips) {
+                orbitLayer.moveTo(strip[0].x, strip[0].y)
+                for (let i = 1; i < strip.length; i++) orbitLayer.lineTo(strip[i].x, strip[i].y)
+              }
+              if (strips.length > 0) {
+                orbitLayer.stroke({
+                  color: obj.localId === selectedLocalId ? '#5e88a8' : '#2e485c',
+                  width: obj.localId === selectedLocalId ? 1.4 : 1,
+                })
+              }
+            }
+          }
+
+          // Course trajectories & markers (clipped in float64 for deep-zoom stability)
+          if (camera.overlays.courses) {
+            for (const course of activeSystem.courses) {
+              const kind = courseStrokeKind(course)
+              const color = courseColor(kind)
+              const pts = course.trajectory.points
+              if (pts.length >= 2) {
+                const projected = pts.map(({ positionKm }) =>
+                  projectRelativeKmTo2dCss(subtractVec3(positionKm, originKm), kmPerPx, width, height),
+                )
+                if (kind === 'preview' || kind === 'committed') {
+                  const segs = visibleCourseSegments(projected, width, height)
+                  if (segs.length > 0) {
+                    animatedCourses.push({ preview: kind === 'preview', segments: segs })
+                  }
+                }
+                if (kind !== 'preview') {
+                  const strips = clipPolylineToViewport(projected, width, height, 64)
+                  for (const strip of strips) {
+                    courseLayer.moveTo(strip[0].x, strip[0].y)
+                    for (let i = 1; i < strip.length; i++) courseLayer.lineTo(strip[i].x, strip[i].y)
+                  }
+                  if (strips.length > 0) {
+                    if (kind === 'committed') {
+                      courseLayer.stroke({ color: '#245b4c', alpha: 0.7, width: 5, cap: 'round', join: 'round' })
+                    }
+                    courseLayer.stroke({
+                      color,
+                      width: kind === 'committed' || kind === 'forecast' ? 2.5 : 1.5,
+                      cap: 'round',
+                      join: 'round',
+                    })
+                  }
+                }
+              }
+
+              if (course.kind === 'forecast') {
+                for (const sample of pts) {
+                  if (!course.transitionTicks?.has(sample.atTicks)) continue
+                  const p = projectRelativeKmTo2dCss(subtractVec3(sample.positionKm, originKm), kmPerPx, width, height)
+                  if (p.x >= -24 && p.x <= width + 24 && p.y >= -24 && p.y <= height + 24) {
+                    courseLayer.circle(p.x, p.y, 6).stroke({ color, width: 2 })
+                  }
+                }
+                continue
+              }
+
+              const dep = pts[0]?.positionKm
+              const arr = pts.at(-1)?.positionKm
+              if (dep && arr) {
+                const d = projectRelativeKmTo2dCss(subtractVec3(dep, originKm), kmPerPx, width, height)
+                const a = projectRelativeKmTo2dCss(subtractVec3(arr, originKm), kmPerPx, width, height)
+                if (d.x >= -24 && d.x <= width + 24 && d.y >= -24 && d.y <= height + 24) {
+                  courseLayer.rect(d.x - 5, d.y - 5, 10, 10).stroke({ color, width: 2 })
+                }
+                if (a.x >= -30 && a.x <= width + 30 && a.y >= -30 && a.y <= height + 30) {
+                  courseLayer
+                    .poly([a.x, a.y - 11, a.x + 11, a.y, a.x, a.y + 11, a.x - 11, a.y])
+                    .stroke({ color, width: 2 })
+                  courseLayer.circle(a.x, a.y, 16).stroke({ color, width: 1 })
+                }
+              }
+            }
+          }
+
+          // Visible objects -> true-scale discs when zoomed in + symbolic markers + cluster badges
+          const rawMarkers: ScreenMarker[] = []
+          const objByKey = new Map<string, (typeof activeSystem.objects)[number]>()
+
+          for (const obj of activeSystem.objects) {
+            const lod = evaluateBodyLod(toBodyLodInput(obj), activeSystem.primaryBodyId, kmPerPx, selectedLocalId, trackedLocalId)
+            if (!lod.visible) continue
+            const pos = positionByLocalId.get(obj.localId) ?? obj.positionKm
+            const rel = subtractVec3(pos, originKm)
+            const pt = projectRelativeKmTo2dCss(rel, kmPerPx, width, height)
+            const color = mapObjectColor(obj)
+            const key = objectRefKey(obj.ref)
+            objByKey.set(key, obj)
+
+            // True-scale planetary disc/limb when zoomed to planetary/local scale
+            if (lod.renderTrueScale && obj.kind !== 'spacecraft' && obj.kind !== 'station') {
+              const rPx = lod.projectedRadiusPx
+              if (pt.x + rPx >= -64 && pt.x - rPx <= width + 64 && pt.y + rPx >= -64 && pt.y - rPx <= height + 64) {
+                if (rPx <= 12_000) {
+                  markerLayer.circle(pt.x, pt.y, rPx).fill({ color, alpha: 0.24 }).stroke({ color, width: 1.8 })
+                } else {
+                  // Sample visible planetary horizon limb arc in float64 when rPx is huge (e.g. LEO)
+                  const distPx = Math.hypot(width / 2 - pt.x, height / 2 - pt.y)
+                  if (Math.abs(distPx - rPx) < Math.hypot(width, height) * 1.2) {
+                    const baseAngle = Math.atan2(height / 2 - pt.y, width / 2 - pt.x)
+                    const halfSpan = Math.min(Math.PI, (Math.hypot(width, height) * 1.1) / rPx)
+                    const arcPts: Vec2[] = []
+                    for (let i = 0; i <= 48; i++) {
+                      const a = baseAngle - halfSpan + (2 * halfSpan * i) / 48
+                      arcPts.push({ x: pt.x + Math.cos(a) * rPx, y: pt.y + Math.sin(a) * rPx })
+                    }
+                    const clipped = clipPolylineToViewport(arcPts, width, height, 64)
+                    for (const strip of clipped) {
+                      markerLayer.moveTo(strip[0].x, strip[0].y)
+                      for (let i = 1; i < strip.length; i++) markerLayer.lineTo(strip[i].x, strip[i].y)
+                    }
+                    if (clipped.length > 0) markerLayer.stroke({ color, width: 2.2 })
+                  }
+                }
+              }
+            }
+
+            if (pt.x < -30 || pt.x > width + 30 || pt.y < -30 || pt.y > height + 30) continue
+
+            const isSelected = key === selectedKey
+            const isTracked = key === trackedKey
+            rawMarkers.push({
+              ref: obj.ref,
+              label: obj.name,
+              screenX: pt.x,
+              screenY: pt.y,
+              depth: 0,
+              priority: mapObjectPriority(obj.kind) + (isSelected ? 10 : 0) + (isTracked ? 5 : 0),
+            })
+
+            if (obj.kind === 'spacecraft') {
+              const angle = tacticalHeadingAngle(obj.mapHeading)
+              if (angle !== null) {
+                const cos = Math.cos(angle)
+                const sin = Math.sin(angle)
+                const rot = (lx: number, ly: number): [number, number] => [
+                  pt.x + lx * cos - ly * sin,
+                  pt.y + lx * sin + ly * cos,
+                ]
+                if (obj.mapThrusting) {
+                  const p1 = rot(-4, 4), p2 = rot(4, 4), p3 = rot(0, 17)
+                  markerLayer.poly([...p1, ...p2, ...p3]).fill(shipPlumeBlue)
+                }
+                const h1 = rot(0, -9), h2 = rot(8, 7), h3 = rot(0, 3), h4 = rot(-8, 7)
+                markerLayer.poly([...h1, ...h2, ...h3, ...h4]).fill(color)
+              } else {
+                if (obj.mapThrusting) markerLayer.circle(pt.x, pt.y, 8).stroke({ color: shipPlumeBlue, width: 2 })
+                markerLayer.circle(pt.x, pt.y, 4.5).fill(color)
+              }
+            } else if (obj.kind === 'station') {
+              markerLayer.rect(pt.x - 5, pt.y - 5, 10, 10).stroke({ color, width: 2 })
+            } else if (!lod.renderTrueScale) {
+              const r = obj.kind === 'star' ? 9.5 : obj.kind === 'planet' ? 6.5 : 4.5
+              markerLayer.circle(pt.x, pt.y, r).fill({ color, alpha: 0.25 }).stroke({ color, width: 2 })
+            }
+
+            if (isSelected) {
+              const ringR = lod.renderTrueScale && lod.projectedRadiusPx < 240 ? lod.projectedRadiusPx + 6 : 18
+              markerLayer.circle(pt.x, pt.y, ringR).stroke({ color: '#ffffff', width: 1.6 })
+            }
+            if (isTracked) {
+              markerLayer.circle(pt.x, pt.y, 22).stroke({ color: '#69e2f4', width: 1.2, alpha: 0.9 })
+            }
+          }
+
+          lastMarkers = rawMarkers
+          const clusters = clusterScreenMarkers(rawMarkers, 14)
+          if (camera.overlays.labels) {
+            for (const cluster of clusters) {
+              const primaryKey = objectRefKey(cluster.primary.ref)
+              const obj = objByKey.get(primaryKey)
+              if (!obj) continue
+              const pos = positionByLocalId.get(obj.localId) ?? obj.positionKm
+              const extra = cluster.members.length - 1
+              const color = primaryKey === selectedKey ? '#ffffff' : mapObjectColor(obj)
+              const label = getLabel(`obj:${primaryKey}`, color)
+              const zHint = Math.abs(pos.z) >= 1_000 ? `\nZ ${(pos.z / 1_000).toFixed(0)}k km` : ''
+              label.text = extra > 0 ? `${obj.name} (+${extra})` : `${obj.name}${zHint}`
+              label.position.set(
+                Math.max(4, Math.min(cluster.centerX + 14, width - 120)),
+                Math.max(4, Math.min(height - 32, obj.kind === 'planet' ? cluster.centerY - 30 : cluster.centerY + 12)),
+              )
+            }
+          }
+        }
+
+        paintDashes(now)
+        syncAnimation()
+        app.render()
+      }
+
+      function animate(now: number) {
+        animationFrame = 0
+        if (!canAnimate()) return
+        const moved = motion.step(now)
+        const repaintDashes = animatedCourses.length > 0 && now - lastDashPaint >= 38
+        if (moved) {
+          draw()
+        } else if (repaintDashes) {
+          paintDashes(now)
+          app.render()
+        }
+        syncAnimation()
+      }
+
+      function syncAnimation() {
+        if (canAnimate()) {
+          if (!animationFrame) animationFrame = requestAnimationFrame(animate)
+        } else if (animationFrame) {
+          cancelAnimationFrame(animationFrame)
+          animationFrame = 0
+        }
+      }
+
+      const down = (e: PointerEvent) => {
+        if (e.button !== 0) return
+        app.canvas.setPointerCapture(e.pointerId)
+        gesture.down(e.pointerId, e.clientX, e.clientY)
+      }
+
+      const move = (e: PointerEvent) => {
+        const before = [...pointers.values()]
+        const previous = gesture.move(e.pointerId, e.clientX, e.clientY)
+        if (!previous || !gesture.dragging) return
+        const { camera, systems, activeSystem, onCameraChange } = propsRef.current
+        if (pointers.size === 2) {
+          const [a, b] = before
+          const [c, d] = [...pointers.values()]
+          const oldDist = Math.hypot(a.x - b.x, a.y - b.y)
+          const newDist = Math.hypot(c.x - d.x, c.y - d.y)
+          const rect = app.canvas.getBoundingClientRect()
+          let next = camera
+          if (oldDist > 0 && newDist > 0) {
+            const midX = (a.x + b.x) / 2 - rect.left
+            const midY = (a.y + b.y) / 2 - rect.top
+            next = zoomCameraAtPoint(
+              next,
+              next.kmPerCssPixel * (oldDist / newDist),
+              midX,
+              midY,
+              app.screen.width,
+              app.screen.height,
+              systems,
+              activeSystem,
+            )
+          }
+          const panDx = (c.x + d.x - a.x - b.x) / 2
+          const panDy = (c.y + d.y - a.y - b.y) / 2
+          next = panCamera2d(next, panDx, panDy)
+          onCameraChange(next)
+        } else if (pointers.size === 1 && !gesture.multiTouch) {
+          onCameraChange(panCamera2d(camera, e.clientX - previous.x, e.clientY - previous.y))
+        }
+      }
+
+      const up = (e: PointerEvent) => {
+        if (gesture.up(e.pointerId, e.clientX, e.clientY) && e.button === 0) {
+          const rect = app.canvas.getBoundingClientRect()
+          const x = e.clientX - rect.left
+          const y = e.clientY - rect.top
+          const pick = pickMarkersAtPoint(lastMarkers, x, y)
+          if (pick.kind === 'single') {
+            propsRef.current.onSelect(pick.target.ref)
+          } else if (pick.kind === 'ambiguous') {
+            propsRef.current.onAmbiguousPick(
+              pick.candidates.map((c) => ({ ref: c.ref, label: c.label })),
+              pick.screenX,
+              pick.screenY,
+            )
+          }
+        }
+        if (app.canvas.hasPointerCapture(e.pointerId)) {
+          app.canvas.releasePointerCapture(e.pointerId)
+        }
+      }
+
+      const cancel = (e: Event) => {
+        if (e.type === 'lostpointercapture' && !pointers.has((e as PointerEvent).pointerId)) return
+        gesture.cancel()
+      }
+
+      const wheel = (e: WheelEvent) => {
+        e.preventDefault()
+        const rect = app.canvas.getBoundingClientRect()
+        const factor = Math.exp(wheelPixels(e, element.clientHeight) * 0.0012)
+        const { camera, systems, activeSystem, onCameraChange } = propsRef.current
+        onCameraChange(
+          zoomCameraAtPoint(
+            camera,
+            camera.kmPerCssPixel * factor,
+            e.clientX - rect.left,
+            e.clientY - rect.top,
+            app.screen.width,
+            app.screen.height,
+            systems,
+            activeSystem,
+          ),
+        )
+      }
+
+      const lost = (e: Event) => {
+        e.preventDefault()
+        contextLost = true
+        syncAnimation()
+        setError('2D map graphics context lost. Switch views or reload to recover.')
+      }
+
+      app.canvas.addEventListener('pointerdown', down)
+      app.canvas.addEventListener('pointermove', move)
+      app.canvas.addEventListener('pointerup', up)
+      app.canvas.addEventListener('pointercancel', cancel)
+      app.canvas.addEventListener('lostpointercapture', cancel)
+      window.addEventListener('blur', cancel)
+      app.canvas.addEventListener('wheel', wheel, { passive: false })
+      app.canvas.addEventListener('webglcontextlost', lost)
+
+      redrawRef.current = draw
+      const resize = new ResizeObserver(() => {
+        app.resize()
+        propsRef.current.onViewportResize?.(app.screen.width, app.screen.height)
+        redrawRef.current()
+      })
+      resize.observe(element)
+      const visibility = () => redrawRef.current()
+      const intersection = new IntersectionObserver(([entry]) => {
+        visibleOnPage = entry.isIntersecting
+        redrawRef.current()
+      })
+      intersection.observe(element)
+      document.addEventListener('visibilitychange', visibility)
+      reducedMotion.addEventListener('change', visibility)
+
+      propsRef.current.onViewportResize?.(app.screen.width, app.screen.height)
+      draw()
+
+      cleanup = () => {
+        redrawRef.current = () => {}
+        cancelAnimationFrame(animationFrame)
+        intersection.disconnect()
+        reducedMotion.removeEventListener('change', visibility)
+        resize.disconnect()
+        document.removeEventListener('visibilitychange', visibility)
+        app.canvas.removeEventListener('pointerdown', down)
+        app.canvas.removeEventListener('pointermove', move)
+        app.canvas.removeEventListener('pointerup', up)
+        app.canvas.removeEventListener('pointercancel', cancel)
+        app.canvas.removeEventListener('lostpointercapture', cancel)
+        window.removeEventListener('blur', cancel)
+        app.canvas.removeEventListener('wheel', wheel)
+        app.canvas.removeEventListener('webglcontextlost', lost)
+        app.destroy({ removeView: true, releaseGlobalResources: false }, { children: true })
+      }
+    })().catch(() => {
+      if (!disposed) setError('2D map graphics unavailable. Try switching to 3D or use the object navigator.')
+    })
+
+    return () => {
+      disposed = true
+      cleanup()
+    }
+  }, [])
+
+  return (
+    <div className="multiscale-canvas-host" ref={hostRef}>
+      {error && (
+        <p className="map-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}

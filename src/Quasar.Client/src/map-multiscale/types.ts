@@ -41,13 +41,22 @@ export type SystemFrameBasis = {
   readonly epochTicks?: string
 }
 
+export type CampaignFamily = 'legacy' | 'seeded'
+
+export type CampaignRef = {
+  readonly family: CampaignFamily
+  readonly campaignId: string
+}
+
 export type CelestialBodyKind = 'star' | 'planet' | 'moon' | 'small-body'
 
 /**
  * Typed globally scoped object reference shared across map, navigator tree, inspector,
- * deep links, and multi-window workspaces.
+ * deep links, and multi-window workspaces (reconciled A3 contract).
+ * Note: `sectorHint` is strictly a non-identity lookup optimization, never part of objectRefKey().
  */
 export type GlobalObjectRef =
+  | { readonly kind: 'region'; readonly regionId: string }
   | { readonly kind: 'system'; readonly systemId: string; readonly sectorHint?: SectorAddress }
   | {
       readonly kind: 'body'
@@ -64,9 +73,19 @@ export type GlobalObjectRef =
       readonly bodyId: string | null
       readonly installationId: string
     }
+  | {
+      readonly kind: 'surface-vehicle'
+      readonly systemId: string
+      readonly bodyId: string
+      readonly vehicleId: string
+    }
+
+export type CampaignObjectRef = CampaignRef & { readonly target: GlobalObjectRef }
 
 export function objectRefKey(ref: GlobalObjectRef): string {
   switch (ref.kind) {
+    case 'region':
+      return `region:${ref.regionId}`
     case 'system':
       return `system:${ref.systemId}`
     case 'body':
@@ -77,6 +96,8 @@ export function objectRefKey(ref: GlobalObjectRef): string {
       return `spacecraft:${ref.systemId ?? 'interstellar'}:${ref.spacecraftId}`
     case 'installation':
       return `installation:${ref.systemId}:${ref.bodyId ?? 'orbital'}:${ref.installationId}`
+    case 'surface-vehicle':
+      return `surface-vehicle:${ref.systemId}:${ref.bodyId}:${ref.vehicleId}`
   }
 }
 
