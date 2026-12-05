@@ -26,6 +26,7 @@ import {
   type UniversePreset,
   type UniverseStatus,
 } from './universeApi'
+import '../planets/planets.css'
 import './galaxyLab.css'
 
 const SystemMap = lazy(() => import('../SystemMap'))
@@ -201,6 +202,7 @@ export default function GalaxyLabApp() {
   const [selectedBody, setSelectedBody] = useState<ScopedBodyDefinition | null>(null)
 
   const [busy, setBusy] = useState(false)
+  const [setupOpen, setSetupOpen] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -235,6 +237,7 @@ export default function GalaxyLabApp() {
         setStatus(nextStatus)
         setPresets(nextPresets)
         setCampaigns(nextCampaigns)
+        if (nextStatus.hasCampaign) setSetupOpen(false)
         if (!nextStatus.allowDeveloperOmniscient) setMode('civilization')
       },
       (err: unknown) => {
@@ -328,6 +331,7 @@ export default function GalaxyLabApp() {
       setDefinition(null)
       setSnapshot(null)
       setTab('galaxy')
+      setSetupOpen(false)
       setNotice(`Created seeded campaign "${displayName}" (${next.regionName}).`)
       const list = await universeApi.listCampaigns()
       setCampaigns(list)
@@ -376,6 +380,7 @@ export default function GalaxyLabApp() {
       setSelectedSystem(null)
       setSelectedBody(null)
       setTab('galaxy')
+      setSetupOpen(false)
       setNotice(`Loaded campaign "${loaded.campaign?.displayName ?? campaignId}".`)
     } catch (err) {
       handleCommandError(err, 'Failed to load seeded campaign.')
@@ -517,7 +522,7 @@ export default function GalaxyLabApp() {
       </section>
 
       {error && (
-        <div className="galaxy-error" role="alert" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+        <div className="galaxy-error" role="alert">
           <span>{error}</span>
           <button type="button" className="galaxy-btn" onClick={() => void refreshMeta()}>
             Refresh state
@@ -531,80 +536,88 @@ export default function GalaxyLabApp() {
       )}
 
       <div className="galaxy-grid">
-        <aside className="galaxy-card" aria-label="Seeded campaign controls">
-          <h2>Seeded Campaign Entry</h2>
-          <form onSubmit={(event) => void handleCreate(event)} className="galaxy-card" style={{ padding: '0.5rem' }}>
-            <div className="galaxy-form-row">
-              <input
-                aria-label="Campaign name"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Campaign name"
-                required
-              />
-              <select aria-label="Universe preset" value={presetId} onChange={(e) => setPresetId(e.target.value)}>
-                {(presets.length > 0
-                  ? presets
-                  : [{ id: 'dev-small', label: 'Dev Small', radiusParsecs: 6, sectorWidthParsecs: 2, densityPerCubicParsec: 0.085 }]
-                ).map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="galaxy-form-row">
-              <input
-                aria-label="32-character hex seed"
-                value={seedHex}
-                onChange={(e) => setSeedHex(e.target.value)}
-                placeholder="32 hex digits (optional)"
-                style={{ flex: 1 }}
-              />
-              <button type="submit" className="galaxy-btn primary" disabled={busy}>
-                New Seeded Campaign
-              </button>
-            </div>
-          </form>
-
-          {status?.hasCampaign && (
-            <div className="galaxy-form-row">
-              <input
-                aria-label="Checkpoint label"
-                value={saveLabel}
-                onChange={(e) => setSaveLabel(e.target.value)}
-                placeholder="Checkpoint label"
-                style={{ flex: 1 }}
-              />
-              <button type="button" className="galaxy-btn" disabled={busy} onClick={() => void handleSave()}>
-                Save
-              </button>
-            </div>
-          )}
-
-          {campaigns.length > 0 && (
-            <div>
-              <h3>Stored Seeded Campaigns</h3>
-              <ul className="galaxy-list" style={{ maxHeight: 150 }}>
-                {campaigns.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      className={`galaxy-list-item ${status?.campaign?.id === item.id ? 'selected' : ''}`}
-                      disabled={busy}
-                      onClick={() => void handleLoadCampaign(item.id)}
-                    >
-                      <span>{item.displayName}</span>
-                      <span className="badge">seq {item.headSequence}</span>
+        <aside className="galaxy-sidebar" aria-label="Seeded campaign controls">
+          <div className="galaxy-card">
+            <details
+              className="galaxy-details"
+              open={setupOpen}
+              onToggle={(event) => setSetupOpen((event.currentTarget as HTMLDetailsElement).open)}
+            >
+              <summary>Seeded Campaign Setup &amp; Saves</summary>
+              <div className="galaxy-details-body">
+                <form onSubmit={(event) => void handleCreate(event)} className="galaxy-details-body">
+                  <div className="galaxy-form-row">
+                    <input
+                      aria-label="Campaign name"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Campaign name"
+                      required
+                    />
+                    <select aria-label="Universe preset" value={presetId} onChange={(e) => setPresetId(e.target.value)}>
+                      {(presets.length > 0
+                        ? presets
+                        : [{ id: 'dev-small', label: 'Dev Small', radiusParsecs: 6, sectorWidthParsecs: 2, densityPerCubicParsec: 0.085 }]
+                      ).map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="galaxy-form-row">
+                    <input
+                      aria-label="32-character hex seed"
+                      value={seedHex}
+                      onChange={(e) => setSeedHex(e.target.value)}
+                      placeholder="32 hex digits (optional)"
+                    />
+                    <button type="submit" className="galaxy-btn primary" disabled={busy}>
+                      New Seeded Campaign
                     </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+                  </div>
+                </form>
+
+                {status?.hasCampaign && (
+                  <div className="galaxy-form-row">
+                    <input
+                      aria-label="Checkpoint label"
+                      value={saveLabel}
+                      onChange={(e) => setSaveLabel(e.target.value)}
+                      placeholder="Checkpoint label"
+                    />
+                    <button type="button" className="galaxy-btn" disabled={busy} onClick={() => void handleSave()}>
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                {campaigns.length > 0 && (
+                  <div>
+                    <h3>Stored Seeded Campaigns</h3>
+                    <ul className="galaxy-list" style={{ maxHeight: 150 }}>
+                      {campaigns.map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            className={`galaxy-list-item ${status?.campaign?.id === item.id ? 'selected' : ''}`}
+                            disabled={busy}
+                            onClick={() => void handleLoadCampaign(item.id)}
+                          >
+                            <span>{item.displayName}</span>
+                            <span className="badge">seq {item.headSequence}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </details>
+          </div>
 
           {status?.hasCampaign && (
-            <div>
+            <div className="galaxy-card">
               <h3>Visible Systems ({systems.length})</h3>
               <ul className="galaxy-list">
                 {systems.map((sys) => (
@@ -649,7 +662,7 @@ export default function GalaxyLabApp() {
           )}
         </aside>
 
-        <main style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <main className="galaxy-main">
           {!status?.hasCampaign && (
             <div className="galaxy-card">
               <h2>Welcome to Galaxy Lab</h2>

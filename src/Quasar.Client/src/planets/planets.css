@@ -78,17 +78,22 @@
   padding: 8px 12px;
   border-bottom: 1px solid #233846;
   color: #b7cfdc;
+  min-width: 0;
+  max-width: 100%;
 }
 .geography-controls label,
 .geography-point-form label {
   display: grid;
   gap: 3px;
   font-size: 0.8rem;
+  min-width: 0;
+  max-width: 100%;
 }
 .geography-controls select,
 .geography-point-form input {
   min-height: 34px;
   min-width: 0;
+  max-width: 100%;
   font-size: 1rem;
 }
 .geography-controls .geography-check,
@@ -105,6 +110,9 @@
 }
 .geography-controls small {
   align-self: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .geography-inspection,
 .geography-point,
@@ -112,6 +120,7 @@
   display: grid;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 .geography-inspection h2,
 .geography-inspection p {
@@ -126,13 +135,21 @@
 }
 .geography-point dl {
   margin: 0;
+  min-width: 0;
 }
 .geography-point dl div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
+}
+.geography-point dt {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .geography-point dd {
+  margin: 0;
+  min-width: 0;
   text-align: end;
   overflow-wrap: anywhere;
 }
