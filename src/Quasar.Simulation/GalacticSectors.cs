@@ -83,6 +83,8 @@ public static class UniversePresets
             stages.Add(new(StellarGenerator.StageName, StellarGenerator.StageVersion, []));
         if (!extraNames.Contains(SystemFormationGenerator.StageName))
             stages.Add(new(SystemFormationGenerator.StageName, SystemFormationGenerator.StageVersion, []));
+        if (!extraNames.Contains(SystemCatalogueBuilder.StageName))
+            stages.Add(new(SystemCatalogueBuilder.StageName, SystemCatalogueBuilder.StageVersion, []));
         if (!additionalStages.IsDefaultOrEmpty)
             stages.AddRange(additionalStages);
         return new(seed, region ?? Local100LightYears, generationEpochTicks, UniverseManifest.CurrentIdentityVersion, stages.ToImmutable());

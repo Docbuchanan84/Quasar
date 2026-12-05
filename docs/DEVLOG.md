@@ -1,5 +1,21 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 physical descriptors and celestial catalogues
+
+- Added `SystemCatalogueBuilder`, `GeneratedSystemCatalogue`,
+  `PlanetaryGenerationDescriptor`, and `PlanetaryEnvironmentClass` in
+  `src/Quasar.Simulation/SystemCatalogueBuilder.cs` for stage
+  `system-catalogues` v1, and registered the pin in
+  `UniversePresets.CreateManifest`.
+- Implemented a single mass/radius/GM/density/gravity/escape-velocity pipeline
+  with separate calibrated composition domains (rocky, ice, sub-Neptune, ice
+  giant, gas giant), elliptic time-mean irradiation, explicit pressure-level vs
+  solid-surface physical definitions, final periapsis/Roche/Hill validation,
+  and `SystemDefinition` / `CelestialPositionService` construction while
+  routing Sol through `AuthoredSystems.CreateSol()`.
+- Added `SystemCatalogueBuilderTests` and [system catalogues](SYSTEM_CATALOGUES.md)
+  for [Phase G2 issue #79](https://github.com/Docbuchanan84/Quasar/issues/79).
+
 ## 2026-12-04 — Universe Generation 0.1 system formation candidates and small-body fields
 
 - Added `SystemFormationGenerator`, `SystemFormationBlueprint`,
