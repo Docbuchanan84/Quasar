@@ -1,6 +1,13 @@
+import { useEffect, useRef } from 'react'
 import CoursePanel from '../CoursePanel.tsx'
 import SpacecraftInspector from '../SpacecraftInspector.tsx'
 import CelestialInspector from '../planets/CelestialInspector.tsx'
+import ObjectPreviewCard, { type ObjectPreviewKind } from './ObjectPreviewCard.tsx'
+
+function formatEnvironmentClass(value?: string | null): string {
+  if (!value) return 'Unsurveyed'
+  return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/\s+Atmosphere$/i, '')
+}
 import {
   sailcraftId,
   surveyorId,
@@ -71,9 +78,16 @@ export default function UniversalInspector({
   onOpenDetails,
   onCloseMobile,
 }: UniversalInspectorProps) {
-  if (!selectedRef) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const key = selectedRef ? objectRefKey(selectedRef) : null
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+  }, [key])
+
+  if (!selectedRef || !key) {
     return (
-      <div className="workbench-pane-scroll" aria-label="Selected object inspector">
+      <div ref={scrollRef} className="workbench-pane-scroll" aria-label="Selected object inspector">
         <p className="muted" style={{ margin: 0, fontSize: '0.84rem' }}>
           Select any star system, celestial body, spacecraft, or installation on the map or in the navigator to
           inspect it here.
@@ -82,14 +96,15 @@ export default function UniversalInspector({
     )
   }
 
-  const key = objectRefKey(selectedRef)
-
   // Resolve system summary if a system is selected
   if (selectedRef.kind === 'system') {
     const sys = systems.find((s) => s.systemId === selectedRef.systemId)
     const def = seededDefinition?.systemId === selectedRef.systemId ? seededDefinition : null
+    const sysName = sys?.displayName ?? def?.displayName ?? selectedRef.systemId
+    const spectral = sys?.spectralClass ?? def?.spectralClass
+    const distLy = sys?.distanceLightYears
     return (
-      <div className="workbench-pane-scroll" aria-label="Selected object inspector">
+      <div ref={scrollRef} className="workbench-pane-scroll" aria-label="Selected object inspector">
         <div className="inspector-header">
           <div className="shell-row">
             <span className="inspector-eyebrow">Star System</span>
@@ -99,7 +114,7 @@ export default function UniversalInspector({
               </button>
             )}
           </div>
-          <h2>{sys?.displayName ?? def?.displayName ?? selectedRef.systemId}</h2>
+          <h2>{sysName}</h2>
           <div className="inspector-actions">
             <button type="button" className="shell-btn primary" onClick={() => onFocus(selectedRef)}>
               Focus System
@@ -109,6 +124,14 @@ export default function UniversalInspector({
             </button>
           </div>
         </div>
+
+        <ObjectPreviewCard
+          id={selectedRef.systemId}
+          name={sysName}
+          kind="system"
+          spectralClass={spectral}
+          subtitle={`${spectral ?? 'Star System'}${distLy != null ? ` · ${distLy.toFixed(1)} ly` : ''}`}
+        />
 
         <dl className="inspector-facts">
           <div>
@@ -149,17 +172,24 @@ export default function UniversalInspector({
   // Resolve belt if selected
   if (selectedRef.kind === 'belt') {
     const belt = activeSystem?.belts.find((b) => b.id === selectedRef.beltId)
+    const beltName = belt?.name ?? selectedRef.beltId
     return (
-      <div className="workbench-pane-scroll" aria-label="Selected object inspector">
+      <div ref={scrollRef} className="workbench-pane-scroll" aria-label="Selected object inspector">
         <div className="inspector-header">
           <span className="inspector-eyebrow">Small-Body Belt</span>
-          <h2>{belt?.name ?? selectedRef.beltId}</h2>
+          <h2>{beltName}</h2>
           <div className="inspector-actions">
             <button type="button" className="shell-btn primary" onClick={() => onFocus(selectedRef)}>
               Focus
             </button>
           </div>
         </div>
+        <ObjectPreviewCard
+          id={selectedRef.beltId}
+          name={beltName}
+          kind="belt"
+          subtitle={belt ? `${belt.kind} · ${(belt.innerRadiusKm / KM_PER_AU).toFixed(2)}–${(belt.outerRadiusKm / KM_PER_AU).toFixed(2)} AU` : 'Small-body belt'}
+        />
         {belt && (
           <dl className="inspector-facts">
             <div>
@@ -194,8 +224,52 @@ export default function UniversalInspector({
     ? Math.hypot(obj.velocityKmPerSecond.x, obj.velocityKmPerSecond.y, obj.velocityKmPerSecond.z)
     : null
 
+  const displayName =
+    obj?.name ??
+    (selectedRef.kind === 'body'
+      ? selectedRef.bodyId
+      : selectedRef.kind === 'spacecraft'
+        ? selectedRef.spacecraftId
+        : 'Selected Object')
+  const previewKind: ObjectPreviewKind =
+    obj?.kind === 'star' ||
+    obj?.kind === 'planet' ||
+    obj?.kind === 'moon' ||
+    obj?.kind === 'spacecraft' ||
+    obj?.kind === 'station'
+      ? obj.kind
+      : selectedRef.kind === 'spacecraft'
+        ? 'spacecraft'
+        : selectedRef.kind === 'installation'
+          ? 'station'
+          : 'small-body'
+  const spacecraftDrive: 'torch' | 'sail' | 'electric' | 'generic' =
+    controlObj?.solarSail || controlObj?.id === sailcraftId
+      ? 'sail'
+      : controlObj?.shipStatus?.electricDrive
+        ? 'electric'
+        : controlObj?.shipStatus?.propulsion
+          ? 'torch'
+          : 'generic'
+  const previewSubtitle =
+    previewKind === 'spacecraft'
+      ? spacecraftDrive === 'sail'
+        ? 'Solar sail vessel (placeholder schematic)'
+        : spacecraftDrive === 'electric'
+          ? 'Fission-electric vessel (placeholder schematic)'
+          : spacecraftDrive === 'torch'
+            ? 'Fusion torch vessel (placeholder schematic)'
+            : 'Orbital spacecraft (placeholder schematic)'
+      : previewKind === 'star'
+        ? `${seededDefinition?.spectralClass ?? 'Primary star'}${obj && obj.radiusKm > 0 ? ` · ${obj.radiusKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km` : ''}`
+        : scopedBodyDef
+          ? `${formatEnvironmentClass(scopedBodyDef.environmentClass)} · ${scopedBodyDef.hasSolidSurface ? 'Solid surface' : 'Pressure level'}`
+          : obj && obj.radiusKm > 0
+            ? `Radius ${obj.radiusKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km`
+            : undefined
+
   return (
-    <div className="workbench-pane-scroll" aria-label="Selected object inspector">
+    <div ref={scrollRef} className="workbench-pane-scroll" aria-label="Selected object inspector">
       <div className="inspector-header">
         <div className="shell-row">
           <span className="inspector-eyebrow">{obj?.kind ?? selectedRef.kind}</span>
@@ -205,7 +279,7 @@ export default function UniversalInspector({
             </button>
           )}
         </div>
-        <h2>{obj?.name ?? (selectedRef.kind === 'body' ? selectedRef.bodyId : selectedRef.kind === 'spacecraft' ? selectedRef.spacecraftId : 'Selected Object')}</h2>
+        <h2>{displayName}</h2>
         <div className="inspector-actions">
           <button type="button" className="shell-btn" onClick={() => onFocus(selectedRef)}>
             Focus
@@ -222,6 +296,17 @@ export default function UniversalInspector({
           </button>
         </div>
       </div>
+
+      <ObjectPreviewCard
+        id={obj?.localId ?? key}
+        name={displayName}
+        kind={previewKind}
+        environmentClass={scopedBodyDef?.environmentClass}
+        spectralClass={seededDefinition?.spectralClass}
+        spacecraftDrive={spacecraftDrive}
+        thrusting={Boolean(obj?.mapThrusting)}
+        subtitle={previewSubtitle}
+      />
 
       {/* Legacy spacecraft quick launch buttons when eligible */}
       {family === 'legacy' && legacy && controlWorld && (
@@ -341,7 +426,7 @@ export default function UniversalInspector({
             <dl className="inspector-facts">
               <div>
                 <dt>Environment</dt>
-                <dd>{scopedBodyDef.environmentClass ?? (scopedBodyDef.isSurveyed ? 'Surveyed' : 'Unsurveyed')}</dd>
+                <dd>{formatEnvironmentClass(scopedBodyDef.environmentClass)}</dd>
               </div>
               <div>
                 <dt>Surface</dt>

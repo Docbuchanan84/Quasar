@@ -1,5 +1,31 @@
 # Development log
 
+## 2026-12-05 — Smooth high-zoom planetary contours, compact filterable/sortable navigator, PC viewport lock, and inspector previews
+
+- Fixed squared-off/stair-stepped contours at higher zoom levels on generated
+  planets (`src/Quasar.Simulation/PlanetaryBackbone.cs`): `SampleCanonicalSurface`
+  now evaluates the continuous spherical base relief function (matching cell
+  centers bit-for-bit) with smooth shoreline detail blending instead of flat
+  nearest-cell cubed-sphere plateaus, and bathymetry bed elevations follow the
+  continuous surface. Added regression test
+  `HighZoomSurfaceSamplesRemainSmoothAcrossCubedSphereCellBoundaries` in
+  `tests/Quasar.Simulation.Tests/PlanetaryBackboneTests.cs`.
+- Redesigned `ObjectNavigator.tsx` and `shell.css` for compact rows in all
+  contexts (overriding global 44px button bloat), removed the "Go" buttons so
+  single tap/click focuses and selects the item on the map while double-click or
+  long-press opens Details, and added object/system filtering and sorting
+  (defaulting to inner-to-outer orbital order for planets/moons and nearest
+  distance for star systems).
+- Locked desktop map workbench height to `100dvh` (`shell.css`) so the map
+  always ends cleanly at the bottom of the screen with all camera controls and
+  the dynamic scale bar visible without vertical scrolling; moved the active
+  object inspector directly below the map on stacked mobile view and fixed
+  overlapping `.inspector-facts` labels.
+- Added `ObjectPreviewCard.tsx` to render shaded graphical previews of inspected
+  planets (including Earth/Mars textures and environment-styled procedural
+  globes), moons, spectral-tinted stars/systems, belts, stations, and
+  drive-class spacecraft schematic placeholders in `UniversalInspector.tsx`.
+
 ## 2026-12-05 — Seeded Universe spacecraft operations, Continuous clock, and Dev Tools vessel spawner
 
 - Generalized spacecraft factory, telemetry, finite-burn/patched course search,
