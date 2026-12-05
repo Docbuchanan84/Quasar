@@ -16,6 +16,7 @@
     "check:renderers": "node scripts/check-renderers.mjs",
     "test:maps": "node --test scripts/test-map-navigation.mjs",
     "test:coordinates": "node --test scripts/map-coordinates.test.mjs",
+    "test:multiscale": "node --test scripts/test-multiscale-map.mjs",
     "test:inspector": "node --test scripts/test-inspector-telemetry.mjs",
     "test:galaxy": "node --test scripts/test-galaxy-lab.mjs",
     "preview": "vite preview"

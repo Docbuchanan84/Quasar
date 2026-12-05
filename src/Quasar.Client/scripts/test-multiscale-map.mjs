@@ -1,0 +1,465 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { performance } from 'node:perf_hooks'
+import { NullEngine } from '@babylonjs/core/Engines/nullEngine.js'
+import { Scene } from '@babylonjs/core/scene.js'
+import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera.js'
+import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector.js'
+import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder.js'
+import '@babylonjs/core/Culling/ray.js'
+import { Container, Graphics } from 'pixi.js'
+
+import {
+  IDENTITY_FRAME_BASIS,
+  KM_PER_AU,
+  KM_PER_LIGHT_YEAR,
+  KM_PER_PARSEC,
+  MAX_KM_PER_CSS_PIXEL,
+  MIN_KM_PER_CSS_PIXEL,
+  SCENE_CAMERA_MAX_Z,
+  SCENE_CAMERA_MIN_Z,
+  SCENE_RADIUS_MAX,
+  SCENE_RADIUS_MIN,
+  cameraDistanceKmToKmPerPixel,
+  clipPolylineToViewport,
+  createSolFrameBasis,
+  displacementGalacticKm,
+  float64UlpKm,
+  galacticPointToSystemKm,
+  kmPerPixelToCameraDistanceKm,
+  projectRelativeKmTo2dCss,
+  selectSceneScaleBand,
+  subtractVec3,
+  systemPointToGalactic,
+  toFloatingOriginSceneFloat32,
+} from '../src/map-multiscale/precision.ts'
+import {
+  SYSTEM_FRAME_ENTER_SPAN_KM,
+  SYSTEM_FRAME_EXIT_SPAN_KM,
+  clusterScreenMarkers,
+  evaluateBodyLod,
+  evaluateFrameTransition,
+  formatMultiscaleRuler,
+  pickMarkersAtPoint,
+  resolveScaleBand,
+} from '../src/map-multiscale/scaleAndLod.ts'
+import { objectRefKey } from '../src/map-multiscale/types.ts'
+
+test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
+  const scenarios = [
+    { name: 'Earth orbit (1 AU)', offsetKm: { x: KM_PER_AU, y: 12_500_000, z: -450_000 }, sepMetres: 1.0 },
+    { name: 'Kuiper belt (40 AU)', offsetKm: { x: 40 * KM_PER_AU, y: -15 * KM_PER_AU, z: 2 * KM_PER_AU }, sepMetres: 1.0 },
+    { name: 'Earth orbit (10 m separation)', offsetKm: { x: KM_PER_AU, y: 0, z: 0 }, sepMetres: 10.0 },
+  ]
+
+  const legacyMapScale = 1 / 1_000_000
+  const kmPerPx = 1e-4 // 0.1 m/px -> 1 m = 10 px
+  const cameraDistKm = kmPerPixelToCameraDistanceKm(kmPerPx, 720, 0.8)
+  const band = selectSceneScaleBand(cameraDistKm)
+
+  for (const scenario of scenarios) {
+    const shipA = scenario.offsetKm
+    const shipB = { x: shipA.x + scenario.sepMetres / 1_000, y: shipA.y, z: shipA.z }
+
+    // Legacy naive path: scale absolute km by 1e-6 then upload to float32 WebGL buffer.
+    const naiveAx = Math.fround(shipA.x * legacyMapScale)
+    const naiveBx = Math.fround(shipB.x * legacyMapScale)
+    assert.equal(naiveAx, naiveBx, `${scenario.name}: legacy float32 collapses meter separation to 0`)
+
+    // Proposed multiscale path: float64 camera-relative subtraction BEFORE power-of-two scale + float32.
+    const focus = shipA
+    const relA = subtractVec3(shipA, focus)
+    const relB = subtractVec3(shipB, focus)
+    const f32A = toFloatingOriginSceneFloat32(relA, band.sceneUnitsPerKm)
+    const f32B = toFloatingOriginSceneFloat32(relB, band.sceneUnitsPerKm)
+    const recoveredMetres = ((f32B.x - f32A.x) / band.sceneUnitsPerKm) * 1_000
+    assert.ok(
+      Math.abs(recoveredMetres - scenario.sepMetres) < 1e-3,
+      `${scenario.name}: expected ${scenario.sepMetres} m, got ${recoveredMetres} m`,
+    )
+  }
+})
+
+test('dual-component GalacticPosition preserves meter separation at 30 pc from Sol and documents float64 limits', () => {
+  const systemAnchor = { x: 24.3, y: -13.7, z: 10.9 } // ~30 pc from Sol (~98 ly)
+  const localPlanetKm = { x: 5 * KM_PER_AU, y: -2 * KM_PER_AU, z: 0.1 * KM_PER_AU }
+  const shipA = { anchorParsecs: systemAnchor, offsetKm: localPlanetKm }
+  const shipB = { anchorParsecs: systemAnchor, offsetKm: { ...localPlanetKm, x: localPlanetKm.x + 0.001 } }
+
+  // Same anchor cancels identically to 0 before offset subtraction.
+  const delta = displacementGalacticKm(shipB, shipA)
+  const sepMetres = Math.hypot(delta.x, delta.y, delta.z) * 1_000
+  assert.ok(Math.abs(sepMetres - 1.0) < 1e-4, `30 pc system offset: expected 1.0 m, got ${sepMetres} m`)
+
+  // Verify documented float64 ULP bounds across scales (exact IEEE 754 binary64 exponents):
+  // 1 AU (~1.5e8 km)      -> 2^-25 km (~0.030 mm)
+  // 40 AU (~6.0e9 km)     -> 2^-20 km (~0.954 mm)
+  // 1,000 AU (~1.5e11 km) -> 2^-15 km (~30.5 mm)
+  // 35,000 AU (~5.2e12 km)-> 2^-10 km (~0.977 m)
+  // 60,000 AU (~9.0e12 km)-> 2^-9 km  (~1.953 m) -> exceeds 1 m above 2^43 km (~58,798 AU / 0.93 ly)
+  assert.ok(float64UlpKm(KM_PER_AU) * 1_000 < 0.0001)
+  assert.ok(float64UlpKm(40 * KM_PER_AU) * 1_000 < 0.001)
+  assert.ok(float64UlpKm(1_000 * KM_PER_AU) * 1_000 < 0.035)
+  assert.ok(float64UlpKm(35_000 * KM_PER_AU) * 1_000 < 1.0)
+  assert.ok(float64UlpKm(60_000 * KM_PER_AU) * 1_000 > 1.9)
+})
+
+test('Babylon.js NullEngine 3D projection and mesh picking agree with 2D at 1-metre ship separation at 40 AU', () => {
+  const width = 1280
+  const height = 720
+  const kmPerPx = 1e-4 // 0.1 m/px -> 1 m apart = 10 CSS px, 5 m apart = 50 CSS px
+  const focusKm = { x: 40 * KM_PER_AU, y: -10 * KM_PER_AU, z: 3 * KM_PER_AU }
+  const shipAKm = focusKm
+  const shipBKm = { x: focusKm.x + 0.005, y: focusKm.y, z: focusKm.z } // 5.0 m east
+
+  const engine = new NullEngine({ renderWidth: width, renderHeight: height })
+  const scene = new Scene(engine)
+  scene.useRightHandedSystem = true
+
+  try {
+    const camera = new ArcRotateCamera('multiscale-cam', Math.PI / 2, Math.PI / 2, 64, Vector3.Zero(), scene)
+    // Top-down Z-up camera matching 2D XY plane for direct pixel equivalence proof.
+    camera.upVector = new Vector3(0, 0, 1)
+    camera.alpha = -Math.PI / 2
+    camera.beta = 0.0001 // essentially top-down along +Z
+    camera.minZ = SCENE_CAMERA_MIN_Z
+    camera.maxZ = SCENE_CAMERA_MAX_Z
+
+    const cameraDistKm = kmPerPixelToCameraDistanceKm(kmPerPx, height, camera.fov)
+    const band = selectSceneScaleBand(cameraDistKm)
+    camera.radius = band.cameraRadiusSceneUnits
+    assert.ok(camera.radius >= SCENE_RADIUS_MIN && camera.radius <= SCENE_RADIUS_MAX)
+
+    const pA = toFloatingOriginSceneFloat32(subtractVec3(shipAKm, focusKm), band.sceneUnitsPerKm)
+    const pB = toFloatingOriginSceneFloat32(subtractVec3(shipBKm, focusKm), band.sceneUnitsPerKm)
+
+    const meshA = MeshBuilder.CreateSphere('ship-a', { diameter: 0.8, segments: 8 }, scene)
+    meshA.position.set(pA.x, pA.y, pA.z)
+    meshA.metadata = { objectId: 'ship-a' }
+
+    const meshB = MeshBuilder.CreateSphere('ship-b', { diameter: 0.8, segments: 8 }, scene)
+    meshB.position.set(pB.x, pB.y, pB.z)
+    meshB.metadata = { objectId: 'ship-b' }
+
+    scene.render()
+
+    const viewport = camera.viewport.toGlobal(width, height)
+    const transform = scene.getTransformMatrix()
+    const proj3dA = Vector3.Project(meshA.position, Matrix.Identity(), transform, viewport)
+    const proj3dB = Vector3.Project(meshB.position, Matrix.Identity(), transform, viewport)
+
+    const proj2dA = projectRelativeKmTo2dCss(subtractVec3(shipAKm, focusKm), kmPerPx, width, height)
+    const proj2dB = projectRelativeKmTo2dCss(subtractVec3(shipBKm, focusKm), kmPerPx, width, height)
+
+    const sep2dPx = Math.hypot(proj2dB.x - proj2dA.x, proj2dB.y - proj2dA.y)
+    const sep3dPx = Math.hypot(proj3dB.x - proj3dA.x, proj3dB.y - proj3dA.y)
+
+    // At 40 AU, float64 ULP is ~0.95 mm -> 0.0095 px at 0.1 m/px. Verify both 2D and 3D agree within 0.05 px.
+    assert.ok(Math.abs(sep2dPx - 50) < 0.01, `2D separation should be 50 px (+/- 1 float64 ULP), got ${sep2dPx}`)
+    assert.ok(Math.abs(sep3dPx - sep2dPx) < 0.05, `3D separation (${sep3dPx} px) must match 2D (${sep2dPx} px)`)
+
+    // Real Babylon ray picking hits each distinct meter-separated spacecraft cleanly.
+    const pickA = scene.pick(proj3dA.x, proj3dA.y)
+    const pickB = scene.pick(proj3dB.x, proj3dB.y)
+    assert.equal(pickA?.pickedMesh?.metadata?.objectId, 'ship-a')
+    assert.equal(pickB?.pickedMesh?.metadata?.objectId, 'ship-b')
+  } finally {
+    scene.dispose()
+    engine.dispose()
+  }
+})
+
+test('continuous zoom across 18.5 orders of magnitude maintains bounded 3D radius and pixel-identical rebases', () => {
+  const height = 720
+  const fov = 0.8
+  const steps = 240
+  const logMin = Math.log10(MIN_KM_PER_CSS_PIXEL)
+  const logMax = Math.log10(MAX_KM_PER_CSS_PIXEL)
+
+  let prevExponent
+  let rebaseCount = 0
+  let maxRebasePixelError = 0
+
+  for (let i = 0; i <= steps; i++) {
+    const kmPerPx = 10 ** (logMax - (i / steps) * (logMax - logMin))
+    const distKm = kmPerPixelToCameraDistanceKm(kmPerPx, height, fov)
+    const recoveredKmPerPx = cameraDistanceKmToKmPerPixel(distKm, height, fov)
+    assert.ok(Math.abs(recoveredKmPerPx / kmPerPx - 1) < 1e-12)
+
+    const band = selectSceneScaleBand(distKm, prevExponent)
+    assert.ok(band.cameraRadiusSceneUnits >= SCENE_RADIUS_MIN)
+    assert.ok(band.cameraRadiusSceneUnits <= SCENE_RADIUS_MAX)
+
+    if (prevExponent !== undefined && band.exponent !== prevExponent) {
+      rebaseCount++
+      // Compare projected screen offset of a point 25 px from focus before & after power-of-two rebase.
+      const sampleOffsetKm = { x: 25 * kmPerPx, y: -15 * kmPerPx, z: 0 }
+      const oldScale = 2 ** prevExponent
+      const oldRadius = distKm * oldScale
+      const oldPxX = (toFloatingOriginSceneFloat32(sampleOffsetKm, oldScale).x / (2 * oldRadius * Math.tan(fov / 2))) * height
+      const newPxX = (toFloatingOriginSceneFloat32(sampleOffsetKm, band.sceneUnitsPerKm).x / (2 * band.cameraRadiusSceneUnits * Math.tan(fov / 2))) * height
+      maxRebasePixelError = Math.max(maxRebasePixelError, Math.abs(newPxX - oldPxX))
+    }
+    prevExponent = band.exponent
+  }
+
+  assert.ok(rebaseCount >= 14, `Expected >= 14 scale-band rebases across 18.5 decades, saw ${rebaseCount}`)
+  assert.ok(maxRebasePixelError < 1e-4, `Expected pixel-identical rebase (< 1e-4 px), got ${maxRebasePixelError}`)
+})
+
+test('Sol rotated frame round-trips cleanly and Galactic <-> System transitions obey hysteresis and empty-space safety', () => {
+  const solBasis = createSolFrameBasis()
+  const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z
+  const len = (v) => Math.hypot(v.x, v.y, v.z)
+  assert.ok(Math.abs(len(solBasis.xAxis) - 1) < 1e-12)
+  assert.ok(Math.abs(len(solBasis.yAxis) - 1) < 1e-12)
+  assert.ok(Math.abs(len(solBasis.zAxis) - 1) < 1e-12)
+  assert.ok(Math.abs(dot(solBasis.xAxis, solBasis.yAxis)) < 1e-12)
+  assert.ok(Math.abs(dot(solBasis.xAxis, solBasis.zAxis)) < 1e-12)
+  assert.ok(Math.abs(dot(solBasis.yAxis, solBasis.zAxis)) < 1e-12)
+
+  // Round-trip at 40 AU inside Sol frame.
+  const localKm = { x: 40 * KM_PER_AU, y: -12 * KM_PER_AU, z: 1.5 * KM_PER_AU }
+  const galactic = systemPointToGalactic(localKm, solBasis)
+  const roundTripped = galacticPointToSystemKm(galactic, solBasis)
+  const errMetres = Math.hypot(roundTripped.x - localKm.x, roundTripped.y - localKm.y, roundTripped.z - localKm.z) * 1_000
+  assert.ok(errMetres < 0.01, `Sol frame round-trip error at 40 AU must be < 1 cm, got ${errMetres} m`)
+
+  const genAnchor = { x: 22.5, y: 11.2, z: -8.4 }
+  const systems = [
+    { systemId: 'authored/sol', sectorHint: { x: 0, y: 0, z: 0 }, frame: solBasis },
+    {
+      systemId: 'generated/abcdef01',
+      sectorHint: { x: 7, y: 3, z: -3 },
+      frame: { ...IDENTITY_FRAME_BASIS, anchorParsecs: genAnchor },
+    },
+  ]
+
+  // 1. Wide galactic view stays galactic.
+  let anchor = { kind: 'galactic', position: { anchorParsecs: genAnchor, offsetKm: { x: KM_PER_AU, y: 0, z: 0 } } }
+  let step = evaluateFrameTransition(anchor, 10 * KM_PER_PARSEC, systems, false)
+  assert.equal(step.transitioned, false)
+  assert.equal(step.anchor.kind, 'galactic')
+
+  // 2. Zooming past enter threshold transitions smoothly into the generated system frame.
+  step = evaluateFrameTransition(anchor, SYSTEM_FRAME_ENTER_SPAN_KM * 0.9, systems, false)
+  assert.equal(step.transitioned, true)
+  assert.equal(step.reason, 'entered-system')
+  assert.equal(step.anchor.kind, 'system')
+  assert.equal(step.anchor.systemId, 'generated/abcdef01')
+  assert.ok(Math.abs(step.anchor.offsetKm.x - KM_PER_AU) < 1e-6)
+  anchor = step.anchor
+
+  // 3. Hysteresis: zooming slightly back out between enter and exit thresholds stays in system frame (no thrash!).
+  const midSpan = (SYSTEM_FRAME_ENTER_SPAN_KM + SYSTEM_FRAME_EXIT_SPAN_KM) / 2
+  step = evaluateFrameTransition(anchor, midSpan, systems, false)
+  assert.equal(step.transitioned, false)
+  assert.equal(step.anchor.kind, 'system')
+
+  // 4. Zooming past exit threshold returns cleanly to galactic frame with exact position preserved.
+  step = evaluateFrameTransition(anchor, SYSTEM_FRAME_EXIT_SPAN_KM * 1.1, systems, false)
+  assert.equal(step.transitioned, true)
+  assert.equal(step.reason, 'exited-system')
+  assert.equal(step.anchor.kind, 'galactic')
+  assert.ok(Math.abs(step.anchor.position.offsetKm.x - KM_PER_AU) < 1e-6)
+
+  // 5. Empty interstellar space (10 pc away from every star) never snaps into a star frame.
+  const voidAnchor = { kind: 'galactic', position: { anchorParsecs: { x: -10, y: 10, z: 10 }, offsetKm: { x: 0, y: 0, z: 0 } } }
+  const voidStep = evaluateFrameTransition(voidAnchor, 0.1, systems, false)
+  assert.equal(voidStep.transitioned, false)
+  assert.equal(voidStep.anchor.kind, 'galactic')
+
+  // 6. Legacy single-system campaigns remain locked in system frame.
+  const legacyAnchor = { kind: 'system', systemId: 'authored/sol', offsetKm: { x: 0, y: 0, z: 0 } }
+  const legacyStep = evaluateFrameTransition(legacyAnchor, 50 * KM_PER_PARSEC, systems, true)
+  assert.equal(legacyStep.reason, 'locked-single-system')
+  assert.equal(legacyStep.anchor.kind, 'system')
+})
+
+test('adaptive ruler, data-driven generated-system LOD, and PixiJS deep-zoom orbit clipping stay bounded', () => {
+  // Adaptive ruler spans pc / ly / AU / km / m cleanly.
+  assert.equal(formatMultiscaleRuler(2 * KM_PER_PARSEC / 100, { interstellarUnit: 'pc' })?.unit, 'pc')
+  assert.equal(formatMultiscaleRuler(KM_PER_LIGHT_YEAR / 50)?.unit, 'ly')
+  assert.equal(formatMultiscaleRuler(KM_PER_AU / 50)?.unit, 'AU')
+  assert.equal(formatMultiscaleRuler(25)?.unit, 'km')
+  const metreRuler = formatMultiscaleRuler(0.0001) // 0.1 m/px -> max 14 m -> 10 m bar at 100 px
+  assert.equal(metreRuler?.label, '10 m')
+  assert.ok(Math.abs(metreRuler.widthPx - 100) < 1e-9)
+
+  // Scale bands across all 5 regimes.
+  assert.equal(resolveScaleBand(20 * KM_PER_PARSEC), 'galactic')
+  assert.equal(resolveScaleBand(5_000 * KM_PER_AU), 'interstellar-approach')
+  assert.equal(resolveScaleBand(2 * KM_PER_AU), 'system')
+  assert.equal(resolveScaleBand(500_000), 'planetary')
+  assert.equal(resolveScaleBand(2), 'local-tactical')
+
+  // Data-driven LOD works for generated star IDs (no hardcoded 'star-sun').
+  const genStarId = 'generated/star-primary-01'
+  const genPlanet = { id: 'generated/planet-01', kind: 'planet', parentId: genStarId, radiusKm: 6_371, semiMajorAxisKm: KM_PER_AU }
+  const genMoon = { id: 'generated/moon-01', kind: 'moon', parentId: genPlanet.id, radiusKm: 1_737, semiMajorAxisKm: 384_400 }
+
+  // At wide system view (500,000 km/px): planet visible as icon, moon hidden (384,400 / 500,000 = 0.77 px < 18 px).
+  const widePlanet = evaluateBodyLod(genPlanet, genStarId, 500_000, null, null)
+  const wideMoon = evaluateBodyLod(genMoon, genStarId, 500_000, null, null)
+  assert.equal(widePlanet.visible, true)
+  assert.equal(widePlanet.renderTrueScale, false)
+  assert.equal(wideMoon.visible, false)
+
+  // At planetary vicinity (500 km/px): planet switches to true-scale disc/sphere (12.7 px >= 6 px), moon visible (769 px >= 18 px).
+  const nearPlanet = evaluateBodyLod(genPlanet, genStarId, 500, null, null)
+  const nearMoon = evaluateBodyLod(genMoon, genStarId, 500, null, null)
+  assert.equal(nearPlanet.renderTrueScale, true)
+  assert.equal(nearMoon.visible, true)
+
+  // Clip a 1 AU orbit viewed at 1 m/px (raw radius = 1.496e11 px!) and render into a real PixiJS Graphics.
+  const width = 1280
+  const height = 720
+  const kmPerPx = 0.001 // 1 m/px
+  const focusKm = { x: KM_PER_AU, y: 0, z: 0 }
+  const segments = 720
+  const rawOrbit2d = []
+  for (let i = 0; i <= segments; i++) {
+    const theta = (i / segments) * Math.PI * 2
+    const worldKm = { x: KM_PER_AU * Math.cos(theta), y: KM_PER_AU * Math.sin(theta), z: 0 }
+    rawOrbit2d.push(projectRelativeKmTo2dCss(subtractVec3(worldKm, focusKm), kmPerPx, width, height))
+  }
+  const clippedStrips = clipPolylineToViewport(rawOrbit2d, width, height, 64)
+  assert.ok(clippedStrips.length >= 1, 'Visible arc of 1 AU orbit should pass through the meter-scale viewport')
+
+  const container = new Container()
+  const graphics = new Graphics()
+  container.addChild(graphics)
+  try {
+    for (const strip of clippedStrips) {
+      assert.ok(strip.length >= 2)
+      for (const pt of strip) {
+        assert.ok(pt.x >= -64.001 && pt.x <= width + 64.001, `Clipped vertex X out of bounds: ${pt.x}`)
+        assert.ok(pt.y >= -64.001 && pt.y <= height + 64.001, `Clipped vertex Y out of bounds: ${pt.y}`)
+      }
+      graphics.moveTo(strip[0].x, strip[0].y)
+      for (let j = 1; j < strip.length; j++) graphics.lineTo(strip[j].x, strip[j].y)
+    }
+    graphics.stroke({ color: '#345065', width: 1 })
+  } finally {
+    container.destroy({ children: true })
+  }
+})
+
+test('overlapping markers trigger deterministic stack disambiguation at wide zoom and separate at meter zoom', () => {
+  const refA = { kind: 'spacecraft', systemId: 'authored/sol', spacecraftId: 'ship-alpha' }
+  const refB = { kind: 'spacecraft', systemId: 'authored/sol', spacecraftId: 'ship-beta' }
+  const refStation = { kind: 'installation', systemId: 'authored/sol', bodyId: 'planet-earth', installationId: 'station-highport' }
+  assert.notEqual(objectRefKey(refA), objectRefKey(refB))
+
+  // Wide zoom: all three fall within 2 px of each other.
+  const wideMarkers = [
+    { ref: refStation, label: 'Highport', screenX: 640, screenY: 360, depth: 0.5, priority: 2 },
+    { ref: refB, label: 'Beta', screenX: 640.5, screenY: 360, depth: 0.5, priority: 3 },
+    { ref: refA, label: 'Alpha', screenX: 640.1, screenY: 360, depth: 0.5, priority: 3 },
+  ]
+  const widePick = pickMarkersAtPoint(wideMarkers, 640, 360)
+  assert.equal(widePick.kind, 'ambiguous')
+  assert.equal(widePick.candidates.length, 3)
+  // Deterministic priority: spacecraft before installation, then canonical key (alpha before beta).
+  assert.equal(objectRefKey(widePick.candidates[0].ref), objectRefKey(refA))
+  assert.equal(objectRefKey(widePick.candidates[1].ref), objectRefKey(refB))
+  assert.equal(objectRefKey(widePick.candidates[2].ref), objectRefKey(refStation))
+
+  const clusters = clusterScreenMarkers(wideMarkers)
+  assert.equal(clusters.length, 1)
+  assert.equal(clusters[0].members.length, 3)
+
+  // Meter zoom: 5 m separation at 0.1 m/px -> 50 px apart -> distinct single picks and 3 clusters.
+  const closeMarkers = [
+    { ref: refA, label: 'Alpha', screenX: 640, screenY: 360, depth: 0.5, priority: 3 },
+    { ref: refB, label: 'Beta', screenX: 690, screenY: 360, depth: 0.5, priority: 3 },
+    { ref: refStation, label: 'Highport', screenX: 540, screenY: 360, depth: 0.5, priority: 2 },
+  ]
+  const closePickA = pickMarkersAtPoint(closeMarkers, 642, 360)
+  const closePickB = pickMarkersAtPoint(closeMarkers, 688, 360)
+  assert.equal(closePickA.kind, 'single')
+  assert.equal(objectRefKey(closePickA.target.ref), objectRefKey(refA))
+  assert.equal(closePickB.kind, 'single')
+  assert.equal(objectRefKey(closePickB.target.ref), objectRefKey(refB))
+  assert.equal(clusterScreenMarkers(closeMarkers).length, 3)
+})
+
+test('measured workstation micro-benchmark: 2,500-system galactic frame + 100-body local frame stay within frame budget', () => {
+  // Deterministic synthetic 2,500-system 100-ly region (exceeds local-100ly ~2,000 systems).
+  const systems = []
+  let seed = 0x12345678
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return seed / 0x100000000
+  }
+  for (let i = 0; i < 2_500; i++) {
+    systems.push({
+      ref: { kind: 'system', systemId: `generated/sys-${String(i).padStart(4, '0')}` },
+      label: `QS-${i}`,
+      anchorParsecs: {
+        x: (nextRand() - 0.5) * 62,
+        y: (nextRand() - 0.5) * 62,
+        z: (nextRand() - 0.5) * 62,
+      },
+    })
+  }
+
+  const cameraOrigin = { anchorParsecs: { x: 0, y: 0, z: 0 }, offsetKm: { x: 0, y: 0, z: 0 } }
+  const kmPerPx = (65 * KM_PER_PARSEC) / 1280
+  const iterations = 20
+
+  const t0 = performance.now()
+  let lastVisibleCount = 0
+  let lastClusterCount = 0
+  for (let iter = 0; iter < iterations; iter++) {
+    const visible = []
+    for (const sys of systems) {
+      const rel = displacementGalacticKm({ anchorParsecs: sys.anchorParsecs, offsetKm: { x: 0, y: 0, z: 0 } }, cameraOrigin)
+      const pt = projectRelativeKmTo2dCss(rel, kmPerPx, 1280, 720)
+      if (pt.x >= -24 && pt.x <= 1304 && pt.y >= -24 && pt.y <= 744) {
+        visible.push({ ref: sys.ref, label: sys.label, screenX: pt.x, screenY: pt.y, depth: 0, priority: 1 })
+      }
+    }
+    const clusters = clusterScreenMarkers(visible, 10)
+    lastVisibleCount = visible.length
+    lastClusterCount = clusters.length
+  }
+  const galacticAvgMs = (performance.now() - t0) / iterations
+
+  // 100-body system projection + float32 floating-origin conversion + LOD pass.
+  const bodies = Array.from({ length: 100 }, (_, i) => ({
+    id: i === 0 ? 'star-0' : `body-${i}`,
+    kind: i === 0 ? 'star' : i <= 12 ? 'planet' : 'moon',
+    parentId: i === 0 ? null : i <= 12 ? 'star-0' : `body-${(i % 12) + 1}`,
+    radiusKm: i === 0 ? 696_000 : i <= 12 ? 6_000 : 1_200,
+    semiMajorAxisKm: i === 0 ? null : i <= 12 ? i * 0.4 * KM_PER_AU : 120_000 * (i % 8 + 1),
+    positionKm: { x: i * 1e7, y: -i * 5e6, z: i * 1e5 },
+  }))
+  const focusKm = bodies[3].positionKm
+  const band = selectSceneScaleBand(kmPerPixelToCameraDistanceKm(100, 720, 0.8))
+
+  const t1 = performance.now()
+  let lastShownBodies = 0
+  for (let iter = 0; iter < 100; iter++) {
+    let shown = 0
+    for (const b of bodies) {
+      const lod = evaluateBodyLod(b, 'star-0', 100, null, 'body-3')
+      if (!lod.visible) continue
+      toFloatingOriginSceneFloat32(subtractVec3(b.positionKm, focusKm), band.sceneUnitsPerKm)
+      shown++
+    }
+    lastShownBodies = shown
+  }
+  const systemAvgMs = (performance.now() - t1) / 100
+
+  assert.ok(lastVisibleCount > 0 && lastClusterCount > 0)
+  assert.ok(lastShownBodies > 0)
+  assert.ok(galacticAvgMs < 50, `2,500-system projection+cluster took ${galacticAvgMs.toFixed(2)} ms`)
+  assert.ok(systemAvgMs < 5, `100-body floating-origin LOD pass took ${systemAvgMs.toFixed(3)} ms`)
+
+  console.log(
+    `[A2 benchmark] 2,500-system galactic project+cluster: ${galacticAvgMs.toFixed(2)} ms/frame ` +
+      `(${lastVisibleCount} in viewport -> ${lastClusterCount} clusters); ` +
+      `100-body system LOD+float32 rebase: ${systemAvgMs.toFixed(4)} ms/frame (${lastShownBodies} visible).`,
+  )
+})
