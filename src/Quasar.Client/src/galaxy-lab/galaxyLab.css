@@ -248,6 +248,102 @@
   color: #ffd3a1;
 }
 
+.badge.spectral {
+  background: #24213d;
+  border-color: #5b5599;
+  color: #d7d2ff;
+  font-weight: 600;
+}
+
+.badge.wet {
+  background: #0f3f4a;
+  border-color: #36b9d4;
+  color: #9bf2ff;
+  font-weight: 600;
+}
+
+.badge.frozen {
+  background: #17314a;
+  border-color: #63a4d9;
+  color: #cceaff;
+}
+
+.badge.rocky {
+  background: #36281c;
+  border-color: #8c694a;
+  color: #ebd0b5;
+}
+
+.badge.giant {
+  background: #33203d;
+  border-color: #8f5ea8;
+  color: #e6c4f7;
+}
+
+.galaxy-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.galaxy-chip {
+  background: #0a1521;
+  color: #a9c6de;
+  border: 1px solid #243f59;
+  border-radius: 999px;
+  padding: 0.3rem 0.65rem;
+  min-height: 34px;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.galaxy-chip.active {
+  background: #1a4d70;
+  border-color: #5cc3ff;
+  color: #ffffff;
+}
+
+.galaxy-system-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.galaxy-system-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.galaxy-system-title {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  font-weight: 600;
+  min-width: 0;
+}
+
+.galaxy-system-row-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.galaxy-wet-ring {
+  fill: none;
+  stroke: #4ad9f5;
+  stroke-width: 1.4;
+}
+
 .galaxy-map-shell {
   display: flex;
   flex-direction: column;

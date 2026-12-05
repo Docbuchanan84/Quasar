@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildScopedGeographyEndpoint,
+  filterVisibleSystems,
+  formatSystemGlance,
   mapScopedSystemToLabObjects,
   observerHeaders,
 } from '../src/galaxy-lab/universeApi.ts'
@@ -151,4 +153,63 @@ test('mapScopedSystemToLabObjects converts generated bodies and active spacecraf
   assert.ok(Math.abs((objects[1].orbit?.argumentOfPeriapsisRadians ?? 0) - (2 * Math.PI) / 3) < 1e-12)
   assert.equal(objects[2].kind, 'spacecraft')
   assert.equal(objects[2].id, 'scout-1')
+})
+
+test('filterVisibleSystems filters by wet worlds, planets, and active status', () => {
+  const base = {
+    xParsecs: 1,
+    yParsecs: 0,
+    zParsecs: 0,
+    sectorX: 0,
+    sectorY: 0,
+    sectorZ: 0,
+    isAuthored: false,
+    knowledgeLevel: 'omniscient',
+  }
+  const systems = [
+    { ...base, systemId: 'authored/sol', displayName: 'Sol', isAuthored: true, isActive: true, planetCount: 8, wetWorldCount: 1 },
+    { ...base, systemId: 'generated/rocky', displayName: 'QS-ROCKY', isActive: false, planetCount: 3, wetWorldCount: 0 },
+    { ...base, systemId: 'generated/empty', displayName: 'QS-EMPTY', isActive: false, planetCount: 0, wetWorldCount: 0 },
+    { ...base, systemId: 'generated/detected', displayName: 'QS-DET', isActive: false, knowledgeLevel: 'detected', planetCount: null, wetWorldCount: null },
+  ]
+
+  assert.equal(filterVisibleSystems(systems, 'all').length, 4)
+  assert.deepEqual(
+    filterVisibleSystems(systems, 'wet').map((s) => s.systemId),
+    ['authored/sol'],
+  )
+  assert.deepEqual(
+    filterVisibleSystems(systems, 'planets').map((s) => s.systemId),
+    ['authored/sol', 'generated/rocky'],
+  )
+  assert.deepEqual(
+    filterVisibleSystems(systems, 'active').map((s) => s.systemId),
+    ['authored/sol'],
+  )
+})
+
+test('formatSystemGlance formats counts, empty systems, and detected redaction', () => {
+  const base = {
+    systemId: 'generated/1',
+    displayName: 'QS-1',
+    xParsecs: 1,
+    yParsecs: 0,
+    zParsecs: 0,
+    sectorX: 0,
+    sectorY: 0,
+    sectorZ: 0,
+    isAuthored: false,
+    isActive: false,
+    knowledgeLevel: 'omniscient',
+  }
+
+  assert.equal(formatSystemGlance({ ...base, planetCount: 4, moonCount: 2, beltCount: 1 }), '4 planets · 2 moons · 1 belt')
+  assert.equal(formatSystemGlance({ ...base, planetCount: 1, moonCount: 1, beltCount: 2 }), '1 planet · 1 moon · 2 belts')
+  assert.equal(formatSystemGlance({ ...base, planetCount: 0, moonCount: 0, beltCount: 1 }), 'No planets · 1 belt')
+  assert.equal(formatSystemGlance({ ...base, planetCount: 0, moonCount: 0, beltCount: 0 }), 'No planets')
+  assert.equal(
+    formatSystemGlance({ ...base, knowledgeLevel: 'detected', planetCount: null }),
+    'Star detected · unsurveyed',
+  )
+  assert.equal(formatSystemGlance(base), 'Summary unavailable')
 })

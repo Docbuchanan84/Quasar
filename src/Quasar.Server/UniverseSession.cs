@@ -57,7 +57,16 @@ public sealed record GalaxySystemView(
     int SectorZ,
     bool IsAuthored,
     bool IsActive,
-    string KnowledgeLevel);
+    string KnowledgeLevel,
+    double DistanceLightYears = 0,
+    string? SpectralClass = null,
+    int? PlanetCount = null,
+    int? MoonCount = null,
+    int? BeltCount = null,
+    int? WetWorldCount = null,
+    int? FrozenWorldCount = null,
+    int? RockyWorldCount = null,
+    int? GiantWorldCount = null);
 
 public sealed record GalaxyPageView(
     string InstanceId,
@@ -323,7 +332,7 @@ public sealed class UniverseSession
 
     /// <summary>Bounded, visibility-projected galaxy range query. Never activates systems.</summary>
     public GalaxyPageView QueryGalaxy(UniverseObserver observer, double centerX, double centerY, double centerZ,
-        double radiusParsecs, int limit, string? cursor)
+        double radiusParsecs, int limit, string? cursor, bool includeSummary = false)
     {
         if (!double.IsFinite(centerX) || !double.IsFinite(centerY) || !double.IsFinite(centerZ)
             || !double.IsFinite(radiusParsecs) || radiusParsecs <= 0 || radiusParsecs > MaxQueryRadiusParsecs)
@@ -345,44 +354,134 @@ public sealed class UniverseSession
         if (observer.Mode == UniverseViewMode.Omniscient)
         {
             var page = current.Sectors.FindInSphere(sphere, limit, cursor);
-            var items = page.Items.Select(s => new GalaxySystemView(
-                s.Id.Value, s.DisplayName, s.Anchor.AnchorParsecs.X, s.Anchor.AnchorParsecs.Y, s.Anchor.AnchorParsecs.Z,
-                s.Sector.X, s.Sector.Y, s.Sector.Z, s.IsAuthored, current.Simulation.IsActive(s.Id),
-                "omniscient")).ToImmutableArray();
+            var items = page.Items
+                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
+                .ToImmutableArray();
             return new(currentInstance, "omniscient", observer.ObserverId, items, page.NextCursor, items.Length, current.ActiveContextCount);
         }
 
         // Minimal civilization view: project ONLY systems known to this observer BEFORE serialization.
         // Unknown systems are never returned, counted, or leaked through pagination cursors.
         var knownIds = knowledge.DetectedSystems.IsDefault ? ImmutableArray<string>.Empty : knowledge.DetectedSystems;
-        var filtered = new List<GalaxySystemView>();
+        var candidates = new List<(SystemSummary Summary, SystemKnowledgeLevel Level)>();
         foreach (var idText in knownIds)
         {
             var sysId = SystemId.Parse(idText);
             var summary = current.ResolveSummary(sysId);
             if (!sphere.Contains(summary.Anchor.AnchorParsecs))
                 continue;
-            var level = knowledge.SystemLevel(sysId);
-            filtered.Add(new(summary.Id.Value, summary.DisplayName,
-                summary.Anchor.AnchorParsecs.X, summary.Anchor.AnchorParsecs.Y, summary.Anchor.AnchorParsecs.Z,
-                summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
-                summary.IsAuthored, current.Simulation.IsActive(sysId),
-                LevelName(level)));
+            candidates.Add((summary, knowledge.SystemLevel(sysId)));
         }
 
-        filtered.Sort((a, b) => string.CompareOrdinal(a.SystemId, b.SystemId));
+        candidates.Sort((a, b) => string.CompareOrdinal(a.Summary.Id.Value, b.Summary.Id.Value));
         var startIndex = 0;
         if (!string.IsNullOrWhiteSpace(cursor))
         {
-            startIndex = filtered.FindIndex(s => string.CompareOrdinal(s.SystemId, cursor) > 0);
-            if (startIndex < 0) startIndex = filtered.Count;
+            startIndex = candidates.FindIndex(c => string.CompareOrdinal(c.Summary.Id.Value, cursor) > 0);
+            if (startIndex < 0) startIndex = candidates.Count;
         }
-        var slice = filtered.Skip(startIndex).Take(limit).ToImmutableArray();
-        var nextCursor = startIndex + slice.Length < filtered.Count && slice.Length > 0
+        var slice = candidates.Skip(startIndex).Take(limit)
+            .Select(c => BuildGalaxySystemView(current, c.Summary, UniverseViewMode.Civilization, c.Level, includeSummary))
+            .ToImmutableArray();
+        var nextCursor = startIndex + slice.Length < candidates.Count && slice.Length > 0
             ? slice[^1].SystemId
             : null;
 
         return new(currentInstance, "civilization", observer.ObserverId, slice, nextCursor, slice.Length, current.ActiveContextCount);
+    }
+
+    private static GalaxySystemView BuildGalaxySystemView(
+        SeededCampaign current,
+        SystemSummary summary,
+        UniverseViewMode mode,
+        SystemKnowledgeLevel level,
+        bool includeSummary)
+    {
+        const double lightYearsPerParsec = 3.261563777;
+        var p = summary.Anchor.AnchorParsecs;
+        var distanceLy = Math.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z) * lightYearsPerParsec;
+        var levelText = mode == UniverseViewMode.Omniscient ? "omniscient" : LevelName(level);
+        var isActive = current.Simulation.IsActive(summary.Id);
+
+        if (!includeSummary)
+        {
+            return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
+                summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
+                summary.IsAuthored, isActive, levelText, distanceLy);
+        }
+
+        var cat = current.InspectSystem(summary);
+        var spectral = cat.Star.SpectralClass;
+        if (mode == UniverseViewMode.Civilization && level < SystemKnowledgeLevel.Visited)
+        {
+            return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
+                summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
+                summary.IsAuthored, isActive, levelText, distanceLy, spectral);
+        }
+
+        var planetCount = 0;
+        var moonCount = 0;
+        foreach (var body in cat.Definition.Catalogue.Bodies.Values)
+        {
+            if (body.Kind == CelestialBodyKind.Planet) planetCount++;
+            else if (body.Kind == CelestialBodyKind.Moon) moonCount++;
+        }
+        var beltCount = cat.SmallBodyFields.Length;
+
+        if (mode == UniverseViewMode.Civilization && level < SystemKnowledgeLevel.Surveyed)
+        {
+            return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
+                summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
+                summary.IsAuthored, isActive, levelText, distanceLy, spectral,
+                planetCount, moonCount, beltCount);
+        }
+
+        var wet = 0;
+        var frozen = 0;
+        var rocky = 0;
+        var giant = 0;
+        if (cat.Descriptors.Count > 0)
+        {
+            foreach (var desc in cat.Descriptors.Values)
+            {
+                if (!cat.Definition.Catalogue.Bodies.TryGetValue(desc.LocalId, out var body)
+                    || body.Kind != CelestialBodyKind.Planet)
+                    continue;
+                switch (desc.EnvironmentClass)
+                {
+                    case PlanetaryEnvironmentClass.WetTerrestrial:
+                        wet++;
+                        break;
+                    case PlanetaryEnvironmentClass.FrozenWorld:
+                        frozen++;
+                        break;
+                    case PlanetaryEnvironmentClass.DryTerrestrial:
+                    case PlanetaryEnvironmentClass.AirlessRocky:
+                        rocky++;
+                        break;
+                    case PlanetaryEnvironmentClass.GasGiantAtmosphere:
+                    case PlanetaryEnvironmentClass.IceGiantAtmosphere:
+                    case PlanetaryEnvironmentClass.SubNeptuneEnvelope:
+                        giant++;
+                        break;
+                }
+            }
+        }
+        else if (summary.IsAuthored && summary.Id == GalacticSectorRegistry.AuthoredSol.Id)
+        {
+            foreach (var body in cat.Definition.Catalogue.Bodies.Values)
+            {
+                if (body.Kind != CelestialBodyKind.Planet) continue;
+                if (body.Id == "planet-earth") wet++;
+                else if (body.Physical?.Shape?.Observation?.Value?.Kind == ReferenceSurfaceKind.AtmosphericPressureLevel) giant++;
+                else rocky++;
+            }
+        }
+
+        return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
+            summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
+            summary.IsAuthored, isActive, levelText, distanceLy, spectral,
+            planetCount, moonCount, beltCount, wet, frozen, rocky, giant);
     }
 
     /// <summary>Read-only scoped static system definition, projected by observer visibility. Never activates contexts.</summary>

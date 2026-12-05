@@ -57,6 +57,46 @@ export type GalaxySystemSummary = {
   isAuthored: boolean
   isActive: boolean
   knowledgeLevel: string
+  distanceLightYears?: number
+  spectralClass?: string | null
+  planetCount?: number | null
+  moonCount?: number | null
+  beltCount?: number | null
+  wetWorldCount?: number | null
+  frozenWorldCount?: number | null
+  rockyWorldCount?: number | null
+  giantWorldCount?: number | null
+}
+
+export type SystemListFilter = 'all' | 'wet' | 'planets' | 'active'
+
+export function filterVisibleSystems(
+  systems: GalaxySystemSummary[],
+  filter: SystemListFilter,
+): GalaxySystemSummary[] {
+  if (filter === 'wet') return systems.filter((s) => (s.wetWorldCount ?? 0) > 0)
+  if (filter === 'planets') return systems.filter((s) => (s.planetCount ?? 0) > 0)
+  if (filter === 'active') return systems.filter((s) => s.isActive)
+  return systems
+}
+
+export function formatSystemGlance(system: GalaxySystemSummary): string {
+  if (system.planetCount == null) {
+    return system.knowledgeLevel === 'detected' ? 'Star detected · unsurveyed' : 'Summary unavailable'
+  }
+  if (system.planetCount === 0) {
+    return (system.beltCount ?? 0) > 0
+      ? `No planets · ${system.beltCount} ${system.beltCount === 1 ? 'belt' : 'belts'}`
+      : 'No planets'
+  }
+  const parts = [`${system.planetCount} ${system.planetCount === 1 ? 'planet' : 'planets'}`]
+  if ((system.moonCount ?? 0) > 0) {
+    parts.push(`${system.moonCount} ${system.moonCount === 1 ? 'moon' : 'moons'}`)
+  }
+  if ((system.beltCount ?? 0) > 0) {
+    parts.push(`${system.beltCount} ${system.beltCount === 1 ? 'belt' : 'belts'}`)
+  }
+  return parts.join(' · ')
 }
 
 export type GalaxyPage = {
@@ -295,12 +335,14 @@ export const universeApi = {
     limit: number,
     cursor?: string | null,
     signal?: AbortSignal,
+    includeSummary = true,
   ) => {
     const qs = new URLSearchParams({
       mode,
       observerId,
       radiusParsecs: String(radiusParsecs),
       limit: String(limit),
+      includeSummary: includeSummary ? 'true' : 'false',
     })
     if (cursor) qs.set('cursor', cursor)
     return getJson<GalaxyPage>(`/api/universe/galaxy?${qs}`, signal, observerHeaders(mode))

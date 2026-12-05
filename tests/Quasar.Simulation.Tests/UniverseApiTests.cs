@@ -238,6 +238,122 @@ public sealed class UniverseApiTests : IDisposable
             developerView: true, expected: HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task GalaxyGlanceSummaryRespectsVisibilityAndNeverActivatesContexts()
+    {
+        await using var host = await StartHost(allowDeveloperOmniscient: true);
+
+        var created = await host.PostJson("/api/universe/campaigns/new", new
+        {
+            displayName = "Glance Test",
+            seedHex = "0123456789abcdef0123456789abcdef",
+            presetId = "dev-small",
+            activateSol = true
+        }, HttpStatusCode.Created);
+        Assert.Equal(1, created.GetProperty("activeContextCount").GetInt32());
+
+        // Default query (includeSummary omitted) keeps summary fields null.
+        var rawGalaxy = await host.GetJson("/api/universe/galaxy?mode=omniscient&radiusParsecs=25&limit=50",
+            developerView: true);
+        var rawFirst = rawGalaxy.GetProperty("items").EnumerateArray().First();
+        Assert.Equal(JsonValueKind.Null, rawFirst.GetProperty("spectralClass").ValueKind);
+        Assert.Equal(JsonValueKind.Null, rawFirst.GetProperty("planetCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, rawFirst.GetProperty("wetWorldCount").ValueKind);
+
+        // includeSummary=true returns spectral + planet breakdown for Sol and generated systems without activating contexts.
+        var omniGalaxy = await host.GetJson("/api/universe/galaxy?mode=omniscient&radiusParsecs=25&limit=50&includeSummary=true",
+            developerView: true);
+        var omniItems = omniGalaxy.GetProperty("items").EnumerateArray().ToArray();
+
+        var sol = omniItems.Single(i => i.GetProperty("systemId").GetString() == "authored/sol");
+        Assert.Equal("G2V", sol.GetProperty("spectralClass").GetString());
+        Assert.Equal(8, sol.GetProperty("planetCount").GetInt32());
+        Assert.Equal(1, sol.GetProperty("wetWorldCount").GetInt32());
+        Assert.Equal(3, sol.GetProperty("rockyWorldCount").GetInt32());
+        Assert.Equal(4, sol.GetProperty("giantWorldCount").GetInt32());
+
+        var target = omniItems.First(i =>
+            !i.GetProperty("isAuthored").GetBoolean() && i.GetProperty("planetCount").GetInt32() > 0);
+        var targetId = target.GetProperty("systemId").GetString()!;
+        var tx = target.GetProperty("sectorX").GetInt32();
+        var ty = target.GetProperty("sectorY").GetInt32();
+        var tz = target.GetProperty("sectorZ").GetInt32();
+        Assert.False(string.IsNullOrWhiteSpace(target.GetProperty("spectralClass").GetString()));
+        Assert.True(target.GetProperty("distanceLightYears").GetDouble() > 0);
+
+        var statusAfterOmni = await host.GetJson("/api/universe/status");
+        Assert.Equal(1, statusAfterOmni.GetProperty("activeContextCount").GetInt32());
+        Assert.Equal(1, statusAfterOmni.GetProperty("loadedContextCount").GetInt32());
+
+        // Detected-only civilization sees spectral class only; planets & environment breakdown are redacted.
+        var afterDetect = await host.PostJson("/api/universe/knowledge/survey", new
+        {
+            instanceId = statusAfterOmni.GetProperty("instanceId").GetString(),
+            revision = statusAfterOmni.GetProperty("revision").GetInt64(),
+            observerId = "civ-sol",
+            systemId = targetId,
+            level = "detected",
+            sectorX = tx,
+            sectorY = ty,
+            sectorZ = tz
+        });
+        var detectedGalaxy = await host.GetJson("/api/universe/galaxy?mode=civilization&observerId=civ-sol&radiusParsecs=25&limit=50&includeSummary=true");
+        var detectedTarget = detectedGalaxy.GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("systemId").GetString() == targetId);
+        Assert.Equal(target.GetProperty("spectralClass").GetString(), detectedTarget.GetProperty("spectralClass").GetString());
+        Assert.Equal(JsonValueKind.Null, detectedTarget.GetProperty("planetCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, detectedTarget.GetProperty("moonCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, detectedTarget.GetProperty("beltCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, detectedTarget.GetProperty("wetWorldCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, detectedTarget.GetProperty("rockyWorldCount").ValueKind);
+
+        // Visited reveals body counts (planets/moons/belts) while still redacting environment breakdown.
+        var afterVisit = await host.PostJson("/api/universe/knowledge/survey", new
+        {
+            instanceId = afterDetect.GetProperty("instanceId").GetString(),
+            revision = afterDetect.GetProperty("revision").GetInt64(),
+            observerId = "civ-sol",
+            systemId = targetId,
+            level = "visited",
+            sectorX = tx,
+            sectorY = ty,
+            sectorZ = tz
+        });
+        var visitedGalaxy = await host.GetJson("/api/universe/galaxy?mode=civilization&observerId=civ-sol&radiusParsecs=25&limit=50&includeSummary=true");
+        var visitedTarget = visitedGalaxy.GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("systemId").GetString() == targetId);
+        Assert.Equal(target.GetProperty("planetCount").GetInt32(), visitedTarget.GetProperty("planetCount").GetInt32());
+        Assert.Equal(target.GetProperty("moonCount").GetInt32(), visitedTarget.GetProperty("moonCount").GetInt32());
+        Assert.Equal(target.GetProperty("beltCount").GetInt32(), visitedTarget.GetProperty("beltCount").GetInt32());
+        Assert.Equal(JsonValueKind.Null, visitedTarget.GetProperty("wetWorldCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, visitedTarget.GetProperty("frozenWorldCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, visitedTarget.GetProperty("rockyWorldCount").ValueKind);
+        Assert.Equal(JsonValueKind.Null, visitedTarget.GetProperty("giantWorldCount").ValueKind);
+
+        // Surveyed reveals the full environment breakdown matching omniscient, still without activating contexts.
+        await host.PostJson("/api/universe/knowledge/survey", new
+        {
+            instanceId = afterVisit.GetProperty("instanceId").GetString(),
+            revision = afterVisit.GetProperty("revision").GetInt64(),
+            observerId = "civ-sol",
+            systemId = targetId,
+            level = "surveyed",
+            sectorX = tx,
+            sectorY = ty,
+            sectorZ = tz
+        });
+        var surveyedGalaxy = await host.GetJson("/api/universe/galaxy?mode=civilization&observerId=civ-sol&radiusParsecs=25&limit=50&includeSummary=true");
+        var surveyedTarget = surveyedGalaxy.GetProperty("items").EnumerateArray()
+            .Single(i => i.GetProperty("systemId").GetString() == targetId);
+        Assert.Equal(target.GetProperty("wetWorldCount").GetInt32(), surveyedTarget.GetProperty("wetWorldCount").GetInt32());
+        Assert.Equal(target.GetProperty("frozenWorldCount").GetInt32(), surveyedTarget.GetProperty("frozenWorldCount").GetInt32());
+        Assert.Equal(target.GetProperty("rockyWorldCount").GetInt32(), surveyedTarget.GetProperty("rockyWorldCount").GetInt32());
+        Assert.Equal(target.GetProperty("giantWorldCount").GetInt32(), surveyedTarget.GetProperty("giantWorldCount").GetInt32());
+
+        var finalStatus = await host.GetJson("/api/universe/status");
+        Assert.Equal(1, finalStatus.GetProperty("activeContextCount").GetInt32());
+    }
+
     private async Task<TestHost> StartHost(bool allowDeveloperOmniscient)
     {
         var app = QuasarHost.Build([

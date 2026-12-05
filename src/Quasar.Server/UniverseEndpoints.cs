@@ -29,12 +29,12 @@ internal static class UniverseEndpoints
             Handle(() => Results.Ok(session.LoadCampaign(request.Version, request.CampaignId))));
 
         api.MapGet("/galaxy", (string? mode, string? observerId, double? centerX, double? centerY, double? centerZ,
-            double? radiusParsecs, int? limit, string? cursor, HttpContext context, UniverseSession session) =>
+            double? radiusParsecs, int? limit, string? cursor, bool? includeSummary, HttpContext context, UniverseSession session) =>
             Handle(() =>
             {
                 var observer = Authorize(context, session, mode, observerId);
                 return Results.Ok(session.QueryGalaxy(observer, centerX ?? 0, centerY ?? 0, centerZ ?? 0,
-                    radiusParsecs ?? 100.0, limit ?? 100, cursor));
+                    radiusParsecs ?? 100.0, limit ?? 100, cursor, includeSummary ?? false));
             }));
 
         api.MapGet("/system/definition", (string systemId, string? mode, string? observerId,
