@@ -28,6 +28,7 @@ public static class QuasarHost
         var campaignStore = new SqliteCampaignStore(paths.DataRoot, settings.Autosave.RecoveryCheckpoints);
         builder.Services.AddSingleton(campaignStore);
         builder.Services.AddSingleton<ICampaignStore>(campaignStore);
+        builder.Services.AddSingleton(new ShellForegroundTracker(paths.DataRoot));
         var allowDevOmniscient = builder.Configuration.GetValue("Quasar:Universe:AllowDeveloperOmniscient", true);
         builder.Services.AddSingleton(sp => new UniverseSession(
             sp.GetRequiredService<SqliteCampaignStore>(),
@@ -64,6 +65,8 @@ public static class QuasarHost
         app.Use(async (context, next) =>
         {
             if (context.Request.Path == "/" || context.Request.Path == "/index.html"
+                || context.Request.Path.StartsWithSegments("/campaign")
+                || context.Request.Path.StartsWithSegments("/tools")
                 || context.Request.Path.StartsWithSegments("/torch-designer")
                 || context.Request.Path.StartsWithSegments("/galaxy-lab")
                 || context.Request.Path.StartsWithSegments("/api"))
@@ -204,8 +207,23 @@ public static class QuasarHost
         app.MapPlanetaryGeography();
         app.MapCampaignEndpoints();
         app.MapUniverseEndpoints();
+        app.MapShellEndpoints();
         app.MapArrivalNotificationEndpoints();
         app.MapTorchDesigner();
+
+        // Explicit SPA routes for the unified game interface; unknown /api/* paths keep API 404s.
+        static IResult ServeAppIndex(IWebHostEnvironment env)
+        {
+            var webRoot = env.WebRootPath;
+            if (string.IsNullOrEmpty(webRoot))
+                return Results.NotFound();
+            var index = Path.Combine(webRoot, "index.html");
+            return File.Exists(index)
+                ? Results.File(index, "text/html; charset=utf-8")
+                : Results.NotFound();
+        }
+        app.MapGet("/campaign/{**rest}", (IWebHostEnvironment env) => ServeAppIndex(env));
+        app.MapGet("/tools/{**rest}", (IWebHostEnvironment env) => ServeAppIndex(env));
         return app;
     }
 }

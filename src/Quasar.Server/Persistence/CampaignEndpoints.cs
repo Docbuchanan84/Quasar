@@ -36,16 +36,31 @@ internal static class CampaignEndpoints
         api.MapGet("/{campaignId:guid}/checkpoints", (Guid campaignId, ICampaignStore store,
             ILogger<CampaignLifecycle> logger) => Respond(logger, () => Results.Ok(store.DiscoverCheckpoints(campaignId))));
 
-        api.MapPost("/new", (NewCampaignRequest request, CampaignLifecycle lifecycle, ILogger<CampaignLifecycle> logger) =>
-            Respond(logger, () => Results.Json(lifecycle.Create(request.Version, request.DisplayName), statusCode: 201)));
+        api.MapPost("/new", (NewCampaignRequest request, CampaignLifecycle lifecycle, ShellForegroundTracker foreground, ILogger<CampaignLifecycle> logger) =>
+            Respond(logger, () =>
+            {
+                var created = lifecycle.Create(request.Version, request.DisplayName);
+                if (created.Campaign is { } info) foreground.Set("legacy", info.Id);
+                return Results.Json(created, statusCode: 201);
+            }));
         api.MapPost("/save", (SessionVersion version, CampaignLifecycle lifecycle, ILogger<CampaignLifecycle> logger) =>
             Respond(logger, () => Results.Json(lifecycle.Save(version, "Manual save"), statusCode: 201)));
         api.MapPost("/save-named", (NamedSaveRequest request, CampaignLifecycle lifecycle, ILogger<CampaignLifecycle> logger) =>
             Respond(logger, () => Results.Json(lifecycle.Save(request.Version, request.Label), statusCode: 201)));
-        api.MapPost("/load", (LoadCheckpointRequest request, CampaignLifecycle lifecycle, ILogger<CampaignLifecycle> logger) =>
-            Respond(logger, () => Results.Ok(lifecycle.Load(request.Version, request.CampaignId, request.CheckpointId))));
-        api.MapPost("/continue", (ContinueCampaignRequest request, CampaignLifecycle lifecycle, ILogger<CampaignLifecycle> logger) =>
-            Respond(logger, () => Results.Ok(lifecycle.Continue(request.Version, request.CampaignId))));
+        api.MapPost("/load", (LoadCheckpointRequest request, CampaignLifecycle lifecycle, ShellForegroundTracker foreground, ILogger<CampaignLifecycle> logger) =>
+            Respond(logger, () =>
+            {
+                var loaded = lifecycle.Load(request.Version, request.CampaignId, request.CheckpointId);
+                if (loaded.Campaign is { } info) foreground.Set("legacy", info.Id);
+                return Results.Ok(loaded);
+            }));
+        api.MapPost("/continue", (ContinueCampaignRequest request, CampaignLifecycle lifecycle, ShellForegroundTracker foreground, ILogger<CampaignLifecycle> logger) =>
+            Respond(logger, () =>
+            {
+                var resumed = lifecycle.Continue(request.Version, request.CampaignId);
+                if (resumed.Campaign is { } info) foreground.Set("legacy", info.Id);
+                return Results.Ok(resumed);
+            }));
     }
 
     internal static IResult Unavailable(CampaignUnavailableException error) => Results.Json(new

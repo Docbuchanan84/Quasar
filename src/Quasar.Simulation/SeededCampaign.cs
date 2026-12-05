@@ -150,6 +150,8 @@ public sealed class SeededCampaign
     private readonly PlanetaryBackboneCache backboneCache;
     private readonly MultiSystemCampaign simulation;
     private readonly Dictionary<string, SectorAddress> activeSectors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SectorAddress> knownSectors = new(StringComparer.Ordinal);
+    private const int MaxKnownSectorEntries = 16_384;
     private readonly Dictionary<string, CivilizationKnowledgeState> knowledge = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LinkedListNode<(string Key, GeneratedSystemCatalogue Catalogue)>> catalogueEntries = new(StringComparer.Ordinal);
     private readonly LinkedList<(string Key, GeneratedSystemCatalogue Catalogue)> catalogueLru = new();
@@ -287,6 +289,7 @@ public sealed class SeededCampaign
         {
             simulation.ActivateContext(cat.Definition, movement);
             activeSectors[summary.Id.Value] = summary.Sector;
+            RememberSectorLocked(summary.Id.Value, summary.Sector);
         }
     }
 
@@ -321,7 +324,7 @@ public sealed class SeededCampaign
     }
 
     public void RecordKnowledge(string observerId, SystemId systemId, SystemKnowledgeLevel level,
-        ScopedBodyId? surveyedBody = null)
+        ScopedBodyId? surveyedBody = null, SectorAddress? sectorHint = null)
     {
         if (string.IsNullOrWhiteSpace(observerId))
             throw new ArgumentException("Observer ID is required.", nameof(observerId));
@@ -329,6 +332,8 @@ public sealed class SeededCampaign
             throw new ArgumentOutOfRangeException(nameof(level));
         lock (gate)
         {
+            if (sectorHint is { } hint)
+                RememberSectorLocked(systemId.Value, hint);
             var current = knowledge.TryGetValue(observerId, out var existing)
                 ? existing
                 : new CivilizationKnowledgeState(observerId, [], [], [], []);
@@ -491,17 +496,26 @@ public sealed class SeededCampaign
         {
             var found = sectors.TryGetSystem(systemId, hint);
             if (found is not null)
+            {
+                lock (gate) RememberSectorLocked(systemId.Value, found.Sector);
                 return found;
+            }
         }
 
+        SectorAddress? cachedSector = null;
         lock (gate)
         {
-            if (activeSectors.TryGetValue(systemId.Value, out var knownSector))
-            {
-                var found = sectors.TryGetSystem(systemId, knownSector);
-                if (found is not null)
-                    return found;
-            }
+            if (activeSectors.TryGetValue(systemId.Value, out var activeSector))
+                cachedSector = activeSector;
+            else if (knownSectors.TryGetValue(systemId.Value, out var knownSector))
+                cachedSector = knownSector;
+        }
+
+        if (cachedSector is { } sector)
+        {
+            var found = sectors.TryGetSystem(systemId, sector);
+            if (found is not null)
+                return found;
         }
 
         // Bounded fallback search within the manifest's generation sphere.
@@ -512,11 +526,21 @@ public sealed class SeededCampaign
             foreach (var item in page.Items)
             {
                 if (item.Id == systemId)
+                {
+                    lock (gate) RememberSectorLocked(systemId.Value, item.Sector);
                     return item;
+                }
             }
             cursor = page.NextCursor;
         } while (cursor is not null);
 
         throw new KeyNotFoundException($"System '{systemId.Value}' was not found in the universe manifest.");
+    }
+
+    private void RememberSectorLocked(string systemId, SectorAddress sector)
+    {
+        if (knownSectors.Count >= MaxKnownSectorEntries && !knownSectors.ContainsKey(systemId))
+            knownSectors.Clear();
+        knownSectors[systemId] = sector;
     }
 }
