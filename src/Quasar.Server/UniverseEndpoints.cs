@@ -15,26 +15,59 @@ internal static class UniverseEndpoints
         api.MapGet("/presets", () => Results.Ok(UniverseSession.Presets));
         api.MapGet("/campaigns", (UniverseSession session) => Results.Ok(session.ListSeededCampaigns()));
 
-        api.MapPost("/campaigns/new", (CreateSeededRequest request, UniverseSession session) =>
-            Handle(() => Results.Json(
-                session.CreateCampaign(request.DisplayName, request.SeedHex, request.PresetId, request.ActivateSol ?? true),
-                statusCode: StatusCodes.Status201Created)));
+        api.MapPost("/campaigns/new", (CreateSeededRequest request, UniverseSession session, ShellForegroundTracker foreground) =>
+            Handle(() =>
+            {
+                var created = session.CreateCampaign(request.DisplayName, request.SeedHex, request.PresetId, request.ActivateSol ?? true);
+                if (created.Campaign is { } info) foreground.Set("seeded", info.Id);
+                return Results.Json(created, statusCode: StatusCodes.Status201Created);
+            }));
 
         api.MapPost("/campaigns/save", (SaveSeededRequest request, UniverseSession session) =>
             Handle(() => Results.Json(
                 session.SaveNamed(request.Version, request.Label),
                 statusCode: StatusCodes.Status201Created)));
 
-        api.MapPost("/campaigns/load", (LoadSeededRequest request, UniverseSession session) =>
-            Handle(() => Results.Ok(session.LoadCampaign(request.Version, request.CampaignId))));
+        api.MapPost("/campaigns/load", (LoadSeededRequest request, UniverseSession session, ShellForegroundTracker foreground) =>
+            Handle(() =>
+            {
+                var loaded = session.LoadCampaign(request.Version, request.CampaignId);
+                if (loaded.Campaign is { } info) foreground.Set("seeded", info.Id);
+                return Results.Ok(loaded);
+            }));
 
         api.MapGet("/galaxy", (string? mode, string? observerId, double? centerX, double? centerY, double? centerZ,
-            double? radiusParsecs, int? limit, string? cursor, bool? includeSummary, HttpContext context, UniverseSession session) =>
+            double? radiusParsecs, double? minX, double? minY, double? minZ, double? maxX, double? maxY, double? maxZ,
+            int? limit, string? cursor, bool? includeSummary, HttpContext context, UniverseSession session) =>
             Handle(() =>
             {
                 var observer = Authorize(context, session, mode, observerId);
+                var anyBounds = minX.HasValue || minY.HasValue || minZ.HasValue || maxX.HasValue || maxY.HasValue || maxZ.HasValue;
+                if (anyBounds)
+                {
+                    if (!(minX.HasValue && minY.HasValue && minZ.HasValue && maxX.HasValue && maxY.HasValue && maxZ.HasValue))
+                        throw new ArgumentException("AABB galaxy queries require all six minX/minY/minZ/maxX/maxY/maxZ parameters.");
+                    return Results.Ok(session.QueryGalaxyBounds(observer, minX.Value, minY.Value, minZ.Value,
+                        maxX.Value, maxY.Value, maxZ.Value, limit ?? 100, cursor, includeSummary ?? false));
+                }
                 return Results.Ok(session.QueryGalaxy(observer, centerX ?? 0, centerY ?? 0, centerZ ?? 0,
                     radiusParsecs ?? 100.0, limit ?? 100, cursor, includeSummary ?? false));
+            }));
+
+        api.MapGet("/galaxy/nearest", (string? mode, string? observerId, double? x, double? y, double? z,
+            double? maxRadiusParsecs, int? count, bool? includeSummary, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.QueryNearestSystems(observer, x ?? 0, y ?? 0, z ?? 0,
+                    maxRadiusParsecs ?? 50.0, count ?? 10, includeSummary ?? false));
+            }));
+
+        api.MapGet("/events", (string? mode, string? observerId, int? limit, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetEvents(observer, limit ?? 100));
             }));
 
         api.MapGet("/system/definition", (string systemId, string? mode, string? observerId,

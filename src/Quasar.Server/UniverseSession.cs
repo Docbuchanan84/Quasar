@@ -75,7 +75,32 @@ public sealed record GalaxyPageView(
     ImmutableArray<GalaxySystemView> Items,
     string? NextCursor,
     int ReturnedCount,
-    int ActiveContextCount);
+    int ActiveContextCount,
+    bool Truncated = false);
+
+public sealed record ScopedVec3View(double X, double Y, double Z);
+
+public sealed record ScopedSystemFrameView(
+    ScopedVec3View AnchorParsecs,
+    ScopedVec3View OffsetKm,
+    ScopedVec3View XAxis,
+    ScopedVec3View YAxis,
+    ScopedVec3View ZAxis,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long EpochTicks);
+
+public sealed record ScopedCampaignEventView(
+    long Sequence,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks,
+    string SystemId,
+    string ObjectId,
+    string Kind,
+    string Message);
+
+public sealed record ScopedEventsPageView(
+    string InstanceId,
+    string Mode,
+    string ObserverId,
+    ImmutableArray<ScopedCampaignEventView> Items);
 
 public sealed record ScopedBodyDefinitionView(
     string LocalId,
@@ -128,7 +153,8 @@ public sealed record ScopedSystemDefinitionView(
     double? StellarAgeGyr,
     string? PrimaryBodyId,
     ImmutableArray<ScopedBodyDefinitionView> Bodies,
-    ImmutableArray<ScopedBeltView> Belts);
+    ImmutableArray<ScopedBeltView> Belts,
+    ScopedSystemFrameView? Frame = null);
 
 public sealed record ScopedBodyStateView(
     string LocalId,
@@ -357,7 +383,7 @@ public sealed class UniverseSession
             var items = page.Items
                 .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
                 .ToImmutableArray();
-            return new(currentInstance, "omniscient", observer.ObserverId, items, page.NextCursor, items.Length, current.ActiveContextCount);
+            return new(currentInstance, "omniscient", observer.ObserverId, items, page.NextCursor, items.Length, current.ActiveContextCount, page.Truncated);
         }
 
         // Minimal civilization view: project ONLY systems known to this observer BEFORE serialization.
@@ -388,6 +414,161 @@ public sealed class UniverseSession
             : null;
 
         return new(currentInstance, "civilization", observer.ObserverId, slice, nextCursor, slice.Length, current.ActiveContextCount);
+    }
+
+    /// <summary>Bounded AABB galaxy viewport query (H2). Visibility-projected before serialization; never activates systems.</summary>
+    public GalaxyPageView QueryGalaxyBounds(UniverseObserver observer, double minX, double minY, double minZ,
+        double maxX, double maxY, double maxZ, int limit, string? cursor, bool includeSummary = false)
+    {
+        if (!double.IsFinite(minX) || !double.IsFinite(minY) || !double.IsFinite(minZ)
+            || !double.IsFinite(maxX) || !double.IsFinite(maxY) || !double.IsFinite(maxZ)
+            || minX > maxX || minY > maxY || minZ > maxZ)
+            throw new ArgumentException("Bounding box coordinates must be finite with min <= max on every axis.");
+        var maxSpan = MaxQueryRadiusParsecs * 2.0;
+        if (maxX - minX > maxSpan || maxY - minY > maxSpan || maxZ - minZ > maxSpan)
+            throw new ArgumentException($"Bounding box span on each axis cannot exceed {maxSpan} pc.");
+        if (limit is < 1 or > MaxGalaxyPageLimit)
+            throw new ArgumentException($"Limit must be between 1 and {MaxGalaxyPageLimit}.");
+
+        SeededCampaign current;
+        string currentInstance;
+        CivilizationKnowledgeState knowledge;
+        lock (gate)
+        {
+            current = RequireCampaignLocked();
+            currentInstance = instanceId;
+            knowledge = current.GetKnowledge(observer.ObserverId);
+        }
+
+        var bounds = new GalacticBounds(new(minX, minY, minZ), new(maxX, maxY, maxZ));
+        if (observer.Mode == UniverseViewMode.Omniscient)
+        {
+            var page = current.Sectors.FindInBounds(bounds, limit, cursor);
+            var items = page.Items
+                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
+                .ToImmutableArray();
+            return new(currentInstance, "omniscient", observer.ObserverId, items, page.NextCursor, items.Length, current.ActiveContextCount, page.Truncated);
+        }
+
+        var knownIds = knowledge.DetectedSystems.IsDefault ? ImmutableArray<string>.Empty : knowledge.DetectedSystems;
+        var candidates = new List<(SystemSummary Summary, SystemKnowledgeLevel Level)>();
+        foreach (var idText in knownIds)
+        {
+            var sysId = SystemId.Parse(idText);
+            var summary = current.ResolveSummary(sysId);
+            if (!bounds.Contains(summary.Anchor.AnchorParsecs))
+                continue;
+            candidates.Add((summary, knowledge.SystemLevel(sysId)));
+        }
+
+        candidates.Sort((a, b) => string.CompareOrdinal(a.Summary.Id.Value, b.Summary.Id.Value));
+        var startIndex = 0;
+        if (!string.IsNullOrWhiteSpace(cursor))
+        {
+            startIndex = candidates.FindIndex(c => string.CompareOrdinal(c.Summary.Id.Value, cursor) > 0);
+            if (startIndex < 0) startIndex = candidates.Count;
+        }
+        var slice = candidates.Skip(startIndex).Take(limit)
+            .Select(c => BuildGalaxySystemView(current, c.Summary, UniverseViewMode.Civilization, c.Level, includeSummary))
+            .ToImmutableArray();
+        var nextCursor = startIndex + slice.Length < candidates.Count && slice.Length > 0
+            ? slice[^1].SystemId
+            : null;
+
+        return new(currentInstance, "civilization", observer.ObserverId, slice, nextCursor, slice.Length, current.ActiveContextCount);
+    }
+
+    /// <summary>Visibility-projected nearest-system lookup around a 3D galactic point (H2). Never activates systems.</summary>
+    public GalaxyPageView QueryNearestSystems(UniverseObserver observer, double x, double y, double z,
+        double maxRadiusParsecs, int count, bool includeSummary = false)
+    {
+        if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(z)
+            || !double.IsFinite(maxRadiusParsecs) || maxRadiusParsecs <= 0 || maxRadiusParsecs > MaxQueryRadiusParsecs)
+            throw new ArgumentException($"Search center must be finite and maxRadiusParsecs within (0, {MaxQueryRadiusParsecs}] pc.");
+        if (count is < 1 or > MaxGalaxyPageLimit)
+            throw new ArgumentException($"Count must be between 1 and {MaxGalaxyPageLimit}.");
+
+        SeededCampaign current;
+        string currentInstance;
+        CivilizationKnowledgeState knowledge;
+        lock (gate)
+        {
+            current = RequireCampaignLocked();
+            currentInstance = instanceId;
+            knowledge = current.GetKnowledge(observer.ObserverId);
+        }
+
+        var center = new Position3(x, y, z);
+        if (observer.Mode == UniverseViewMode.Omniscient)
+        {
+            var nearest = current.Sectors.FindNearest(center, maxRadiusParsecs, count);
+            var items = nearest
+                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
+                .ToImmutableArray();
+            return new(currentInstance, "omniscient", observer.ObserverId, items, null, items.Length, current.ActiveContextCount);
+        }
+
+        var knownIds = knowledge.DetectedSystems.IsDefault ? ImmutableArray<string>.Empty : knowledge.DetectedSystems;
+        var matches = new List<(double Distance, SystemSummary Summary, SystemKnowledgeLevel Level)>();
+        foreach (var idText in knownIds)
+        {
+            var sysId = SystemId.Parse(idText);
+            var summary = current.ResolveSummary(sysId);
+            var p = summary.Anchor.AnchorParsecs;
+            var dx = p.X - x;
+            var dy = p.Y - y;
+            var dz = p.Z - z;
+            var dist = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist <= maxRadiusParsecs)
+                matches.Add((dist, summary, knowledge.SystemLevel(sysId)));
+        }
+
+        var slice = matches
+            .OrderBy(m => m.Distance)
+            .ThenBy(m => m.Summary.Id.Value, StringComparer.Ordinal)
+            .Take(count)
+            .Select(m => BuildGalaxySystemView(current, m.Summary, UniverseViewMode.Civilization, m.Level, includeSummary))
+            .ToImmutableArray();
+
+        return new(currentInstance, "civilization", observer.ObserverId, slice, null, slice.Length, current.ActiveContextCount);
+    }
+
+    /// <summary>Visibility-filtered read-only seeded campaign event history (H5).</summary>
+    public ScopedEventsPageView GetEvents(UniverseObserver observer, int limit = 100)
+    {
+        if (limit is < 1 or > MaxGalaxyPageLimit)
+            throw new ArgumentException($"Limit must be between 1 and {MaxGalaxyPageLimit}.");
+
+        SeededCampaign current;
+        string currentInstance;
+        CivilizationKnowledgeState knowledge;
+        lock (gate)
+        {
+            current = RequireCampaignLocked();
+            currentInstance = instanceId;
+            knowledge = current.GetKnowledge(observer.ObserverId);
+        }
+
+        var all = current.Simulation.AllEvents();
+        var filtered = new List<ScopedCampaignEventView>(Math.Min(limit, all.Length));
+        for (var i = all.Length - 1; i >= 0 && filtered.Count < limit; i--)
+        {
+            var ev = all[i];
+            if (observer.Mode == UniverseViewMode.Civilization)
+            {
+                if (!TryParseSystemId(ev.Id.SystemId, out var evSysId)
+                    || knowledge.SystemLevel(evSysId) < SystemKnowledgeLevel.Visited)
+                    continue;
+            }
+            filtered.Add(new(ev.Sequence, ev.AtTicks, ev.Id.SystemId, ev.Id.SpacecraftId, ev.Kind,
+                $"{ev.Id.SpacecraftId}: {ev.Kind}"));
+        }
+
+        return new(
+            currentInstance,
+            observer.Mode == UniverseViewMode.Omniscient ? "omniscient" : "civilization",
+            observer.ObserverId,
+            [.. filtered]);
     }
 
     private static GalaxySystemView BuildGalaxySystemView(
@@ -535,6 +716,16 @@ public sealed class UniverseSession
             : [.. cat.SmallBodyFields.Select(b => new ScopedBeltView(
                 b.Id.LocalId, b.Name, b.Kind.ToString(), b.InnerAu, b.OuterAu, b.EstimatedTotalMassEarth))];
 
+        ScopedSystemFrameView? frameView = def.Frame is { } frame
+            ? new(
+                new(frame.OriginAtEpoch.AnchorParsecs.X, frame.OriginAtEpoch.AnchorParsecs.Y, frame.OriginAtEpoch.AnchorParsecs.Z),
+                new(frame.OriginAtEpoch.OffsetKm.X, frame.OriginAtEpoch.OffsetKm.Y, frame.OriginAtEpoch.OffsetKm.Z),
+                new(frame.XAxis.X, frame.XAxis.Y, frame.XAxis.Z),
+                new(frame.YAxis.X, frame.YAxis.Y, frame.YAxis.Z),
+                new(frame.ZAxis.X, frame.ZAxis.Y, frame.ZAxis.Z),
+                frame.EpochTicks)
+            : null;
+
         return new(
             currentInstance,
             summary.Id.Value,
@@ -553,7 +744,8 @@ public sealed class UniverseSession
             star.AgeGyr,
             def.PrimaryBodyId,
             bodies.ToImmutable(),
-            belts);
+            belts,
+            frameView);
     }
 
     /// <summary>Read-only dynamic scoped snapshot at the authoritative campaign tick. Never activates contexts.</summary>
@@ -584,7 +776,8 @@ public sealed class UniverseSession
         }
 
         var spacecraft = ImmutableArray.CreateBuilder<ScopedSpacecraftStateView>();
-        if (current.Simulation.IsActive(summary.Id))
+        var canSeeSpacecraft = observer.Mode == UniverseViewMode.Omniscient || level >= SystemKnowledgeLevel.Visited;
+        if (canSeeSpacecraft && current.Simulation.IsActive(summary.Id))
         {
             foreach (var shipId in current.Simulation.SpacecraftIds(summary.Id))
             {
@@ -710,7 +903,7 @@ public sealed class UniverseSession
                 scopedBody = new ScopedBodyId(id, localBodyId);
             }
 
-            current.RecordKnowledge(observerId, id, level, scopedBody);
+            current.RecordKnowledge(observerId, id, level, scopedBody, summary.Sector);
             revision++;
             dirty = true;
             return BuildStatusLocked();
@@ -788,6 +981,24 @@ public sealed class UniverseSession
         {
             throw new ArgumentException($"Invalid system ID '{text}'.", ex);
         }
+    }
+
+    private static bool TryParseSystemId(string? text, out SystemId id)
+    {
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            try
+            {
+                id = SystemId.Parse(text);
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or FormatException)
+            {
+                // Ignore malformed system IDs in historical event rows.
+            }
+        }
+        id = default;
+        return false;
     }
 
     private static CelestialBody PickOrbitAnchor(SystemDefinition def)
