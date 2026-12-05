@@ -87,7 +87,7 @@ function compare(value: number, reference: number, unit: string, digits = 2) {
   return `${number(Math.abs(difference), digits)} ${unit} ${difference > 0 ? 'more' : 'less'} than stock`
 }
 
-export default function TorchDesigner() {
+export default function TorchDesigner({ embedded = false }: { embedded?: boolean } = {}) {
   const [draft, setDraft] = useState(loadDraft)
   const [preview, setPreview] = useState<Readback<PreviewComparison>>()
   const [burn, setBurn] = useState<Readback<BurnComparison>>()
@@ -198,7 +198,7 @@ export default function TorchDesigner() {
 
   return (
     <main className="torch-page">
-      <SiteNav current="/torch-designer/" />
+      {!embedded && <SiteNav current="/torch-designer/" />}
       <header className="torch-heading">
         <h1>Torch Designer</h1>
         <p>Tune a fusion drive for Pathfinder. Start with the stock torch, change one setting, then compare the result.</p>

@@ -52,6 +52,7 @@ import {
   panCamera2d,
   zoomCameraAtPoint,
 } from '../src/map-multiscale/cameraActions.ts'
+import { buildRouteUrl, parseRouteUrl } from '../src/shell/routing.ts'
 
 test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
   const scenarios = [
@@ -551,4 +552,48 @@ test('B2 camera actions separate Focus vs Track, release Track on pan, and zoom 
   // Panning releases Track cleanly
   cam = panCamera2d(cam, 20, -10)
   assert.equal(cam.trackedRef, null)
+})
+
+test('unified shell router preserves legacy deep links and round-trips slash-namespaced GlobalObjectRefs', () => {
+  assert.deepEqual(parseRouteUrl('/', ''), { view: 'menu' })
+  assert.deepEqual(parseRouteUrl('/', '?body=planet-geography-test'), {
+    view: 'legacy-body',
+    bodyId: 'planet-geography-test',
+  })
+  assert.deepEqual(parseRouteUrl('/', '?select=ship-pathfinder'), {
+    view: 'campaign-map',
+    family: 'legacy',
+    campaignId: 'active',
+    legacySelectId: 'ship-pathfinder',
+  })
+
+  const detailsRoute = {
+    view: 'campaign-details',
+    family: 'seeded',
+    campaignId: '11111111-2222-3333-4444-555555555555',
+    target: {
+      kind: 'body',
+      systemId: 'generated/abcdef0123456789',
+      bodyId: 'generated/planet-01',
+      bodyKind: 'planet',
+      sectorHint: { x: 2, y: -1, z: 3 },
+    },
+  }
+  const url = buildRouteUrl(detailsRoute)
+  const parsedUrl = new URL(url, 'http://127.0.0.1')
+  assert.deepEqual(parseRouteUrl(parsedUrl.pathname, parsedUrl.search), detailsRoute)
+
+  const engUrl = buildRouteUrl({
+    view: 'campaign-engineering',
+    family: 'legacy',
+    campaignId: 'abc',
+    tab: 'ships',
+  })
+  const parsedEng = new URL(engUrl, 'http://127.0.0.1')
+  assert.deepEqual(parseRouteUrl(parsedEng.pathname, parsedEng.search), {
+    view: 'campaign-engineering',
+    family: 'legacy',
+    campaignId: 'abc',
+    tab: 'ships',
+  })
 })
