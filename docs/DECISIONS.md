@@ -1,5 +1,14 @@
 # Quasar decision record
 
+## Proposed — Unified Game Interface 0.1 shell contract (2026-12-05)
+
+The approved direction in [issue #105](https://github.com/Docbuchanan84/Quasar/issues/105)
+calls for one map-first interface. The [A1 proposal](UNIFIED_GAME_INTERFACE_A1.md)
+describes an application shell, scoped campaign and object references, separate
+selection and camera actions, and continued support for both save families.
+Route encoding, host resume selection, observer-safe projection and the map
+boundary are open for joint A3 owner review with the A2 feasibility evidence.
+
 ## Approved — Universe Generation 0.1 Phase D review gate and Phases E–K authorization (2026-12-04)
 
 **Status: Approved.** The owner approved the Phase D architectural review gate

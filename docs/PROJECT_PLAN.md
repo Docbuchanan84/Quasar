@@ -31,6 +31,16 @@ and [development log](DEVLOG.md) document contracts, source branches, and test
 evidence. The original lab's physical-phone portrait 2D acceptance remains
 recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 
+## Unified Game Interface 0.1
+
+[Issue #105](https://github.com/Docbuchanan84/Quasar/issues/105) tracks the
+owner-approved map-first interface milestone. The [A1 audit and shell
+proposal](UNIFIED_GAME_INTERFACE_A1.md) covers current capabilities and the
+proposed routing, selection and inspector behavior. Combine A1 with the A2
+multiscale feasibility work for owner review at A3. Merge the reviewed
+contract before beginning Wave 2 implementation. The Universe Generation 0.1
+physical-iPhone check remains a separate acceptance gate.
+
 ## Universe Generation 0.1
 
 The [owner-reviewed implementation plan](UNIVERSE_GENERATION_0_1_PLAN.md)
