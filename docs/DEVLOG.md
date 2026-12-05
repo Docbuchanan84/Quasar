@@ -1,5 +1,19 @@
 # Development log
 
+## 2026-12-04 — Universe Generation 0.1 system formation candidates and small-body fields
+
+- Added `SystemFormationGenerator`, `SystemFormationBlueprint`,
+  `PlanetCandidate`, `MoonCandidate`, `AggregateSmallBodyField`,
+  `PlanetFormationFamily`, and `SmallBodyFieldKind` in
+  `src/Quasar.Simulation/SystemFormation.cs` for stage `system-formation` v1.
+- Implemented correlated solid/volatile disk budgets conditioned on host mass
+  and metallicity, pre-rejection `BodyFormationAddress` slot identities,
+  separate planet/moon/belt RNG streams, mutual-Hill and apsis screening,
+  bounded moon systems inside the pericenter Hill region, empty-system
+  coverage, and aggregate rocky/Kuiper/debris belts.
+- Added `SystemFormationTests` and [system formation](SYSTEM_FORMATION.md) for
+  [Phase G1 issue #78](https://github.com/Docbuchanan84/Quasar/issues/78).
+
 ## 2026-12-04 — Universe Generation 0.1 bounded main-sequence stellar descriptors
 
 - Added `StellarGenerator`, `StellarDescriptor`, `SpectralClassLetter`, and
