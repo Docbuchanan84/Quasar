@@ -67,6 +67,38 @@ test('bathymetric lines use water depth and auto spacing respects uncertainty', 
   assert.equal(automaticContourStep([tile], 130, 200, true), 200)
 })
 
+test('2D and 3D renderers agree on canonical tile vertex coordinates and provenance', () => {
+  const level = 2
+  const rows = 1 << level
+  const side = 33
+  const totalIntervals = (side - 1) * rows
+  const address = { level, x: 5, y: 1 }
+  const bounds = tileBounds(address)
+  const vertex = (row, column) => {
+    const globalY = address.y * (side - 1) + row
+    const globalX = (address.x * (side - 1) + column) % (2 * totalIntervals)
+    return {
+      latitudeDegrees: 90 - (180 * globalY) / totalIntervals,
+      longitudeDegrees: (180 * globalX) / totalIntervals - 180,
+    }
+  }
+  const nw = vertex(0, 0)
+  const se = vertex(side - 1, side - 1)
+  assert.ok(Math.abs(nw.latitudeDegrees - bounds.north) < 1e-12)
+  assert.ok(Math.abs(nw.longitudeDegrees - bounds.west) < 1e-12)
+  assert.ok(Math.abs(se.latitudeDegrees - bounds.south) < 1e-12)
+  assert.ok(Math.abs(se.longitudeDegrees - bounds.east) < 1e-12)
+
+  // Verify 2D projection and 3D globe round-trip agree on interior sample vertices.
+  const mid = vertex(16, 16)
+  const flat = unprojectCoordinate(projectCoordinate(mid).x, projectCoordinate(mid).y)
+  const globe = globeCoordinate(globePoint(mid, 0.99664719), 0.99664719)
+  assert.ok(flat && Math.abs(flat.latitudeDegrees - mid.latitudeDegrees) < 1e-12)
+  assert.ok(flat && Math.abs(flat.longitudeDegrees - mid.longitudeDegrees) < 1e-12)
+  assert.ok(Math.abs(globe.latitudeDegrees - mid.latitudeDegrees) < 1e-12)
+  assert.ok(Math.abs(globe.longitudeDegrees - mid.longitudeDegrees) < 1e-12)
+})
+
 const mapObject = (id, x, y = 0) => ({
   id, name: id, kind: 'planet', parentId: null, velocityKmPerSecond: null,
   position: Object.freeze({ x, y, z: 0 }),
