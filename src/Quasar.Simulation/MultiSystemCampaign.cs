@@ -318,6 +318,145 @@ public sealed class MultiSystemCampaign
         lock (gate) return contexts[systemId.Value].Movement.StateAtSettledTick(spacecraftId, elapsedTicks);
     }
 
+    public ImmutableArray<SpacecraftTelemetry> CaptureSystemSpacecraftTelemetry(SystemId systemId)
+    {
+        lock (gate)
+        {
+            if (!contexts.TryGetValue(systemId.Value, out var context))
+                return [];
+            var result = ImmutableArray.CreateBuilder<SpacecraftTelemetry>();
+            foreach (var ship in context.Movement.ExportSpacecraft())
+                result.Add(SystemFlightOperations.CaptureTelemetry(context.Definition, context.Movement, ship.Id, elapsedTicks));
+            return result.ToImmutable();
+        }
+    }
+
+    public string SpacecraftDisplayName(SystemId systemId, string spacecraftId)
+    {
+        lock (gate)
+        {
+            return contexts.TryGetValue(systemId.Value, out var context) && context.Movement.ContainsSpacecraft(spacecraftId)
+                ? context.Movement.DisplayNameOf(spacecraftId)
+                : spacecraftId;
+        }
+    }
+
+    public Dictionary<string, string> PoweredCourseDestinations(SystemId systemId)
+    {
+        lock (gate)
+        {
+            if (!contexts.TryGetValue(systemId.Value, out var context))
+                return new(StringComparer.Ordinal);
+            return context.Movement.PoweredCourseDestinations()
+                .ToDictionary(course => course.ShipId, course => context.Definition.Catalogue.Bodies[course.TargetId].Name, StringComparer.Ordinal);
+        }
+    }
+
+    public Dictionary<string, string> FlightPathVersions(SystemId systemId)
+    {
+        lock (gate)
+        {
+            return contexts.TryGetValue(systemId.Value, out var context)
+                ? context.Movement.FlightPathVersions()
+                : new(StringComparer.Ordinal);
+        }
+    }
+
+    public (string Version, Func<CancellationToken, FlightForecast> Forecast) CaptureFlightForecast(SystemId systemId, string shipId)
+    {
+        lock (gate)
+        {
+            var context = RequireContextLocked(systemId);
+            context.Movement.SettleToTick(elapsedTicks);
+            return SystemFlightOperations.CaptureFlightForecast(context.Movement, shipId);
+        }
+    }
+
+    public Func<CancellationToken, DestinationRoutes> CaptureDestinationOrder(SystemId systemId, DestinationOrder order)
+    {
+        lock (gate)
+        {
+            var context = RequireContextLocked(systemId);
+            context.Movement.SettleToTick(elapsedTicks);
+            return SystemFlightOperations.CaptureDestinationOrder(context.Definition, context.Movement, order, commit =>
+            {
+                lock (gate)
+                {
+                    var live = RequireContextLocked(systemId);
+                    live.Movement.SettleToTick(elapsedTicks);
+                    commit();
+                    InvalidateContextLocked(systemId.Value, live);
+                }
+            });
+        }
+    }
+
+    public SailPreview PreviewSail(SystemId systemId, string shipId, double? angleDegrees, int durationSeconds,
+        CancellationToken cancellationToken = default)
+    {
+        lock (gate)
+        {
+            var context = RequireContextLocked(systemId);
+            context.Movement.SettleToTick(elapsedTicks);
+            return SystemFlightOperations.PreviewSail(context.Movement, shipId, angleDegrees, durationSeconds, cancellationToken);
+        }
+    }
+
+    public SpawnedVesselResult SpawnVessel(SystemId systemId, string vesselClass, string? anchorBodyId = null,
+        string? customName = null, string? explicitShipId = null)
+    {
+        lock (gate)
+        {
+            var context = RequireContextLocked(systemId);
+            context.Movement.SettleToTick(elapsedTicks);
+            var spawned = SystemFlightOperations.SpawnVessel(context.Definition, context.Movement,
+                vesselClass, anchorBodyId, customName, explicitShipId);
+            InvalidateContextLocked(systemId.Value, context);
+            return spawned;
+        }
+    }
+
+    public void MutateSystem(SystemId systemId, Action<SystemDefinition, MovementExecution> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        lock (gate)
+        {
+            var context = RequireContextLocked(systemId);
+            context.Movement.SettleToTick(elapsedTicks);
+            action(context.Definition, context.Movement);
+            InvalidateContextLocked(systemId.Value, context);
+        }
+    }
+
+    public T MutateSystem<T>(SystemId systemId, Func<SystemDefinition, MovementExecution, T> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        lock (gate)
+        {
+            var context = RequireContextLocked(systemId);
+            context.Movement.SettleToTick(elapsedTicks);
+            var value = action(context.Definition, context.Movement);
+            InvalidateContextLocked(systemId.Value, context);
+            return value;
+        }
+    }
+
+    private Context RequireContextLocked(SystemId systemId) =>
+        contexts.TryGetValue(systemId.Value, out var context)
+            ? context
+            : throw new KeyNotFoundException($"System '{systemId.Value}' is not active.");
+
+    private void InvalidateContextLocked(string id, Context context)
+    {
+        context.Next = null;
+        context.Generation++;
+        context.SearchedThrough = elapsedTicks;
+        if (context.Movement.HasSpacecraft)
+            active[id] = context;
+        else
+            active.Remove(id);
+    }
+
     public CelestialState BodyState(ScopedBodyId body)
     {
         lock (gate) return contexts[body.System.Value].Definition.BodyStateAt(body, elapsedTicks);

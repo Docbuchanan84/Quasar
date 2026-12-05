@@ -54,4 +54,19 @@ public sealed partial class MovementExecution
             ? OrbitalNavigation.ToSystem(catalogue, ship.Primary, atTicks, coast.StateAt(atTicks))
             : StateAt(id, atTicks);
     }
+
+    /// <summary>
+    /// Advances the local materialized clock to a campaign-settled tick where no
+    /// movement boundary occurred in (ElapsedTicks, atTicks].
+    /// </summary>
+    internal void SettleToTick(long atTicks)
+    {
+        if (atTicks < ElapsedTicks)
+            throw new ArgumentOutOfRangeException(nameof(atTicks), "Cannot settle movement clock backward.");
+        if (atTicks == ElapsedTicks) return;
+        DiscardObsolete();
+        if (boundaries.TryPeek(out _, out var next) && next.Ticks <= atTicks)
+            throw new InvalidOperationException("Cannot settle past an unresolved movement boundary.");
+        ElapsedTicks = atTicks;
+    }
 }

@@ -1,9 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CourseLayer, FlightForecast, LabObject, Snapshot } from './lab'
+import type { CourseLayer, FlightForecast, LabObject, Snapshot, SpacecraftEndpointConfig } from './lab'
 
 const dayTicks = 864_000_000_000n
 
-export function useFlightPath(snapshot: Snapshot | null, ship: LabObject | undefined, enabled: boolean) {
+export function useFlightPath(
+  snapshot: Snapshot | null,
+  ship: LabObject | undefined,
+  enabled: boolean,
+  endpoint?: SpacecraftEndpointConfig,
+) {
   const [result, setResult] = useState<{ key: string; data?: FlightForecast; tick?: string } | null>(null)
   const [retry, setRetry] = useState(0)
   const tick = snapshot?.world.elapsedTicks
@@ -12,7 +17,11 @@ export function useFlightPath(snapshot: Snapshot | null, ship: LabObject | undef
   const instance = snapshot?.instanceId
   const shipId = ship?.id
   const version = shipId ? snapshot?.flightPathVersions?.[shipId] : undefined
-  const key = enabled && instance && shipId && version ? JSON.stringify([instance, shipId, version]) : null
+  const pathUrl = shipId
+    ? (endpoint ? endpoint.flightPathUrl(shipId) : `/api/lab/spacecraft/${encodeURIComponent(shipId)}/flight-path`)
+    : null
+  const headersJson = endpoint?.headers ? JSON.stringify(endpoint.headers) : ''
+  const key = enabled && instance && shipId && version && pathUrl ? JSON.stringify([instance, shipId, version, pathUrl]) : null
   const current = key && result?.key === key ? result : null
   const path = current?.data?.path
   const now = tick === undefined ? null : BigInt(tick)
@@ -32,10 +41,11 @@ export function useFlightPath(snapshot: Snapshot | null, ship: LabObject | undef
     return () => clearTimeout(timer)
   }, [key, current, path])
   useEffect(() => {
-    if (!requestKey || !shipId || !key) return
-    const pathUrl = `/api/lab/spacecraft/${encodeURIComponent(shipId)}/flight-path`
+    if (!requestKey || !shipId || !key || !pathUrl) return
+    const targetUrl = pathUrl
     const responseKey = key
     const controller = new AbortController()
+    const headers = headersJson ? (JSON.parse(headersJson) as Record<string, string>) : undefined
     let started = false
     function start() {
       if (document.hidden) return
@@ -43,14 +53,15 @@ export function useFlightPath(snapshot: Snapshot | null, ship: LabObject | undef
       started = true
       void (async () => {
         try {
-          const response = await fetch(pathUrl, {
+          const response = await fetch(targetUrl, {
             cache: 'no-store',
+            headers,
             signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
           })
           if (!response.ok) throw new Error('Flight forecast unavailable')
           const data: FlightForecast = await response.json()
           if (!controller.signal.aborted) {
-            const returnedKey = JSON.stringify([data.instanceId, data.shipId, data.pathVersion])
+            const returnedKey = JSON.stringify([data.instanceId, data.shipId, data.pathVersion, targetUrl])
             setResult({ key: returnedKey, data })
           }
         } catch {
@@ -65,7 +76,7 @@ export function useFlightPath(snapshot: Snapshot | null, ship: LabObject | undef
       document.removeEventListener('visibilitychange', start)
       controller.abort()
     }
-  }, [requestKey, key, shipId])
+  }, [requestKey, key, shipId, pathUrl, headersJson])
 
   const position = ship?.position
   const velocity = ship?.velocityKmPerSecond

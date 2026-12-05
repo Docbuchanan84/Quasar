@@ -53,6 +53,7 @@ export type LabObject = {
   mapHeading?: Position | null
   mapThrusting?: boolean
   shipStatus?: ShipStatus
+  solarSail?: SailStatus | null
   navigation?: {
     arrivalKinds: ArrivalKind[]
     efficiencyMetric: string
@@ -198,6 +199,14 @@ export type CourseLayer = {
   trajectory: Pick<Trajectory, 'points' | 'flyby'>
   transitionTicks?: ReadonlySet<string>
   followsOrder?: boolean
+}
+export type SpacecraftEndpointConfig = {
+  readonly coursePreviewUrl: string
+  readonly courseAvailabilityUrl: string
+  readonly flightPathUrl: (shipId: string) => string
+  readonly sailPreviewUrl: (shipId: string) => string
+  readonly extraQuery?: Record<string, string>
+  readonly headers?: Record<string, string>
 }
 export const courseColor = (kind: CourseLayer['kind']) => ({
   preview: '#efc46b', committed: '#87e4bd', 'sail-coast': '#9abafa', 'sail-trim': '#f2aadd', forecast: '#69e2f4',

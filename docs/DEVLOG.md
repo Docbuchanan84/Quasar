@@ -1,5 +1,32 @@
 # Development log
 
+## 2026-12-05 — Seeded Universe spacecraft operations, Continuous clock, and Dev Tools vessel spawner
+
+- Generalized spacecraft factory, telemetry, finite-burn/patched course search,
+  solar sail sunlight physics (using any system's primary star rather than
+  hardcoding Sol), flight forecasts, manual burns, sail trims, and refits across
+  all active systems (`src/Quasar.Simulation/SystemFlightOperations.cs`,
+  `MultiSystemCampaign.cs`, `SeededCampaign.cs`, `MovementExecution.*.cs`,
+  `SailTrajectory.cs`, `SimulationState.cs`).
+- Updated new Seeded Universe campaigns to start with `ship-pathfinder`
+  ("Pathfinder") equipped with the stock Exploration Fusion Torch in Sol so
+  flight controls, course plotting, and flight paths work immediately on new
+  procedural saves.
+- Added host-owned Once / Continuous / Real-Time clock execution
+  (`UniverseRunner`, `POST /api/universe/clock/command`) and scoped spacecraft
+  endpoints (`GET /api/universe/vessel-classes`,
+  `GET /api/universe/spacecraft/{course-preview,course-availability,flight-path,sail-preview}`,
+  `POST /api/universe/spacecraft/{spawn,command}`) with backward-compatible
+  `ScopedSpacecraftStateView` telemetry fields and SQLite checkpoint persistence.
+- Connected `SimulationClock`, `SpacecraftInspector`, `CoursePanel`, `SailPanel`,
+  flight forecasts, trajectory overlays, heading/plume vectors, and multi-page
+  starfield loading (`local-100ly` full region) to Seeded campaigns in
+  `UnifiedGameApp.tsx`, and added the **Spawn Test Vessel** control under
+  Developer Tools (`/tools`) to instance Pathfinder, Sundiver, or Surveyor
+  around any star, planet, or moon in any system (auto-activating dormant
+  systems on demand).
+- Added focused regression tests in `tests/Quasar.Simulation.Tests/SeededSpacecraftOpsTests.cs`.
+
 ## 2026-12-05 — Unified Game Interface 0.1 complete implementation (Issue #105)
 
 - Completed and merged Wave 1 ([PR #106](https://github.com/Docbuchanan84/Quasar/pull/106)

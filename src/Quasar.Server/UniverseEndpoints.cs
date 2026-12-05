@@ -13,6 +13,7 @@ internal static class UniverseEndpoints
 
         api.MapGet("/status", (UniverseSession session) => Results.Ok(session.Status()));
         api.MapGet("/presets", () => Results.Ok(UniverseSession.Presets));
+        api.MapGet("/vessel-classes", () => Results.Ok(SystemFlightOperations.VesselClasses));
         api.MapGet("/campaigns", (UniverseSession session) => Results.Ok(session.ListSeededCampaigns()));
 
         api.MapPost("/campaigns/new", (CreateSeededRequest request, UniverseSession session, ShellForegroundTracker foreground) =>
@@ -170,6 +171,74 @@ internal static class UniverseEndpoints
                 return Results.Ok(new { status, advance });
             }));
 
+        api.MapPost("/clock/command", (ClockCommandRequest request, UniverseSession session) =>
+            Handle(() => Results.Ok(session.ExecuteClockCommand(request.Version, request.Operation,
+                request.DurationSeconds, request.Mode, request.RealTime))));
+
+        api.MapGet("/spacecraft/flight-path", (string systemId, string shipId, string? mode, string? observerId,
+            int? sectorX, int? sectorY, int? sectorZ, HttpContext context, UniverseSession session, CancellationToken cancellationToken) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.ForecastFlight(observer, systemId, SectorHint(sectorX, sectorY, sectorZ), shipId, cancellationToken));
+            }));
+
+        api.MapGet("/spacecraft/sail-preview", (string systemId, string shipId, double? angleDegrees, int? durationSeconds,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session, CancellationToken cancellationToken) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.PreviewSail(observer, systemId, SectorHint(sectorX, sectorY, sectorZ), shipId,
+                    angleDegrees, durationSeconds ?? 0, cancellationToken));
+            }));
+
+        api.MapGet("/spacecraft/course-preview", (string systemId, string shipId, string destinationId,
+            string? arrivalKind, double? maneuverBudget, int? preferredFlightSeconds, double? reservePercent,
+            bool? lockFlightTime, string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session, CancellationToken cancellationToken) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var order = new DestinationOrder(shipId, destinationId, arrivalKind ?? "approach", maneuverBudget,
+                    preferredFlightSeconds, reservePercent, lockFlightTime ?? false);
+                return Results.Ok(session.PreviewDestination(observer, systemId, SectorHint(sectorX, sectorY, sectorZ), order, cancellationToken));
+            }));
+
+        api.MapGet("/spacecraft/course-availability", (string systemId, string shipId, string destinationId,
+            string arrivalKind, string instanceId, long revision, int? preferredFlightSeconds, double? reservePercent,
+            bool? lockFlightTime, string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session, CancellationToken cancellationToken) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                var order = new DestinationOrder(shipId, destinationId, arrivalKind,
+                    PreferredFlightSeconds: preferredFlightSeconds, ReservePercent: reservePercent, LockFlightTime: lockFlightTime ?? false);
+                return Results.Ok(session.CheckDestination(observer, systemId, SectorHint(sectorX, sectorY, sectorZ), order,
+                    instanceId, revision, cancellationToken));
+            }));
+
+        api.MapPost("/spacecraft/spawn", (SpawnVesselRequest request, UniverseSession session) =>
+            Handle(() =>
+            {
+                if (string.IsNullOrWhiteSpace(request.SystemId))
+                    throw new ArgumentException("systemId is required.");
+                return Results.Json(
+                    session.SpawnVessel(request.Version, request.SystemId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.VesselClass, request.AnchorBodyId, request.DisplayName, request.ObserverId),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/spacecraft/command", (SpacecraftCommandRequest request, UniverseSession session) =>
+            Handle(() =>
+            {
+                if (string.IsNullOrWhiteSpace(request.SystemId))
+                    throw new ArgumentException("systemId is required.");
+                return Results.Ok(session.ExecuteSpacecraftCommand(request.Version, request.SystemId, request.Operation,
+                    request.ShipId, request.PreviewId, request.BurnDirection, request.BurnSeconds, request.TorchDesign));
+            }));
+
         api.MapPost("/system/activate", (ActivateSystemRequest request, UniverseSession session) =>
             Handle(() =>
             {
@@ -266,6 +335,26 @@ internal static class UniverseEndpoints
     }
 
     private sealed record AdvanceUniverseRequest(string InstanceId, long Revision, long DeltaSeconds)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record ClockCommandRequest(string InstanceId, long Revision, string Operation,
+        int? DurationSeconds = null, string? Mode = null, bool RealTime = false)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SpawnVesselRequest(string InstanceId, long Revision, string SystemId, string VesselClass,
+        string? AnchorBodyId = null, string? DisplayName = null, string? ObserverId = null,
+        int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SpacecraftCommandRequest(string InstanceId, long Revision, string SystemId, string Operation,
+        string? ShipId = null, string? PreviewId = null, string? BurnDirection = null, int? BurnSeconds = null,
+        FusionTorchDesign? TorchDesign = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);
     }

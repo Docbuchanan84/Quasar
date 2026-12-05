@@ -162,7 +162,7 @@ function arrivalLabel(kind: string | null | undefined) {
   }
 }
 
-export default function SpacecraftInspector({ ship, snapshot, online, pending, plotting, onCommand, onPlot, sailPreview, onSailPreview }: {
+export default function SpacecraftInspector({ ship, snapshot, online, pending, plotting, onCommand, onPlot, sailPreview, onSailPreview, sailPreviewEndpoint }: {
   ship: LabObject
   snapshot: Snapshot
   online: boolean
@@ -172,12 +172,13 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
   onPlot: (arrival: ArrivalKind) => void
   sailPreview: SailPreview | null
   onSailPreview: (preview: SailPreview | null) => void
+  sailPreviewEndpoint?: { readonly url: string; readonly headers?: Record<string, string> }
 }) {
   const [open, setOpen] = useState(true)
   const reasonId = useId()
   const { world, running } = snapshot
   const isPathfinder = ship.id === pathfinderId
-  const sail = ship.id === sailcraftId ? world.solarSail : undefined
+  const sail = ship.solarSail ?? (ship.id === sailcraftId ? world.solarSail : undefined)
   const powered = ship.shipStatus ?? (isPathfinder ? world.ship : undefined)
   const propulsion = powered?.propulsion
   const electric = powered?.electricDrive
@@ -311,7 +312,8 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
 
         {sail && sail.status !== 'Underway' && open && (
           <SailPanel key={plotting ? 'plotting' : 'manual'} ship={sail} shipId={ship.id}
-            disabledReason={manualSailReason} onCommand={onCommand} preview={sailPreview} onPreview={onSailPreview} />
+            disabledReason={manualSailReason} onCommand={onCommand} preview={sailPreview} onPreview={onSailPreview}
+            sailPreviewEndpoint={sailPreviewEndpoint} />
         )}
         {powered && propulsion && <ManualEngine shipId={ship.id} powered={{ ...powered, propulsion }}
           disabledReason={blocked} plotting={plotting} onCommand={onCommand} />}
@@ -321,9 +323,9 @@ export default function SpacecraftInspector({ ship, snapshot, online, pending, p
             <div className="spacecraft-section-body order-buttons">
               {propulsion && <button disabled={!!developerReason}
                 onClick={() => void onCommand('debug-refuel', { shipId: ship.id })}>Debug refuel</button>}
-              {isPathfinder && <>
+              {(isPathfinder || (propulsion && !electric)) && <>
                 <button disabled={!!developerReason}
-                  onClick={() => void onCommand('fit-exploration-torch')}>Fit exploration torch and refuel</button>
+                  onClick={() => void onCommand('fit-exploration-torch', { shipId: ship.id })}>Fit exploration torch and refuel</button>
                 <p className="muted">Test refit. 300 kN thrust, 1,000 km/s exhaust velocity, and 20,000 kg of reaction mass.</p>
               </>}
               {developerReason && <p className="spacecraft-guard">{developerReason}</p>}

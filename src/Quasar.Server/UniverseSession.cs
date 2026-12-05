@@ -44,7 +44,14 @@ public sealed record UniverseSessionStatus(
     long CataloguesMaterialized,
     int CachedCatalogueCount,
     bool AllowDeveloperOmniscient,
-    ImmutableArray<string> ActiveSystemIds);
+    ImmutableArray<string> ActiveSystemIds,
+    bool Running = false,
+    string StopReason = "Ready",
+    int DurationSeconds = 3600,
+    string Mode = "once",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RealTime = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScopedCampaignEventView? Interrupt = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScopedCampaignEventView? FlightNotice = null);
 
 public sealed record GalaxySystemView(
     string SystemId,
@@ -176,7 +183,16 @@ public sealed record ScopedSpacecraftStateView(
     double ZKm,
     double VxKmPerSecond,
     double VyKmPerSecond,
-    double VzKmPerSecond);
+    double VzKmPerSecond,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Name = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Position3? MapHeading = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? MapThrusting = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] NavigationOptions? Navigation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ShipStatus? ShipStatus = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SailStatus? SolarSail = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CommittedFlightPlan? FlightPlan = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TrajectoryDisplay? Trajectory = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FlightPathVersion = null);
 
 public sealed record ScopedSystemSnapshotView(
     string InstanceId,
@@ -188,7 +204,8 @@ public sealed record ScopedSystemSnapshotView(
     bool IsActive,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks,
     ImmutableArray<ScopedBodyStateView> Bodies,
-    ImmutableArray<ScopedSpacecraftStateView> Spacecraft);
+    ImmutableArray<ScopedSpacecraftStateView> Spacecraft,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? FlightPathVersions = null);
 
 public sealed class UniverseForbiddenException(string message) : Exception(message);
 
@@ -198,7 +215,7 @@ public sealed class UniverseForbiddenException(string message) : Exception(messa
 /// enforces observer visibility projection before serialization, and validates
 /// session revision + system scope on all mutating commands.
 /// </summary>
-public sealed class UniverseSession
+public sealed partial class UniverseSession
 {
     public const int MaxGalaxyPageLimit = 200;
     public const double MaxQueryRadiusParsecs = 250.0;
@@ -221,6 +238,7 @@ public sealed class UniverseSession
     private readonly SqliteCampaignStore store;
     private readonly PlanetarySurveyPacks? surveyPacks;
     private readonly bool allowDeveloperOmniscient;
+    private readonly TimeProvider playbackClock;
 
     private SeededCampaign? campaign;
     private CampaignInfo? campaignInfo;
@@ -230,11 +248,12 @@ public sealed class UniverseSession
     private bool dirty;
 
     public UniverseSession(SqliteCampaignStore store, PlanetarySurveyPacks? surveyPacks = null,
-        bool allowDeveloperOmniscient = true)
+        bool allowDeveloperOmniscient = true, TimeProvider? clock = null)
     {
         this.store = store;
         this.surveyPacks = surveyPacks;
         this.allowDeveloperOmniscient = allowDeveloperOmniscient;
+        this.playbackClock = clock ?? TimeProvider.System;
     }
 
     public bool AllowDeveloperOmniscient => allowDeveloperOmniscient;
@@ -288,9 +307,13 @@ public sealed class UniverseSession
 
         if (activateSol)
         {
-            var earthMu = AuthoredSystems.CreateSol().Catalogue.Bodies["planet-earth"].GravitationalParameterKm3PerSecond2;
-            var scout = OrbitingShip("ship-sol-scout", "planet-earth", 10_000.0, earthMu);
-            created.ActivateSystem(GalacticSectorRegistry.AuthoredSol, [scout]);
+            created.SpawnVessel(
+                GalacticSectorRegistry.AuthoredSol,
+                vesselClass: "pathfinder",
+                anchorBodyId: "planet-earth",
+                customName: "Pathfinder",
+                explicitShipId: SystemLab.ShipId,
+                observerIdToMarkVisited: null);
         }
 
         var storedInfo = store.CreateSeededCampaign(displayName.Trim(), GameBuild, created);
@@ -304,6 +327,7 @@ public sealed class UniverseSession
             instanceId = Guid.NewGuid().ToString();
             revision = 0;
             dirty = false;
+            ResetClockAndPreviewsLocked();
             return BuildStatusLocked();
         }
     }
@@ -352,6 +376,7 @@ public sealed class UniverseSession
             instanceId = Guid.NewGuid().ToString();
             revision = 0;
             dirty = false;
+            ResetClockAndPreviewsLocked();
             return BuildStatusLocked();
         }
     }
@@ -560,8 +585,11 @@ public sealed class UniverseSession
                     || knowledge.SystemLevel(evSysId) < SystemKnowledgeLevel.Visited)
                     continue;
             }
+            var shipName = TryParseSystemId(ev.Id.SystemId, out var sysIdForName)
+                ? current.Simulation.SpacecraftDisplayName(sysIdForName, ev.Id.SpacecraftId)
+                : ev.Id.SpacecraftId;
             filtered.Add(new(ev.Sequence, ev.AtTicks, ev.Id.SystemId, ev.Id.SpacecraftId, ev.Kind,
-                $"{ev.Id.SpacecraftId}: {ev.Kind}"));
+                SystemFlightOperations.FormatEventMessage(shipName, ev.Kind)));
         }
 
         return new(
@@ -776,15 +804,28 @@ public sealed class UniverseSession
         }
 
         var spacecraft = ImmutableArray.CreateBuilder<ScopedSpacecraftStateView>();
+        Dictionary<string, string>? flightPathVersions = null;
         var canSeeSpacecraft = observer.Mode == UniverseViewMode.Omniscient || level >= SystemKnowledgeLevel.Visited;
         if (canSeeSpacecraft && current.Simulation.IsActive(summary.Id))
         {
-            foreach (var shipId in current.Simulation.SpacecraftIds(summary.Id))
+            var telemetry = current.Simulation.CaptureSystemSpacecraftTelemetry(summary.Id);
+            flightPathVersions = new Dictionary<string, string>(telemetry.Length, StringComparer.Ordinal);
+            foreach (var ship in telemetry)
             {
-                var shipState = current.Simulation.SpacecraftState(summary.Id, shipId);
-                spacecraft.Add(new(shipId,
-                    shipState.PositionKm.X, shipState.PositionKm.Y, shipState.PositionKm.Z,
-                    shipState.VelocityKmPerSecond.X, shipState.VelocityKmPerSecond.Y, shipState.VelocityKmPerSecond.Z));
+                flightPathVersions[ship.Id] = ship.FlightPathVersion;
+                spacecraft.Add(new(
+                    ship.Id,
+                    ship.State.PositionKm.X, ship.State.PositionKm.Y, ship.State.PositionKm.Z,
+                    ship.State.VelocityKmPerSecond.X, ship.State.VelocityKmPerSecond.Y, ship.State.VelocityKmPerSecond.Z,
+                    ship.Name,
+                    ship.MapHeading,
+                    ship.MapThrusting,
+                    ship.Navigation,
+                    ship.ShipStatus,
+                    ship.SolarSail,
+                    ship.FlightPlan,
+                    ship.Trajectory,
+                    ship.FlightPathVersion));
             }
         }
 
@@ -798,7 +839,8 @@ public sealed class UniverseSession
             current.Simulation.IsActive(summary.Id),
             ticks,
             bodies.ToImmutable(),
-            spacecraft.ToImmutable());
+            spacecraft.ToImmutable(),
+            flightPathVersions);
     }
 
     /// <summary>Visibility-checked planetary world resolution with authority-aware cache scope. Never activates contexts.</summary>
@@ -833,19 +875,19 @@ public sealed class UniverseSession
             if (current.Simulation.ContainsContext(id))
                 throw new InvalidOperationException($"System '{id.Value}' is already active.");
 
-            IEnumerable<SpacecraftState>? ships = null;
+            if (running)
+                throw new InvalidOperationException("Stop time processing before activating a system.");
             if (includeScoutShip)
             {
-                var cat = current.InspectSystem(summary);
-                var anchor = PickOrbitAnchor(cat.Definition);
-                var orbitRadius = Math.Max(anchor.RadiusKm * 3.0, anchor.Kind == CelestialBodyKind.Star ? 1.5e8 : 10_000.0);
-                var ship = OrbitingShip($"scout-{id.Value.ToLowerInvariant()}", anchor.Id, orbitRadius,
-                    anchor.GravitationalParameterKm3PerSecond2, current.AtTicks);
-                ships = [ship];
+                current.SpawnVessel(summary, "pathfinder", anchorBodyId: null, customName: null, explicitShipId: null,
+                    observerIdToMarkVisited: null);
+            }
+            else
+            {
+                current.ActivateSystem(summary, null);
             }
 
-            current.ActivateSystem(summary, ships);
-            revision++;
+            AdvanceRevisionLocked();
             dirty = true;
             return BuildStatusLocked();
         }
@@ -856,11 +898,13 @@ public sealed class UniverseSession
         lock (gate)
         {
             RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before deactivating a system.");
             var current = RequireCampaignLocked();
             var id = ParseSystemId(systemIdText);
             if (!current.DeactivateSystem(id))
                 throw new KeyNotFoundException($"System '{id.Value}' is not loaded.");
-            revision++;
+            AdvanceRevisionLocked();
             dirty = true;
             return BuildStatusLocked();
         }
@@ -874,10 +918,12 @@ public sealed class UniverseSession
         lock (gate)
         {
             RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before manually advancing the clock.");
             var current = RequireCampaignLocked();
             var target = checked(current.AtTicks + deltaSeconds * TimeSpan.TicksPerSecond);
             var advance = current.AdvanceTo(target);
-            revision++;
+            AdvanceRevisionLocked();
             dirty = true;
             return (BuildStatusLocked(), advance);
         }
@@ -904,7 +950,7 @@ public sealed class UniverseSession
             }
 
             current.RecordKnowledge(observerId, id, level, scopedBody, summary.Sector);
-            revision++;
+            AdvanceRevisionLocked();
             dirty = true;
             return BuildStatusLocked();
         }
@@ -936,7 +982,8 @@ public sealed class UniverseSession
     }
 
     private UniverseSessionStatus BuildStatusLocked() => campaign is null
-        ? new(instanceId, revision, false, null, null, false, null, null, null, 0, 0, 0, 0, 0, 0, allowDeveloperOmniscient, [])
+        ? new(instanceId, revision, false, null, null, false, null, null, null, 0, 0, 0, 0, 0, 0, allowDeveloperOmniscient, [],
+            running, stopReason, durationSeconds, mode, realTime, interrupt, flightNotice)
         : new(
             instanceId,
             revision,
@@ -954,7 +1001,14 @@ public sealed class UniverseSession
             campaign.CataloguesMaterialized,
             campaign.CachedCatalogueCount,
             allowDeveloperOmniscient,
-            [.. campaign.Simulation.ActiveSystemIds.Select(id => id.Value)]);
+            [.. campaign.Simulation.ActiveSystemIds.Select(id => id.Value)],
+            running,
+            stopReason,
+            durationSeconds,
+            mode,
+            realTime,
+            interrupt,
+            flightNotice);
 
     private void RequireCurrentLocked(SessionVersion expected)
     {
@@ -999,24 +1053,6 @@ public sealed class UniverseSession
         }
         id = default;
         return false;
-    }
-
-    private static CelestialBody PickOrbitAnchor(SystemDefinition def)
-    {
-        if (def.Catalogue.Bodies.TryGetValue("planet-earth", out var earth))
-            return earth;
-        var primaryId = def.PrimaryBodyId;
-        var planet = def.Catalogue.Bodies.Values
-            .OrderBy(b => b.Id, StringComparer.Ordinal)
-            .FirstOrDefault(b => b.ParentId == primaryId && b.Kind == CelestialBodyKind.Planet);
-        return planet ?? def.Catalogue.Bodies[primaryId!];
-    }
-
-    private static SpacecraftState OrbitingShip(string id, string primaryBodyId, double radiusKm, double mu, long epochTicks = 0)
-    {
-        var speed = Math.Sqrt(mu / radiusKm);
-        var state = new KinematicState(new(radiusKm, 0, 0), new(0, speed, 0));
-        return new SpacecraftState(id, primaryBodyId, new CoastState(epochTicks, state, AutomaticPrimary: false), null, null);
     }
 
     private static string LevelName(SystemKnowledgeLevel level) => level switch

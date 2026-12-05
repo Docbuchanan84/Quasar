@@ -293,6 +293,43 @@ public sealed class SeededCampaign
         }
     }
 
+    /// <summary>
+    /// Spawns a vessel of the requested class near an anchor body in any star system.
+    /// Automatically activates a dormant system at the current campaign clock and marks it visited for the observer.
+    /// </summary>
+    public SpawnedVesselResult SpawnVessel(
+        SystemSummary summary,
+        string vesselClass,
+        string? anchorBodyId = null,
+        string? customName = null,
+        string? explicitShipId = null,
+        string? observerIdToMarkVisited = "civ-sol")
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        var cat = InspectSystem(summary);
+        SpawnedVesselResult spawned;
+        lock (gate)
+        {
+            if (!simulation.ContainsContext(summary.Id))
+            {
+                var movement = MovementExecution.RestoreWithCatalogue(cat.Definition.Catalogue, simulation.AtTicks, []);
+                simulation.ActivateContext(cat.Definition, movement);
+                activeSectors[summary.Id.Value] = summary.Sector;
+                RememberSectorLocked(summary.Id.Value, summary.Sector);
+            }
+            spawned = simulation.SpawnVessel(summary.Id, vesselClass, anchorBodyId, customName, explicitShipId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(observerIdToMarkVisited))
+        {
+            var currentLevel = GetKnowledge(observerIdToMarkVisited).SystemLevel(summary.Id);
+            if (currentLevel < SystemKnowledgeLevel.Visited)
+                RecordKnowledge(observerIdToMarkVisited, summary.Id, SystemKnowledgeLevel.Visited, sectorHint: summary.Sector);
+        }
+
+        return spawned;
+    }
+
     /// <summary>Deactivates a spacecraft-free system context, removing it from active scheduling and persistence.</summary>
     public bool DeactivateSystem(SystemId systemId)
     {

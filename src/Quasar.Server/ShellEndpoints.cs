@@ -121,7 +121,8 @@ public sealed record SeededFamilyShellView(
     bool Dirty,
     [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks,
     string? RegionName,
-    bool AllowDeveloperOmniscient);
+    bool AllowDeveloperOmniscient,
+    bool Running = false);
 
 public sealed record ShellStateView(
     ShellForegroundSelection Foreground,
@@ -169,7 +170,8 @@ internal static class ShellEndpoints
                 Dirty: seededStatus.Dirty,
                 AtTicks: seededStatus.AtTicks,
                 RegionName: seededStatus.RegionName,
-                AllowDeveloperOmniscient: seededStatus.AllowDeveloperOmniscient);
+                AllowDeveloperOmniscient: seededStatus.AllowDeveloperOmniscient,
+                Running: seededStatus.Running);
 
             var stored = new List<StoredCampaignEntryView>();
             foreach (var entry in store.ListCampaigns())
@@ -221,7 +223,7 @@ internal static class ShellEndpoints
         if (foreground.Family == "seeded" && seeded.HasCampaign && seeded.Campaign is { } fgSeeded)
         {
             return new(true, "attach-active", "seeded", fgSeeded.Id, fgSeeded.DisplayName,
-                Running: false, Dirty: seeded.Dirty, Reason: null);
+                Running: seeded.Running, Dirty: seeded.Dirty, Reason: null);
         }
         if (foreground.Family == "legacy" && legacy.HasCampaign && legacy.Campaign is { } fgLegacy)
         {
@@ -244,7 +246,7 @@ internal static class ShellEndpoints
         if (seeded.HasCampaign && seeded.Campaign is { } activeSeeded)
         {
             return new(true, "attach-active", "seeded", activeSeeded.Id, activeSeeded.DisplayName,
-                Running: false, Dirty: seeded.Dirty, Reason: null);
+                Running: seeded.Running, Dirty: seeded.Dirty, Reason: null);
         }
         if (legacy.HasCampaign && legacy.Campaign is { } activeLegacy)
         {

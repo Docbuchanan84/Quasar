@@ -54,6 +54,7 @@ export type SeededFamilyShellView = {
   readonly atTicks: string
   readonly regionName: string | null
   readonly allowDeveloperOmniscient: boolean
+  readonly running?: boolean
 }
 
 export type ShellStateView = {

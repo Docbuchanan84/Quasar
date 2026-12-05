@@ -92,7 +92,7 @@ public sealed partial class MovementExecution
         ship.Plan is { Finite: null } plan ? ExportPlan(plan, ship.NextBoundary) : null,
         ship.Rendezvous is { } rendezvous ? new(ExportDestination(rendezvous.Destination), rendezvous.ArrivalTicks) : null,
         PropulsionAt(ship, ElapsedTicks), ship.Burn?.State, ship.Plan?.Finite?.State,
-        ship.Propulsion as SolarSail, ship.Sailing?.Order, ship.SailCourse?.State);
+        ship.Propulsion as SolarSail, ship.Sailing?.Order, ship.SailCourse?.State, ship.Name);
 
     private static CoastState ExportCoast(TwoBodyTrajectory coast) =>
         new(coast.EpochTicks, KinematicState.From(coast.InitialState));
@@ -117,10 +117,13 @@ public sealed partial class MovementExecution
         if (state.Sail is not null)
         {
             Require(state is { Propulsion: null, ActiveBurn: null, Trajectory: null, Rendezvous: null, FiniteCourse: null }
-                && catalogue.Bodies.TryGetValue(SolarSystem.Sun, out var sun) && sun.Kind == CelestialBodyKind.Star,
+                && FindPrimaryStar(catalogue) is not null,
                 "A solar sail requires sunlight and cannot share the rocket's propulsion or motion state.");
         }
-        var ship = new Spacecraft(state.PrimaryBodyId, null, component);
+        var ship = new Spacecraft(state.PrimaryBodyId, null, component)
+        {
+            Name = string.IsNullOrWhiteSpace(state.Name) ? null : state.Name.Trim()
+        };
         Require(state.SailCourse is null || state is { Sail: not null, FreeCoast: null, ActiveSail: null },
             "A sail course requires a sail and must be the sole motion state.");
         Require(state.ActiveSail is null || state is { Sail: not null, FreeCoast: null },

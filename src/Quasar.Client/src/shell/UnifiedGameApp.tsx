@@ -7,13 +7,17 @@ import {
   sailcraftId,
   type CourseLayer,
   type SailPreview,
+  type ShipStatus,
   type Snapshot,
+  type SpacecraftEndpointConfig,
 } from '../lab.ts'
 import { useLabSession } from '../useLabSession.ts'
 import { useCoursePreview, type PlotInputs } from '../useCoursePreview.ts'
 import { useReachableDestinations } from '../useReachableDestinations.ts'
 import { useFlightPath } from '../useFlightPath.ts'
 import {
+  mapScopedSystemToLabObjects,
+  observerHeaders,
   universeApi,
   UniverseApiError,
   type GalaxySystemSummary,
@@ -68,6 +72,15 @@ import './shell.css'
 const LegacyPlanetWorkspace = lazy(() => import('../planets/PlanetWorkspace.tsx'))
 
 const UNIT_STORAGE_KEY = 'quasar.ui.interstellarUnit'
+const MAX_GALAXY_PAGES = 25
+
+const DEFAULT_SHIP_STATUS: ShipStatus = {
+  status: 'Coasting',
+  speedKmPerSecond: 0,
+  destinationId: null,
+  arrivalTicks: null,
+  remainingDistanceKm: 0,
+}
 
 function loadUnitPreference(): 'ly' | 'pc' {
   try {
@@ -98,6 +111,7 @@ export default function UnifiedGameApp() {
   const [shellState, setShellState] = useState<ShellStateView | null>(null)
   const [shellLoading, setShellLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [seededPending, setSeededPending] = useState(false)
   const [bannerError, setBannerError] = useState<string | null>(null)
   const [bannerNotice, setBannerNotice] = useState<string | null>(null)
   const [interstellarUnit, setInterstellarUnit] = useState<'ly' | 'pc'>(loadUnitPreference)
@@ -125,17 +139,24 @@ export default function UnifiedGameApp() {
   const [seededEvents, setSeededEvents] = useState<readonly ScopedCampaignEventView[]>([])
   const [loadingScope, setLoadingScope] = useState(false)
   const galaxyReqRef = useRef(0)
-  const systemReqRef = useRef(0)
+  const defReqRef = useRef(0)
+  const snapReqRef = useRef(0)
+  const seededStatusRef = useRef<UniverseStatus | null>(null)
+  useEffect(() => {
+    seededStatusRef.current = seededStatus
+  }, [seededStatus])
 
-  // Legacy session state (reuses existing authoritative hook)
+  // Course plotting & sail preview state (shared across Legacy and Seeded)
   const [plotting, setPlotting] = useState<PlotInputs | null>(null)
   const [sailDraft, setSailDraft] = useState<SailPreview | null>(null)
   const [selectedRoute, setSelectedRoute] = useState<{ id: string; label: string } | null>(null)
   const activeFamilyRef = useRef<CampaignFamily | null>(null)
 
   const onLegacyInstanceChange = useCallback((next: Snapshot | null) => {
-    setPlotting(null)
-    setSailDraft(null)
+    if (activeFamilyRef.current === 'legacy') {
+      setPlotting(null)
+      setSailDraft(null)
+    }
     if (next && activeFamilyRef.current === 'legacy') {
       const meta = legacySystemMeta(next)
       const defaultObj =
@@ -290,12 +311,15 @@ export default function UnifiedGameApp() {
   // Authority change handler: immediately abort in-flight queries and purge cached data!
   const handleObserverModeChange = useCallback((nextMode: UniverseMode) => {
     galaxyReqRef.current++
-    systemReqRef.current++
+    defReqRef.current++
+    snapReqRef.current++
     setObserverMode(nextMode)
     setSeededSystems([])
     setSeededDefinition(null)
     setSeededSnapshot(null)
     setSeededEvents([])
+    setPlotting(null)
+    setSailDraft(null)
     setSelectedRef(null)
     setCamera((prev) =>
       prev.lockToSingleSystem ? prev : createInitialCamera({ lockToSingleSystem: false }),
@@ -307,11 +331,12 @@ export default function UnifiedGameApp() {
     )
   }, [])
 
-  // Load seeded galaxy systems whenever seeded campaign or observer authority changes
+  // Load seeded galaxy systems (paginating all pages in the background so large 100-ly starfields show every star)
   const seededHasCampaign = seededStatus?.hasCampaign ?? false
   const seededInstanceId = seededStatus?.instanceId ?? ''
   const seededRevision = seededStatus?.revision ?? 0
   const seededGenRadius = seededStatus?.generationRadiusParsecs ?? 35
+  const seededActiveSystemsKey = (seededStatus?.activeSystemIds ?? []).join(',')
 
   useEffect(() => {
     if (!seededHasCampaign) return
@@ -320,27 +345,61 @@ export default function UnifiedGameApp() {
     const reqId = ++galaxyReqRef.current
     const controller = new AbortController()
     const radius = Math.min(250, Math.max(10, seededGenRadius + 5))
-    // Keep initial summary fetches bounded; large 100-ly presets use lightweight metadata first.
+    // Keep summary fetches bounded; large 100-ly presets load lightweight metadata across all pages.
     const includeSummary = radius <= 20
     queueMicrotask(() => {
       if (!controller.signal.aborted && reqId === galaxyReqRef.current) setLoadingScope(true)
     })
-    void universeApi
-      .queryGalaxy(observerMode, observerId, radius, 200, null, controller.signal, includeSummary)
-      .then(
-        (page) => {
+
+    void (async () => {
+      try {
+        const accumulated: GalaxySystemSummary[] = []
+        const seen = new Set<string>()
+        let cursor: string | null = null
+        for (let pageIndex = 0; pageIndex < MAX_GALAXY_PAGES; pageIndex++) {
           if (controller.signal.aborted || reqId !== galaxyReqRef.current) return
-          setSeededSystems(page.items)
-          setLoadingScope(false)
-        },
-        (err: unknown) => {
+          const page = await universeApi.queryGalaxy(
+            observerMode,
+            observerId,
+            radius,
+            200,
+            cursor,
+            controller.signal,
+            includeSummary,
+          )
           if (controller.signal.aborted || reqId !== galaxyReqRef.current) return
+          for (const item of page.items) {
+            if (!seen.has(item.systemId)) {
+              seen.add(item.systemId)
+              accumulated.push(item)
+            }
+          }
+          setSeededSystems([...accumulated])
+          if (pageIndex === 0) setLoadingScope(false)
+          if (!page.nextCursor) break
+          cursor = page.nextCursor
+        }
+        if (!controller.signal.aborted && reqId === galaxyReqRef.current) {
           setLoadingScope(false)
-          setBannerError(err instanceof Error ? err.message : 'Unable to query star region.')
-        },
-      )
+        }
+      } catch (err: unknown) {
+        if (controller.signal.aborted || reqId !== galaxyReqRef.current) return
+        setLoadingScope(false)
+        setBannerError(err instanceof Error ? err.message : 'Unable to query star region.')
+      }
+    })()
+
     return () => controller.abort()
-  }, [seededHasCampaign, seededInstanceId, seededRevision, seededGenRadius, observerMode, observerId, activeFamily, route.view])
+  }, [
+    seededHasCampaign,
+    seededInstanceId,
+    seededActiveSystemsKey,
+    seededGenRadius,
+    observerMode,
+    observerId,
+    activeFamily,
+    route.view,
+  ])
 
   // Determine which seeded system definition/snapshot is needed (read-only — never activates contexts!)
   const targetSeededSystemId = useMemo(() => {
@@ -353,43 +412,45 @@ export default function UnifiedGameApp() {
     return null
   }, [activeFamily, route, camera.anchor, selectedRef])
 
+  const targetSeededSector = useMemo(() => {
+    if (!targetSeededSystemId) return { sectorX: 0, sectorY: 0, sectorZ: 0 }
+    const sysSummary = seededSystems.find((s) => s.systemId === targetSeededSystemId)
+    if (sysSummary) {
+      return { sectorX: sysSummary.sectorX, sectorY: sysSummary.sectorY, sectorZ: sysSummary.sectorZ }
+    }
+    if (camera.anchor.kind === 'system' && camera.anchor.systemId === targetSeededSystemId && camera.anchor.sectorHint) {
+      return {
+        sectorX: camera.anchor.sectorHint.x,
+        sectorY: camera.anchor.sectorHint.y,
+        sectorZ: camera.anchor.sectorHint.z,
+      }
+    }
+    return { sectorX: 0, sectorY: 0, sectorZ: 0 }
+  }, [targetSeededSystemId, seededSystems, camera.anchor])
+
+  // Fetch static system definition only when system, instance, authority, or active status changes
   useEffect(() => {
     if (!seededHasCampaign || !targetSeededSystemId) return
-    const sysSummary = seededSystems.find((s) => s.systemId === targetSeededSystemId)
-    const sector = sysSummary
-      ? { sectorX: sysSummary.sectorX, sectorY: sysSummary.sectorY, sectorZ: sysSummary.sectorZ }
-      : camera.anchor.kind === 'system' && camera.anchor.systemId === targetSeededSystemId && camera.anchor.sectorHint
-        ? {
-            sectorX: camera.anchor.sectorHint.x,
-            sectorY: camera.anchor.sectorHint.y,
-            sectorZ: camera.anchor.sectorHint.z,
-          }
-        : { sectorX: 0, sectorY: 0, sectorZ: 0 }
 
-    const reqId = ++systemReqRef.current
+    const reqId = ++defReqRef.current
     const controller = new AbortController()
     queueMicrotask(() => {
-      if (!controller.signal.aborted && reqId === systemReqRef.current) setLoadingScope(true)
+      if (!controller.signal.aborted && reqId === defReqRef.current) setLoadingScope(true)
     })
-    const targetParam = { systemId: targetSeededSystemId, ...sector }
+    const targetParam = { systemId: targetSeededSystemId, ...targetSeededSector }
 
-    void Promise.all([
-      universeApi.getSystemDefinition(targetParam, observerMode, observerId, controller.signal),
-      universeApi.getSystemSnapshot(targetParam, observerMode, observerId, controller.signal),
-    ]).then(
-      ([def, snap]) => {
-        if (controller.signal.aborted || reqId !== systemReqRef.current) return
+    void universeApi.getSystemDefinition(targetParam, observerMode, observerId, controller.signal).then(
+      (def) => {
+        if (controller.signal.aborted || reqId !== defReqRef.current) return
         setSeededDefinition(def as ScopedSystemDefinitionWithFrame)
-        setSeededSnapshot(snap)
         setLoadingScope(false)
       },
       (err: unknown) => {
-        if (controller.signal.aborted || reqId !== systemReqRef.current) return
+        if (controller.signal.aborted || reqId !== defReqRef.current) return
         setSeededDefinition(null)
         setSeededSnapshot(null)
         setLoadingScope(false)
         if (err instanceof UniverseApiError && err.status === 404) {
-          // System is not visible under current authority -> fall back to galactic view cleanly.
           setCamera((prev) =>
             prev.lockToSingleSystem ? prev : createInitialCamera({ lockToSingleSystem: false }),
           )
@@ -402,13 +463,82 @@ export default function UnifiedGameApp() {
   }, [
     seededHasCampaign,
     seededInstanceId,
-    seededRevision,
+    seededActiveSystemsKey,
     targetSeededSystemId,
-    seededSystems,
-    camera.anchor,
+    targetSeededSector,
     observerMode,
     observerId,
   ])
+
+  // Fetch dynamic system snapshot whenever system, revision, or authority changes (no loading spinner flicker!)
+  useEffect(() => {
+    if (!seededHasCampaign || !targetSeededSystemId) return
+    const reqId = ++snapReqRef.current
+    const controller = new AbortController()
+    const targetParam = { systemId: targetSeededSystemId, ...targetSeededSector }
+
+    void universeApi.getSystemSnapshot(targetParam, observerMode, observerId, controller.signal).then(
+      (snap) => {
+        if (controller.signal.aborted || reqId !== snapReqRef.current) return
+        setSeededSnapshot(snap)
+      },
+      (err: unknown) => {
+        if (controller.signal.aborted || reqId !== snapReqRef.current) return
+        if (err instanceof UniverseApiError && err.status === 404) {
+          setSeededSnapshot(null)
+        }
+      },
+    )
+    return () => controller.abort()
+  }, [
+    seededHasCampaign,
+    seededInstanceId,
+    seededRevision,
+    targetSeededSystemId,
+    targetSeededSector,
+    observerMode,
+    observerId,
+  ])
+
+  // Live poll while Seeded campaign clock is running on the host
+  const seededRunning = Boolean(seededStatus?.running)
+  useEffect(() => {
+    if (!seededHasCampaign || !seededRunning) return
+    if (activeFamily !== 'seeded') return
+
+    let active = true
+    let inFlight = false
+    const poll = () => {
+      if (!active || inFlight || document.hidden) return
+      inFlight = true
+      void universeApi
+        .getStatus()
+        .then((next) => {
+          if (!active) return
+          const prev = seededStatusRef.current
+          if (!prev || prev.revision !== next.revision || prev.running !== next.running || prev.instanceId !== next.instanceId) {
+            setSeededStatus(next)
+          }
+        })
+        .catch(() => {
+          // Transient poll failure; retry on next tick
+        })
+        .finally(() => {
+          inFlight = false
+        })
+    }
+
+    const timer = window.setInterval(poll, 300)
+    const onVisible = () => {
+      if (!document.hidden) poll()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      active = false
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [seededHasCampaign, seededRunning, activeFamily])
 
   // Load seeded event history when viewing Event History tab
   useEffect(() => {
@@ -425,9 +555,9 @@ export default function UnifiedGameApp() {
     return () => controller.abort()
   }, [route, seededHasCampaign, seededInstanceId, seededRevision, observerMode, observerId])
 
-  // Legacy course preview / flight path hooks
-  const legacySelectedLocalId =
-    activeFamily === 'legacy' && selectedRef && 'systemId' in selectedRef
+  // Active selected local ID (works for both Legacy and Seeded)
+  const selectedLocalId =
+    selectedRef && 'systemId' in selectedRef
       ? selectedRef.kind === 'body'
         ? selectedRef.bodyId
         : selectedRef.kind === 'spacecraft'
@@ -437,21 +567,95 @@ export default function UnifiedGameApp() {
             : ''
       : ''
 
-  const legacySelectedShip = legacySnapshot?.world.objects.find(
-    (o) => o.id === legacySelectedLocalId && o.kind === 'spacecraft',
+  // Build Snapshot-compatible control adapter for the active Seeded system
+  const seededControlSnapshot = useMemo<Snapshot | null>(() => {
+    if (activeFamily !== 'seeded' || !seededStatus?.hasCampaign || !seededDefinition || !seededSnapshot) return null
+    if (seededDefinition.systemId !== seededSnapshot.systemId) return null
+
+    const objects = mapScopedSystemToLabObjects(seededDefinition, seededSnapshot)
+    const selectedShipDto =
+      seededSnapshot.spacecraft.find((s) => s.id === selectedLocalId) ?? seededSnapshot.spacecraft[0]
+
+    return {
+      instanceId: seededStatus.instanceId,
+      revision: seededStatus.revision,
+      running: Boolean(seededStatus.running),
+      stopReason: seededStatus.stopReason ?? 'Ready',
+      durationSeconds: seededStatus.durationSeconds ?? 3600,
+      mode: seededStatus.mode ?? 'once',
+      realTime: Boolean(seededStatus.realTime),
+      interrupt: seededStatus.interrupt ?? null,
+      flightNotice: seededStatus.flightNotice ?? null,
+      flightPathVersions: seededSnapshot.flightPathVersions ?? undefined,
+      world: {
+        trajectory: selectedShipDto?.trajectory ?? null,
+        elapsedTicks: seededSnapshot.atTicks,
+        objects,
+        ship: selectedShipDto?.shipStatus ?? DEFAULT_SHIP_STATUS,
+        events: [],
+        solarSail: selectedShipDto?.solarSail ?? null,
+        canLaunchSailcraft: false,
+        canLaunchSurveyor: false,
+      },
+    }
+  }, [activeFamily, seededStatus, seededDefinition, seededSnapshot, selectedLocalId])
+
+  const seededSpacecraftEndpoint = useMemo<SpacecraftEndpointConfig | undefined>(() => {
+    if (activeFamily !== 'seeded' || !seededDefinition) return undefined
+    const extraQuery: Record<string, string> = {
+      systemId: seededDefinition.systemId,
+      mode: observerMode,
+      observerId,
+      sectorX: String(seededDefinition.sectorX),
+      sectorY: String(seededDefinition.sectorY),
+      sectorZ: String(seededDefinition.sectorZ),
+    }
+    const headers = observerHeaders(observerMode)
+    const buildQuery = (shipId: string) =>
+      new URLSearchParams({ ...extraQuery, shipId }).toString()
+    return {
+      coursePreviewUrl: '/api/universe/spacecraft/course-preview',
+      courseAvailabilityUrl: '/api/universe/spacecraft/course-availability',
+      flightPathUrl: (shipId) => `/api/universe/spacecraft/flight-path?${buildQuery(shipId)}`,
+      sailPreviewUrl: (shipId) => `/api/universe/spacecraft/sail-preview?${buildQuery(shipId)}`,
+      extraQuery,
+      headers,
+    }
+  }, [activeFamily, seededDefinition, observerMode, observerId])
+
+  const activeControlSnapshot =
+    activeFamily === 'legacy'
+      ? legacySnapshot
+      : activeFamily === 'seeded'
+        ? seededControlSnapshot
+        : null
+  const activeOnline = activeFamily === 'legacy' ? legacyOnline : Boolean(seededStatus?.hasCampaign)
+  const activeEndpoint = activeFamily === 'seeded' ? seededSpacecraftEndpoint : undefined
+
+  const activeSelectedShip = activeControlSnapshot?.world.objects.find(
+    (o) => o.id === selectedLocalId && o.kind === 'spacecraft',
   )
-  const course = useCoursePreview(legacySnapshot, plotting, legacyOnline)
-  const reachable = useReachableDestinations(legacySnapshot, plotting, legacyOnline)
+  const isSelectedSailcraft = Boolean(
+    activeSelectedShip && (activeSelectedShip.solarSail || activeSelectedShip.id === sailcraftId),
+  )
+
+  const course = useCoursePreview(activeControlSnapshot, plotting, activeOnline, activeEndpoint)
+  const reachable = useReachableDestinations(activeControlSnapshot, plotting, activeOnline, activeEndpoint)
   const sailPreview =
     sailDraft &&
-    legacySnapshot &&
-    sailDraft.instanceId === legacySnapshot.instanceId &&
-    sailDraft.revision === legacySnapshot.revision &&
-    !legacySnapshot.running &&
-    legacySelectedLocalId === sailcraftId
+    activeControlSnapshot &&
+    sailDraft.instanceId === activeControlSnapshot.instanceId &&
+    sailDraft.revision === activeControlSnapshot.revision &&
+    !activeControlSnapshot.running &&
+    isSelectedSailcraft
       ? sailDraft
       : null
-  const flightPath = useFlightPath(legacySnapshot, legacySelectedShip, legacyOnline && !sailPreview)
+  const flightPath = useFlightPath(
+    activeControlSnapshot,
+    activeSelectedShip,
+    activeOnline && !sailPreview,
+    activeEndpoint,
+  )
 
   const fastest = course.routes?.fastest ?? null
   const lowestCost = course.routes?.lowestManeuverCost ?? null
@@ -460,10 +664,14 @@ export default function UnifiedGameApp() {
   const preview =
     [fastest, lowestCost, tuned, direct].find((r) => r?.previewId === selectedRoute?.id) ?? tuned ?? fastest
 
-  const legacyCourses = useMemo<CourseLayer[]>(() => {
-    const committed = legacySnapshot?.world.trajectory
+  const activeCourses = useMemo<CourseLayer[]>(() => {
+    const committed = activeControlSnapshot?.world.trajectory
+    const hideCommittedUnderForecast =
+      activeFamily === 'legacy'
+        ? activeSelectedShip?.id === 'ship-pathfinder' && Boolean(flightPath.layer)
+        : Boolean(activeSelectedShip && flightPath.layer)
     return [
-      ...(committed && !(legacySelectedShip?.id === 'ship-pathfinder' && flightPath.layer)
+      ...(committed && !hideCommittedUnderForecast
         ? [{ kind: 'committed' as const, trajectory: committed }]
         : []),
       ...(preview ? [{ kind: 'preview' as const, trajectory: preview.trajectory }] : []),
@@ -471,7 +679,7 @@ export default function UnifiedGameApp() {
       ...(sailPreview?.trim ? [{ kind: 'sail-trim' as const, trajectory: sailPreview.trim }] : []),
       ...(flightPath.layer ? [flightPath.layer] : []),
     ]
-  }, [legacySnapshot?.world.trajectory, legacySelectedShip?.id, flightPath.layer, preview, sailPreview])
+  }, [activeFamily, activeControlSnapshot?.world.trajectory, activeSelectedShip, flightPath.layer, preview, sailPreview])
 
   // Normalize active system data for the unified multiscale map engine
   const mapSystems = useMemo<MapStarSystemItem[]>(() => {
@@ -521,7 +729,7 @@ export default function UnifiedGameApp() {
         frame: meta.systemId === 'authored/sol' ? createSolFrameBasis() : IDENTITY_FRAME_BASIS,
         objects,
         belts: [],
-        courses: legacyCourses,
+        courses: activeCourses,
         elapsedTicks: legacySnapshot.world.elapsedTicks,
         advancing: legacyOnline && legacySnapshot.running && legacySnapshot.mode === 'continuous',
         knowledgeLevel: 'surveyed',
@@ -563,13 +771,15 @@ export default function UnifiedGameApp() {
         objects.push({
           ref: { kind: 'spacecraft', systemId: seededDefinition.systemId, spacecraftId: ship.id },
           localId: ship.id,
-          name: ship.id,
+          name: ship.name ?? ship.id,
           kind: 'spacecraft',
           parentId: seededDefinition.primaryBodyId,
           positionKm: { x: ship.xKm, y: ship.yKm, z: ship.zKm },
           velocityKmPerSecond: { x: ship.vxKmPerSecond, y: ship.vyKmPerSecond, z: ship.vzKmPerSecond },
           radiusKm: 0,
           orbit: null,
+          mapHeading: ship.mapHeading ?? null,
+          mapThrusting: ship.mapThrusting ?? undefined,
         })
       }
 
@@ -589,22 +799,22 @@ export default function UnifiedGameApp() {
         frame: frameFromScopedDefinition(seededDefinition),
         objects,
         belts,
-        courses: [],
+        courses: activeCourses,
         elapsedTicks: seededSnapshot.atTicks,
-        advancing: false,
+        advancing: Boolean(seededStatus?.running && seededStatus?.mode === 'continuous'),
         knowledgeLevel: seededDefinition.knowledgeLevel,
         isActive: seededDefinition.isActive,
       }
     }
 
     return null
-  }, [activeFamily, legacySnapshot, legacyCourses, legacyOnline, seededDefinition, seededSnapshot])
+  }, [activeFamily, legacySnapshot, activeCourses, legacyOnline, seededDefinition, seededSnapshot, seededStatus?.running, seededStatus?.mode])
 
-  // Selection handler (NEVER moves camera; supports mobile auto-reveal + legacy destination picking when plotting)
+  // Selection handler (NEVER moves camera; supports mobile auto-reveal + destination picking when plotting in both Legacy & Seeded)
   const handleSelectObject = useCallback(
     (ref: GlobalObjectRef) => {
       setSelectedRef(ref)
-      if (activeFamily === 'legacy' && legacySnapshot) {
+      if (activeControlSnapshot) {
         const localId =
           ref.kind === 'body'
             ? ref.bodyId
@@ -613,12 +823,16 @@ export default function UnifiedGameApp() {
               : ref.kind === 'installation'
                 ? ref.installationId
                 : null
-        if (localId && localId !== sailcraftId) setSailDraft(null)
-        if (localId && plotting) {
-          const targetObj = legacySnapshot.world.objects.find((o) => o.id === localId)
-          if (targetObj && localId !== plotting.shipId && targetObj.kind === 'spacecraft') {
+        const targetObj = localId
+          ? activeControlSnapshot.world.objects.find((o) => o.id === localId)
+          : undefined
+        if (localId && targetObj && !(targetObj.solarSail || targetObj.id === sailcraftId)) {
+          setSailDraft(null)
+        }
+        if (localId && plotting && targetObj) {
+          if (localId !== plotting.shipId && targetObj.kind === 'spacecraft') {
             setPlotting(null)
-          } else if (targetObj && isCourseDestination(targetObj)) {
+          } else if (isCourseDestination(targetObj)) {
             setPlotting({ ...plotting, destinationId: localId })
           }
         }
@@ -630,7 +844,7 @@ export default function UnifiedGameApp() {
         })
       }
     },
-    [activeFamily, legacySnapshot, plotting],
+    [activeControlSnapshot, plotting],
   )
 
   const handleFocusObject = useCallback(
@@ -654,12 +868,72 @@ export default function UnifiedGameApp() {
     [mapSystems, activeSystemData],
   )
 
+  // Seeded authoritative clock & spacecraft command runners
+  const seededClockCommand = useCallback(
+    async (operation: string, fields?: Record<string, unknown>): Promise<boolean> => {
+      const current = seededStatusRef.current
+      if (!current?.hasCampaign) return false
+      setSeededPending(true)
+      setBannerError(null)
+      try {
+        const next = await universeApi.clockCommand(current.instanceId, current.revision, operation, {
+          durationSeconds: typeof fields?.durationSeconds === 'number' ? fields.durationSeconds : undefined,
+          mode: typeof fields?.mode === 'string' ? fields.mode : undefined,
+          realTime: typeof fields?.realTime === 'boolean' ? fields.realTime : undefined,
+        })
+        setSeededStatus(next)
+        if (operation === 'play') {
+          setPlotting(null)
+          setSailDraft(null)
+        }
+        return true
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : 'Clock command failed.')
+        void refreshShell()
+        return false
+      } finally {
+        setSeededPending(false)
+      }
+    },
+    [refreshShell],
+  )
+
+  const seededSpacecraftCommand = useCallback(
+    async (operation: string, fields?: Record<string, unknown>): Promise<boolean> => {
+      const current = seededStatusRef.current
+      const systemId = seededDefinition?.systemId ?? targetSeededSystemId
+      if (!current?.hasCampaign || !systemId) return false
+      setSeededPending(true)
+      setBannerError(null)
+      try {
+        const next = await universeApi.spacecraftCommand(
+          current.instanceId,
+          current.revision,
+          systemId,
+          operation,
+          fields,
+        )
+        setSeededStatus(next)
+        return true
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : 'Spacecraft order failed.')
+        void refreshShell()
+        return false
+      } finally {
+        setSeededPending(false)
+      }
+    },
+    [seededDefinition?.systemId, targetSeededSystemId, refreshShell],
+  )
+
   // Main Menu actions
   const handleContinue = async () => {
     const target = shellState?.continueTarget
     if (!target?.available || !target.family || !target.campaignId) return
     setBusy(true)
     setBannerError(null)
+    setPlotting(null)
+    setSailDraft(null)
     try {
       if (target.mode === 'attach-active') {
         await shellApi.setForeground(target.family, target.campaignId)
@@ -691,11 +965,14 @@ export default function UnifiedGameApp() {
   const handleCreateSeeded = async (name: string, presetId: string, seedHex: string) => {
     setBusy(true)
     setBannerError(null)
+    setPlotting(null)
+    setSailDraft(null)
     try {
       const created = await universeApi.createCampaign(name, presetId, seedHex || undefined)
       setSeededStatus(created)
-      setSelectedRef(null)
-      setCamera(createInitialCamera({ lockToSingleSystem: false }))
+      // Start focused on Sol with Pathfinder selected so flight controls are immediately ready (Galaxy View is one tap away!)
+      setSelectedRef({ kind: 'spacecraft', systemId: 'authored/sol', spacecraftId: 'ship-pathfinder' })
+      setCamera(createInitialCamera({ lockToSingleSystem: false, systemId: 'authored/sol' }))
       await refreshShell()
       if (created.campaign) {
         navigate({ view: 'campaign-map', family: 'seeded', campaignId: created.campaign.id })
@@ -710,6 +987,8 @@ export default function UnifiedGameApp() {
   const handleCreateLegacy = async (name: string) => {
     setBusy(true)
     setBannerError(null)
+    setPlotting(null)
+    setSailDraft(null)
     try {
       const expectedInst = legacyStatus?.instanceId ?? shellState?.legacy.instanceId ?? ''
       const ok = await legacyCampaignAction({ route: 'new', displayName: name }, expectedInst)
@@ -732,6 +1011,8 @@ export default function UnifiedGameApp() {
     setBusy(true)
     setBannerError(null)
     setSelectedRef(null)
+    setPlotting(null)
+    setSailDraft(null)
     try {
       if (family === 'seeded') {
         if (shellState?.seeded.hasCampaign && shellState.seeded.campaign?.id === campaignId) {
@@ -792,25 +1073,13 @@ export default function UnifiedGameApp() {
     }
   }
 
-  const handleSeededAdvance = async (deltaSeconds: number) => {
-    if (!seededStatus?.hasCampaign) return
-    setBusy(true)
-    setBannerError(null)
-    try {
-      const res = await universeApi.advanceClock(seededStatus.instanceId, seededStatus.revision, deltaSeconds)
-      setSeededStatus(res.status)
-      setBannerNotice(`Advanced campaign clock (+${deltaSeconds}s).`)
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Clock advance failed.')
-      await refreshShell()
-    } finally {
-      setBusy(false)
-    }
-  }
+  const isActiveCampaignRunning =
+    (activeFamily === 'legacy' && Boolean(legacySnapshot?.running)) ||
+    (activeFamily === 'seeded' && Boolean(seededStatus?.running))
 
   const requestReturnToMenu = () => {
     setCampaignMenuOpen(false)
-    if (activeFamily === 'legacy' && legacySnapshot?.running) {
+    if (isActiveCampaignRunning) {
       setReturnPromptOpen(true)
     } else {
       navigate({ view: 'menu' })
@@ -818,45 +1087,56 @@ export default function UnifiedGameApp() {
     }
   }
 
-  // Legacy controls bundle for Inspector & Spacecraft Workspace
-  const legacyControlsBundle: LegacyControlsBundle | undefined =
-    activeFamily === 'legacy' && legacySnapshot
-      ? {
-          snapshot: legacySnapshot,
-          online: legacyOnline,
-          pending: legacyPending,
-          disabled: !legacyOnline || legacyPending,
-          plotting,
-          preview,
-          routes: course.routes,
-          reachable,
-          selectedRoute,
-          courseError: course.error ?? '',
-          courseLoading: course.loading,
-          sailPreview,
-          onSelectRoute: (id, label) => setSelectedRoute({ id, label }),
-          onPlottingChange: setPlotting,
-          onRecalculate: () => {
-            course.recalculate()
-            reachable.recalculate()
-          },
-          onCommitCourse: () => {
-            if (!preview) return
-            void legacyCommand('commit-course', {
-              previewId: preview.previewId,
-              shipId: preview.shipId,
-            }).then((issued) => {
-              if (issued) setPlotting(null)
-            })
-          },
-          onCommand: legacyCommand,
-          onSailPreview: setSailDraft,
-          onLaunchSelect: (localId) => {
-            const meta = legacySystemMeta(legacySnapshot)
-            handleSelectObject({ kind: 'spacecraft', systemId: meta.systemId, spacecraftId: localId })
-          },
-        }
-      : undefined
+  // Unified spacecraft controls bundle for Inspector & Spacecraft Workspace (works for BOTH Legacy and Seeded!)
+  const activeCommandRunner = activeFamily === 'legacy' ? legacyCommand : seededSpacecraftCommand
+  const activePending = activeFamily === 'legacy' ? legacyPending : seededPending
+  const controlsBundle: LegacyControlsBundle | undefined = activeControlSnapshot
+    ? {
+        snapshot: activeControlSnapshot,
+        online: activeOnline,
+        pending: activePending,
+        disabled: !activeOnline || activePending,
+        plotting,
+        preview,
+        routes: course.routes,
+        reachable,
+        selectedRoute,
+        courseError: course.error ?? '',
+        courseLoading: course.loading,
+        sailPreview,
+        onSelectRoute: (id, label) => setSelectedRoute({ id, label }),
+        onPlottingChange: setPlotting,
+        onRecalculate: () => {
+          course.recalculate()
+          reachable.recalculate()
+        },
+        onCommitCourse: () => {
+          if (!preview) return
+          void activeCommandRunner('commit-course', {
+            previewId: preview.previewId,
+            shipId: preview.shipId,
+          }).then((issued) => {
+            if (issued) setPlotting(null)
+          })
+        },
+        onCommand: activeCommandRunner,
+        onSailPreview: setSailDraft,
+        onLaunchSelect: (localId) => {
+          const sysId =
+            activeFamily === 'legacy'
+              ? legacySystemMeta(legacySnapshot).systemId
+              : (seededDefinition?.systemId ?? 'authored/sol')
+          handleSelectObject({ kind: 'spacecraft', systemId: sysId, spacecraftId: localId })
+        },
+        sailPreviewEndpoint:
+          activeFamily === 'seeded' && activeEndpoint && activeSelectedShip
+            ? {
+                url: activeEndpoint.sailPreviewUrl(activeSelectedShip.id),
+                headers: activeEndpoint.headers,
+              }
+            : undefined,
+      }
+    : undefined
 
   // Legacy /?body=<id> direct route compatibility
   if (route.view === 'legacy-body') {
@@ -921,6 +1201,14 @@ export default function UnifiedGameApp() {
 
   // Developer Tools route
   if (route.view === 'tools') {
+    const refuelShip = activeSelectedShip
+    const canRefuelSelected = Boolean(
+      refuelShip &&
+        activeControlSnapshot &&
+        !activeControlSnapshot.running &&
+        refuelShip.shipStatus?.propulsion,
+    )
+
     return (
       <div className="quasar-shell">
         <DeveloperToolsView
@@ -930,9 +1218,8 @@ export default function UnifiedGameApp() {
           observerMode={observerMode}
           observerId={observerId}
           busy={busy}
-          legacyCanRefuel={Boolean(
-            legacySnapshot && !legacySnapshot.running && legacySelectedShip,
-          )}
+          canRefuelSelected={canRefuelSelected}
+          selectedShipLabel={refuelShip?.name ?? null}
           onObserverModeChange={handleObserverModeChange}
           onActivateSystem={(sys) => {
             if (!seededStatus?.hasCampaign) return
@@ -941,7 +1228,7 @@ export default function UnifiedGameApp() {
               .activateSystem(seededStatus.instanceId, seededStatus.revision, sys)
               .then((next) => {
                 setSeededStatus(next)
-                setBannerNotice(`Activated ${sys.displayName} with a test scout.`)
+                setBannerNotice(`Activated ${sys.displayName} with Pathfinder.`)
               })
               .catch((err: unknown) => setBannerError(err instanceof Error ? err.message : 'Activation failed.'))
               .finally(() => setBusy(false))
@@ -970,9 +1257,43 @@ export default function UnifiedGameApp() {
               .catch((err: unknown) => setBannerError(err instanceof Error ? err.message : 'Survey failed.'))
               .finally(() => setBusy(false))
           }}
-          onLegacyRefuel={() => {
-            if (!legacySelectedShip) return
-            void legacyCommand('debug-refuel', { shipId: legacySelectedShip.id })
+          onSpawnVessel={({ system, vesselClass, anchorBodyId, displayName, jumpToMap }) => {
+            const current = seededStatusRef.current
+            if (!current?.hasCampaign) return
+            setBusy(true)
+            setBannerError(null)
+            void universeApi
+              .spawnVessel(current.instanceId, current.revision, {
+                systemId: system.systemId,
+                vesselClass,
+                anchorBodyId,
+                displayName,
+                observerId,
+                sectorX: system.sectorX,
+                sectorY: system.sectorY,
+                sectorZ: system.sectorZ,
+              })
+              .then(({ status, spawned }) => {
+                setSeededStatus(status)
+                setBannerNotice(`Deployed ${spawned.name} in ${system.displayName}.`)
+                if (jumpToMap) {
+                  const shipRef: GlobalObjectRef = {
+                    kind: 'spacecraft',
+                    systemId: spawned.systemId,
+                    spacecraftId: spawned.shipId,
+                  }
+                  setSelectedRef(shipRef)
+                  setCamera(createInitialCamera({ lockToSingleSystem: false, systemId: spawned.systemId }))
+                  const targetCampId = status.campaign?.id ?? route.campaignId ?? 'active'
+                  navigate({ view: 'campaign-map', family: 'seeded', campaignId: targetCampId, initialSelect: shipRef })
+                }
+              })
+              .catch((err: unknown) => setBannerError(err instanceof Error ? err.message : 'Vessel spawn failed.'))
+              .finally(() => setBusy(false))
+          }}
+          onRefuelSelected={() => {
+            if (!refuelShip) return
+            void activeCommandRunner('debug-refuel', { shipId: refuelShip.id })
           }}
           onBack={() =>
             route.family && route.campaignId
@@ -990,7 +1311,6 @@ export default function UnifiedGameApp() {
       ? (seededStatus?.campaign?.displayName ?? 'Seeded Universe')
       : (shellState?.legacy.campaign?.displayName ?? 'Solar System')
 
-  const isLegacyRunning = activeFamily === 'legacy' && Boolean(legacySnapshot?.running)
   const isTrackedSelected =
     selectedRef !== null && sameObjectRef(selectedRef, camera.trackedRef)
 
@@ -1022,6 +1342,19 @@ export default function UnifiedGameApp() {
     navigate({ view: 'campaign-details', family: activeFamily, campaignId: activeCampaignId, target: ref })
   }
 
+  const seededClockSnapshot =
+    activeFamily === 'seeded' && seededStatus?.hasCampaign
+      ? {
+          running: Boolean(seededStatus.running),
+          stopReason: seededStatus.stopReason ?? 'Ready',
+          durationSeconds: seededStatus.durationSeconds ?? 3600,
+          mode: (seededStatus.mode ?? 'once') as 'once' | 'continuous',
+          realTime: Boolean(seededStatus.realTime),
+          interrupt: seededStatus.interrupt ?? null,
+          flightNotice: seededStatus.flightNotice ?? null,
+        }
+      : null
+
   return (
     <div className="quasar-shell">
       <header className="campaign-topbar">
@@ -1036,7 +1369,7 @@ export default function UnifiedGameApp() {
           {observerMode === 'omniscient' && activeFamily === 'seeded' && (
             <span className="shell-badge dev">Omniscient</span>
           )}
-          {isLegacyRunning && <span className="shell-badge running">Running</span>}
+          {isActiveCampaignRunning && <span className="shell-badge running">Running</span>}
         </div>
 
         <nav className="campaign-nav-tabs" aria-label="Campaign views">
@@ -1068,15 +1401,15 @@ export default function UnifiedGameApp() {
           {activeFamily === 'seeded' && seededStatus?.hasCampaign && (
             <>
               <span className="shell-clock-time">{formatTime(seededStatus.atTicks)}</span>
-              <button type="button" className="shell-btn" disabled={busy} onClick={() => void handleSeededAdvance(3600)}>
-                +1h
-              </button>
-              <button type="button" className="shell-btn" disabled={busy} onClick={() => void handleSeededAdvance(86400)}>
-                +1d
-              </button>
-              <button type="button" className="shell-btn" disabled={busy} onClick={() => void handleSeededAdvance(604800)}>
-                +7d
-              </button>
+              {seededStatus.running && (
+                <button
+                  type="button"
+                  className="shell-btn danger"
+                  onClick={() => void seededClockCommand('stop')}
+                >
+                  Stop
+                </button>
+              )}
             </>
           )}
           {activeFamily === 'legacy' && legacySnapshot && (
@@ -1104,7 +1437,7 @@ export default function UnifiedGameApp() {
         </div>
       </header>
 
-      {/* Full legacy clock control bar on Map & Events views */}
+      {/* Full SimulationClock control bar on Map & Events views (Legacy & Seeded) */}
       {activeFamily === 'legacy' && legacySnapshot && (route.view === 'campaign-map' || route.view === 'campaign-events') && (
         <div style={{ padding: '0.35rem 0.65rem 0' }}>
           <SimulationClock
@@ -1113,6 +1446,17 @@ export default function UnifiedGameApp() {
             disabled={!legacyOnline || legacyPending}
             pending={legacyPending}
             command={legacyCommand}
+          />
+        </div>
+      )}
+      {activeFamily === 'seeded' && seededClockSnapshot && seededStatus?.hasCampaign && (route.view === 'campaign-map' || route.view === 'campaign-events') && (
+        <div style={{ padding: '0.35rem 0.65rem 0' }}>
+          <SimulationClock
+            clock={seededClockSnapshot}
+            elapsedTicks={seededStatus.atTicks}
+            disabled={seededPending}
+            pending={seededPending}
+            command={seededClockCommand}
           />
         </div>
       )}
@@ -1219,7 +1563,7 @@ export default function UnifiedGameApp() {
               systems={mapSystems}
               activeSystem={activeSystemData}
               seededDefinition={seededDefinition}
-              legacy={legacyControlsBundle}
+              legacy={controlsBundle}
               onFocus={handleFocusObject}
               onToggleTrack={handleToggleTrack}
               onOpenDetails={openDetails}
@@ -1244,7 +1588,7 @@ export default function UnifiedGameApp() {
           seededInstanceId={seededInstanceId}
           observerMode={observerMode}
           observerId={observerId}
-          legacy={legacyControlsBundle}
+          legacy={controlsBundle}
           onBackToMap={goMap}
           onFocusOnMap={(ref) => {
             handleSelectObject(ref)
@@ -1260,7 +1604,7 @@ export default function UnifiedGameApp() {
           family={activeFamily}
           activeTab={route.tab}
           activeSystem={activeSystemData}
-          legacyShips={legacySnapshot?.world.objects.filter((o) => o.kind === 'spacecraft') ?? []}
+          legacyShips={activeControlSnapshot?.world.objects.filter((o) => o.kind === 'spacecraft') ?? []}
           onTabChange={(tab) => goEngineering(tab)}
           onBackToMap={activeFamily && activeCampaignId ? goMap : undefined}
         />
@@ -1402,7 +1746,7 @@ export default function UnifiedGameApp() {
         </div>
       )}
 
-      {/* Explicit Pause vs Keep Running modal when leaving a running Legacy campaign */}
+      {/* Explicit Pause vs Keep Running modal when leaving a running Legacy or Seeded campaign */}
       {returnPromptOpen && (
         <div className="shell-modal-backdrop" role="dialog" aria-modal="true" aria-label="Return to main menu">
           <div className="shell-modal">
@@ -1416,7 +1760,9 @@ export default function UnifiedGameApp() {
                 type="button"
                 className="shell-btn primary"
                 onClick={() => {
-                  void legacyCommand('stop').then(() => {
+                  const stopPromise =
+                    activeFamily === 'seeded' ? seededClockCommand('stop') : legacyCommand('stop')
+                  void stopPromise.then(() => {
                     navigate({ view: 'menu' })
                     void refreshShell()
                   })

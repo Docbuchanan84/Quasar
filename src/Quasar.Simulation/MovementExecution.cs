@@ -14,6 +14,7 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
     private sealed class Spacecraft(string primary, TwoBodyTrajectory? coast, IPropulsionComponent? propulsion)
     {
         public IPropulsionComponent? Propulsion = propulsion;
+        public string? Name;
         public ActiveBurn? Burn;
         public SailTrajectory? Sailing;
         public SailCourse? SailCourse;
@@ -33,16 +34,47 @@ public sealed partial class MovementExecution(CelestialPositionService catalogue
     public long ElapsedTicks { get; private set; }
 
     public void AddSpacecraft(string id, CelestialState state, string primaryBodyId, SpacecraftPropulsion? propulsion = null,
-        bool automaticPrimary = false) => AddShip(id, state, primaryBodyId, propulsion, automaticPrimary);
+        bool automaticPrimary = false, string? name = null) => AddShip(id, state, primaryBodyId, propulsion, automaticPrimary, name);
 
     private void AddShip(string id, CelestialState state, string primaryBodyId, IPropulsionComponent? propulsion,
-        bool automaticPrimary)
+        bool automaticPrimary, string? name = null)
     {
         if (string.IsNullOrWhiteSpace(id) || spacecraft.ContainsKey(id)) throw new ArgumentException("Spacecraft identity must be unique and nonempty.");
         state.RequireFinite();
         var coast = NewCoast(state, primaryBodyId);
         propulsion?.Validate();
-        spacecraft.Add(id, new(primaryBodyId, coast, propulsion) { AutomaticPrimary = automaticPrimary });
+        spacecraft.Add(id, new(primaryBodyId, coast, propulsion)
+        {
+            AutomaticPrimary = automaticPrimary,
+            Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim()
+        });
+    }
+
+    internal string DisplayNameOf(string id)
+    {
+        if (spacecraft.TryGetValue(id, out var ship) && !string.IsNullOrWhiteSpace(ship.Name))
+            return ship.Name;
+        return id switch
+        {
+            SystemLab.ShipId => "Pathfinder",
+            SystemLab.SailcraftId => "Sundiver",
+            SystemLab.SurveyorId => "Surveyor",
+            _ => id
+        };
+    }
+
+    internal static CelestialBody? FindPrimaryStar(CelestialPositionService catalogue)
+    {
+        if (catalogue.Bodies.TryGetValue(SolarSystem.Sun, out var sun) && sun.Kind == CelestialBodyKind.Star)
+            return sun;
+        return catalogue.Bodies.Values
+            .Where(body => body.Kind == CelestialBodyKind.Star && body.ParentId is null)
+            .OrderBy(body => body.Id, StringComparer.Ordinal)
+            .FirstOrDefault()
+            ?? catalogue.Bodies.Values
+                .Where(body => body.Kind == CelestialBodyKind.Star)
+                .OrderBy(body => body.Id, StringComparer.Ordinal)
+                .FirstOrDefault();
     }
 
     public CelestialState StateAt(string id, long atTicks)

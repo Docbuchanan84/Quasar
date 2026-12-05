@@ -83,7 +83,9 @@ public sealed record SpacecraftState(string Id, string PrimaryBodyId, CoastState
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     ActiveSailState? ActiveSail = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    SailCourseState? SailCourse = null);
+    SailCourseState? SailCourse = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Name = null);
 public sealed record ActiveSailState(long StartTicks, int DurationSeconds, double AngleDegrees, KinematicState InitialRelativeState);
 public sealed record FiniteCourseState(string PrimaryBodyId, string TargetId, string ArrivalKind,
     long DepartureTicks, long ArrivalTicks, KinematicState InitialState, KinematicState TargetLocalState,
