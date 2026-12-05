@@ -61,7 +61,7 @@ public sealed partial class SystemLab
         var surface = world.SampleSurface(location);
         if (surface.EllipsoidHeightKm is not { } ground)
             throw new InvalidOperationException("Terrain is unavailable here.");
-        var water = PlanetaryHydrology.At(world.Body.Id, location, surface);
+        var water = world.SampleWater(location, surface);
         if (water.Coverage is PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid or PlanetaryWaterCoverage.River)
         {
             if (!allowWater) throw new InvalidOperationException("Ground fixtures require solid land.");

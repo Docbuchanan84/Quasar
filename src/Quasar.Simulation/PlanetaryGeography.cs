@@ -19,45 +19,25 @@ public sealed record GeographyDescription(string WorldId, string Version, bool H
 public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
 {
     public const string ShowcaseId = "planet-geography-test";
-    private const int Version = 1;
+    internal const int CurrentVersion = 1;
+    private const int Version = CurrentVersion;
     private const string GeneratedSource = "Quasar fictional geography";
-    private static readonly BodyReferenceShape ShowcaseShape = new(3000, 3000, ReferenceSurfaceKind.SolidSurface,
-        DatumId: "quasar-showcase-sphere-v1");
-    private static readonly PhysicalProvenance ShowcaseProvenance = new(GeneratedSource, "geography-v1", PhysicalEvidence.Model);
-    private static readonly CelestialBody ShowcaseBody = new(ShowcaseId, "Geography test world", CelestialBodyKind.Planet,
-        0, Physical: new(PhysicalValue<BodyCompositionClass>.Known(BodyCompositionClass.Terrestrial, ShowcaseProvenance),
-            PhysicalValue<BodyReferenceShape>.Known(ShowcaseShape, ShowcaseProvenance)));
-    private static readonly string[] SolIds =
-    [
-        "planet-mercury", "planet-venus", "planet-earth", "planet-mars",
-        "planet-jupiter", "planet-saturn", "planet-uranus", "planet-neptune"
-    ];
-    private static readonly Dictionary<string, string> SolSurveys = new(StringComparer.Ordinal)
-    {
-        ["planet-mercury"] = "mercury-messenger-v1",
-        ["planet-venus"] = "venus-magellan-v1",
-        ["planet-earth"] = "earth-etopo60-v1",
-        ["planet-mars"] = "mars-mola16-v1"
-    };
 
     private readonly IReadOnlyDictionary<string, CelestialBody> bodies;
     private readonly Dictionary<string, GeographyWorldDefinition> definitions;
     private readonly PlanetarySurveyPacks? packs;
+    private readonly IPlanetaryEnvironmentProviderRegistry providers;
 
     public PlanetaryGeography(IReadOnlyDictionary<string, CelestialBody> bodies,
-        ImmutableArray<GeographyWorldDefinition> definitions = default, PlanetarySurveyPacks? packs = null)
+        ImmutableArray<GeographyWorldDefinition> definitions = default, PlanetarySurveyPacks? packs = null,
+        IPlanetaryEnvironmentProviderRegistry? providers = null)
     {
         this.bodies = bodies;
         this.packs = packs;
+        this.providers = providers ?? AuthoredPlanetaryEnvironmentRegistry.Default;
         this.definitions = new(StringComparer.Ordinal);
         if (definitions.IsDefault)
-        {
-            foreach (var id in SolIds)
-                if (bodies.TryGetValue(id, out var body) && body.Physical?.Shape?.Observation?.Value is { } shape
-                    && shape.SupportsGeodeticCoordinates())
-                    Add(new(id, StableSeed(id), Version, SolSurveys.GetValueOrDefault(id)));
-            Add(new(ShowcaseId, StableSeed(ShowcaseId), Version));
-        }
+            foreach (var definition in this.providers.DefaultDefinitions(bodies)) Add(definition);
         else
             foreach (var definition in definitions) Add(definition);
     }
@@ -66,17 +46,19 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
         [.. definitions.Values.OrderBy(definition => definition.BodyId, StringComparer.Ordinal)];
 
     public PlanetaryGeography WithPacks(PlanetarySurveyPacks? repository) =>
-        new(bodies, Definitions, repository);
+        new(bodies, Definitions, repository, providers);
 
-    public BodyProperties ShowcaseProperties() => new(ShowcaseBody, new(0, null, null, null), new(null, null, null, null));
+    public BodyProperties ShowcaseProperties() =>
+        new(AuthoredPlanetaryEnvironmentRegistry.ShowcaseBody, new(0, null, null, null), new(null, null, null, null));
 
     public PlanetaryWorld Resolve(string bodyId)
     {
-        var body = bodyId == ShowcaseId ? ShowcaseBody
-            : bodies.TryGetValue(bodyId, out var found) ? found : throw new KeyNotFoundException("Unknown celestial body.");
+        var body = providers.TryGetVirtualBody(bodyId)
+            ?? (bodies.TryGetValue(bodyId, out var found) ? found : throw new KeyNotFoundException("Unknown celestial body."));
         definitions.TryGetValue(bodyId, out var definition);
         var manifest = definition is null ? null : packs?.Find(definition);
-        return new(body, definition, manifest, packs);
+        var recipe = providers.ResolveRecipe(body, definition);
+        return new(body, definition, manifest, packs, recipe);
     }
 
     public BodySurfaceEnvironment GetSurfaceEnvironment(string bodyId, GeodeticPosition location, long atTicks)
@@ -104,18 +86,19 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             : evidence == GeographyEvidence.NotApplicable ? PhysicalValue<double>.NotApplicable : PhysicalValue<double>.Unavailable;
     }
 
-    public static string? InspectionDatum(string bodyId, BodyReferenceShape shape)
-        => shape.SupportsGeodeticCoordinates() && (SolIds.Contains(bodyId, StringComparer.Ordinal) || bodyId == ShowcaseId)
-            ? shape.DatumId ?? bodyId + "-reference-v1"
-            : shape.DatumId;
+    public static string? InspectionDatum(string bodyId, BodyReferenceShape shape) =>
+        AuthoredPlanetaryEnvironmentRegistry.Default.InspectionDatum(bodyId, shape);
+
+    public string? InspectionDatumFor(string bodyId, BodyReferenceShape shape) =>
+        providers.InspectionDatum(bodyId, shape);
 
     private void Add(GeographyWorldDefinition? definition)
     {
         if (definition is null || string.IsNullOrWhiteSpace(definition.BodyId) || definition.GeneratorVersion != Version
-            || definition.SurveyPackId != SolSurveys.GetValueOrDefault(definition.BodyId)
+            || definition.SurveyPackId != providers.ExpectedSurveyPackId(definition.BodyId)
             || definition.SurveyContentHash is { } hash
                 && (definition.SurveyPackId is null || !PlanetarySurveyPacks.IsHash(hash))
-            || definition.BodyId != ShowcaseId && (!bodies.TryGetValue(definition.BodyId, out var body)
+            || providers.TryGetVirtualBody(definition.BodyId) is null && (!bodies.TryGetValue(definition.BodyId, out var body)
                 || body.Physical?.Shape?.Observation?.Value is not { } shape || !shape.SupportsGeodeticCoordinates())
             || !definitions.TryAdd(definition.BodyId, definition))
             throw new InvalidDataException("Invalid or unsupported planetary geography definition.");
@@ -123,7 +106,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             definitions[definition.BodyId] = definition with { SurveyContentHash = manifest.ContentHash };
     }
 
-    private static ulong StableSeed(string id)
+    internal static ulong StableSeed(string id)
     {
         var hash = 14695981039346656037UL;
         foreach (var character in id)
@@ -138,22 +121,28 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
         private readonly PlanetarySurveyPacks? packs;
 
         internal PlanetaryWorld(CelestialBody body, GeographyWorldDefinition? definition,
-            PlanetarySurveyPacks.SurveyManifest? manifest, PlanetarySurveyPacks? packs)
+            PlanetarySurveyPacks.SurveyManifest? manifest, PlanetarySurveyPacks? packs, PlanetaryEnvironmentRecipe recipe)
         {
             Body = body;
             this.definition = definition;
             this.manifest = manifest;
             this.packs = packs;
+            Recipe = recipe;
             Shape = body.Physical?.Shape?.Observation?.Value;
         }
 
         public CelestialBody Body { get; }
         public BodyReferenceShape? Shape { get; }
         public ulong Seed => definition?.Seed ?? 0;
-        private bool IsGeneratedOnly => definition is { SurveyPackId: null } && Shape?.Kind == ReferenceSurfaceKind.SolidSurface;
+        public PlanetaryEnvironmentRecipe Recipe { get; }
+        private bool IsGeneratedOnly => Recipe.CustomSurface is null && definition is { SurveyPackId: null }
+            && Shape?.Kind == ReferenceSurfaceKind.SolidSurface;
+
         public GeographyDescription Describe()
         {
             var version = FormattableString.Invariant($"{Body.Id}-g{definition?.GeneratorVersion ?? Version}-{Seed:x16}-{definition?.SurveyContentHash ?? "reference"}");
+            if (Recipe.CustomSurface is { } custom)
+                return custom.Describe(Body, definition, version);
             if (manifest is { } source)
                 return new(Body.Id, version, true, source.Source, source.Datum, source.EffectiveResolutionKm,
                     source.VerticalUncertaintyMetres, 12);
@@ -170,14 +159,29 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
         public GeographySurface SampleSurface(GeodeticPosition location, double? displaySpacingKm = null)
         {
             location = PlanetaryCoordinates.Normalize(location);
+            if (Recipe.CustomSurface is { } custom) return custom.SampleSurface(Body, Seed, location, displaySpacingKm);
             if (IsGeneratedOnly) return GeneratedTerrain(location, Seed, Shape!.EquatorialRadiusKm, displaySpacingKm);
             if (manifest is not null) return SurveyTerrain(location, manifest, displaySpacingKm);
             return new(null, null, Shape?.Kind is ReferenceSurfaceKind.AtmosphericPressureLevel or ReferenceSurfaceKind.Photosphere
                 ? GeographyEvidence.NotApplicable : GeographyEvidence.Unavailable);
         }
 
+        public PlanetaryWaterSample SampleWater(GeodeticPosition location, GeographySurface surface) =>
+            Recipe.Hydrology.Sample(location, surface);
+
+        public PlanetaryGeologicUnit? SampleGeologyUnit(GeodeticPosition location, GeographySurface surface,
+            PlanetaryWaterSample water) =>
+            Recipe.Geology.SurfaceUnit(Body.Id, Seed, location, surface, water);
+
+        public PlanetaryGeologyProfile SampleGeologyProfile(GeodeticPosition location, GeographySurface surface,
+            PlanetaryWaterSample water, double maximumDepthKm = 5) =>
+            Recipe.Geology.Profile(Body.Id, Seed, location, surface, water, maximumDepthKm, Shape?.EquatorialRadiusKm);
+
+        public string? SampleTileResource(GeodeticPosition location, GeographySurface surface, PlanetaryWaterSample water) =>
+            Recipe.Geology.TileResource(Body.Id, Seed, location, surface, water, Shape?.EquatorialRadiusKm);
+
         public PlanetaryAtmosphereSample SampleAtmosphere(GeodeticPosition location, GeographySurface surface) =>
-            PlanetaryAtmosphere.At(Body.Id, location, surface, Body.Physical?.Environment);
+            Recipe.Atmosphere.Sample(location, surface, Body.Physical?.Environment, Recipe.Hydrology);
 
         public double? SlopeDegrees(GeodeticPosition location)
         {
@@ -205,26 +209,33 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             }
         }
 
-        public double? VerticalUncertaintyMetres(GeographyEvidence evidence) => evidence switch
-        {
-            GeographyEvidence.SurveyDerived => manifest?.VerticalUncertaintyMetres,
-            GeographyEvidence.Interpolated => manifest?.InterpolationUncertaintyMetres,
-            _ => null,
-        };
+        public double? VerticalUncertaintyMetres(GeographyEvidence evidence) => Recipe.CustomSurface is { } custom
+            ? custom.VerticalUncertaintyMetres(evidence)
+            : evidence switch
+            {
+                GeographyEvidence.SurveyDerived => manifest?.VerticalUncertaintyMetres,
+                GeographyEvidence.Interpolated => manifest?.InterpolationUncertaintyMetres,
+                _ => null,
+            };
 
         public double[][][]? MappedRiverLines(double west, double south, double east, double north) =>
-            manifest is { } source ? packs?.Rivers(source)?.Lines(west, south, east, north) : null;
+            Recipe.CustomSurface is { } custom
+                ? custom.MappedRiverLines(west, south, east, north)
+                : manifest is { } source ? packs?.Rivers(source)?.Lines(west, south, east, north) : null;
 
         public string? MappedRiverNear(GeodeticPosition location)
         {
-            if (manifest is not { } source || packs?.Rivers(source) is not { } riverIndex) return null;
             location = PlanetaryCoordinates.Normalize(location);
+            if (Recipe.CustomSurface is { } custom) return custom.MappedRiverNear(location);
+            if (manifest is not { } source || packs?.Rivers(source) is not { } riverIndex) return null;
             return riverIndex.NameNear(double.RadiansToDegrees(location.LongitudeRadians),
                 double.RadiansToDegrees(location.LatitudeRadians), 5);
         }
 
-        public double SlopeSpacingKm => IsGeneratedOnly ? 0.4 : manifest is { } source
-            ? Math.Clamp(source.EffectiveResolutionKm / 4, 0.15, 2) : 1;
+        public double SlopeSpacingKm => Recipe.CustomSurface is { } custom
+            ? custom.SlopeSpacingKm(Body, definition)
+            : IsGeneratedOnly ? 0.4 : manifest is { } source
+                ? Math.Clamp(source.EffectiveResolutionKm / 4, 0.15, 2) : 1;
 
         private GeographySurface SurveyTerrain(GeodeticPosition location, PlanetarySurveyPacks.SurveyManifest source,
             double? displaySpacingKm)

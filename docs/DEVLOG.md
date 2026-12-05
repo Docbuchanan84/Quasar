@@ -15,6 +15,24 @@
   [galactic sectors](GALACTIC_SECTORS.md) and
   [Phase F1 issue](https://github.com/Docbuchanan84/Quasar/issues/76).
 
+## 2026-12-04 — Universe Generation 0.1 authored planetary environment providers
+
+- Extracted Sol, legacy showcase, and fallback planetary models behind
+  injectable `IPlanetaryEnvironmentProviderRegistry`,
+  `PlanetaryEnvironmentRecipe`, and per-layer surface, hydrology, geology, and
+  atmosphere provider interfaces in `PlanetaryEnvironmentProviders.cs`.
+- Removed hardcoded Sol body-ID dispatch from `PlanetaryGeography`,
+  `PlanetaryEnvironment`, `PlanetaryHydrology`, `PlanetaryGeology`,
+  `PlanetaryAtmosphere`, `SystemLab.TerrainFixtures`, and
+  `PlanetaryGeographyEndpoints`, routing runtime queries through
+  `PlanetaryWorld.Recipe` while preserving legacy static entry points and v14
+  checkpoints.
+- Added `PlanetaryEnvironmentProviderTests` covering all eight pinned Sol
+  recipes, custom injected providers overriding colliding body IDs, unknown
+  and missing-pack failure modes, and lazy descriptor opening with zero eager
+  decoded survey bytes. See [planetary providers](PLANETARY_PROVIDERS.md) and
+  [Phase E issue](https://github.com/Docbuchanan84/Quasar/issues/75).
+
 ## 2026-12-04 — Universe Generation 0.1 two-system clock and restart
 
 - Proved ordered arrivals and same-tick gravity handoffs across separate

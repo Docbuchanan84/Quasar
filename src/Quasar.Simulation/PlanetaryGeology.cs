@@ -51,114 +51,86 @@ public static class PlanetaryGeology
     public static ImmutableArray<PlanetaryMaterial> Materials { get; } =
         [RegolithMaterial, BasaltMaterial, SedimentMaterial, SilicateMaterial, IceMaterial, WaterMaterial, IronMaterial, SulfideMaterial];
 
+    internal static IPlanetaryGeologyProvider Unavailable { get; } = new GeologyModelProvider(
+        (_, _, _, _, _, _) => null, (_, _, _, _, _, _) => null, 0, IronOre, isSyntheticModel: false);
+
+    internal static IPlanetaryGeologyProvider SolEarth { get; } = new GeologyModelProvider(
+        EarthUnit, EarthVolatiles, 6_371, IronOre, isSyntheticModel: false);
+
+    internal static IPlanetaryGeologyProvider SolMars { get; } = new GeologyModelProvider(
+        MarsUnit, MarsVolatiles, 3_390, IronOre, isSyntheticModel: false);
+
+    internal static IPlanetaryGeologyProvider SolMercury { get; } = new GeologyModelProvider(
+        MercuryUnit, MercuryVolatiles, 2_440, Sulfide, isSyntheticModel: false);
+
+    internal static IPlanetaryGeologyProvider SolVenus { get; } = new GeologyModelProvider(
+        VenusUnit, (_, _, _, _, _, _) => null, 6_052, IronOre, isSyntheticModel: false);
+
+    internal static IPlanetaryGeologyProvider Showcase { get; } = new GeologyModelProvider(
+        SyntheticUnit, SyntheticVolatiles, 3_000, IronOre, isSyntheticModel: true);
+
+    internal static IPlanetaryGeologyProvider GenericSynthetic { get; } = new GeologyModelProvider(
+        SyntheticUnit, SyntheticVolatiles, 0, IronOre, isSyntheticModel: true);
+
     public static PlanetaryGeologicUnit? SurfaceUnit(string bodyId, ulong seed, GeodeticPosition location,
-        GeographySurface surface, PlanetaryWaterSample water)
-    {
-        location = PlanetaryCoordinates.Normalize(location);
-        var (latitude, longitude) = AnglesInDegrees(location);
-        return BodyUnit(bodyId, seed, latitude, longitude, surface.NamedElevationKm, water.Coverage, IsGeneratedBody(bodyId, surface));
-    }
+        GeographySurface surface, PlanetaryWaterSample water) =>
+        AuthoredPlanetaryEnvironmentRegistry.Default.ResolveLegacy(bodyId).Geology
+            .SurfaceUnit(bodyId, seed, location, surface, water);
 
     public static PlanetaryGeologyProfile Profile(string bodyId, ulong seed, GeodeticPosition location,
-        GeographySurface surface, PlanetaryWaterSample water, double maximumDepthKm = 5, double? equatorialRadiusKm = null)
-    {
-        if (!double.IsFinite(maximumDepthKm) || maximumDepthKm is < 0 or > MaximumSupportedDepthKm)
-            throw new ArgumentOutOfRangeException(nameof(maximumDepthKm), $"Depth must be within 0–{MaximumSupportedDepthKm} km.");
-        location = PlanetaryCoordinates.Normalize(location);
-        var (latitude, longitude) = AnglesInDegrees(location);
-        var unit = BodyUnit(bodyId, seed, latitude, longitude, surface.NamedElevationKm, water.Coverage, IsGeneratedBody(bodyId, surface));
-        var depthReference = water.Coverage switch
-        {
-            PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid or PlanetaryWaterCoverage.River
-                or PlanetaryWaterCoverage.FloatingIce => "Solid bed",
-            PlanetaryWaterCoverage.GroundedIce => "Ice surface",
-            _ => "Local ground",
-        };
-        if (unit is null || maximumDepthKm == 0)
-            return new(unit, maximumDepthKm, depthReference, [], []);
-
-        var generatedWorld = IsGeneratedBody(bodyId, surface);
-        var host = generatedWorld ? GeographyEvidence.Synthetic : GeographyEvidence.Modelled;
-        var strata = ImmutableArray.CreateBuilder<PlanetaryStratum>();
-        if (water.Coverage == PlanetaryWaterCoverage.GroundedIce)
-        {
-            if (water.IceThicknessKm is { } thickness)
-            {
-                AddStratum(strata, IceMaterial, 0, thickness, maximumDepthKm, water.Evidence);
-                AddStratum(strata, SilicateMaterial, thickness, maximumDepthKm, maximumDepthKm, host);
-            }
-        }
-        else
-        {
-            var topMaterial = water.Coverage is PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid
-                or PlanetaryWaterCoverage.River or PlanetaryWaterCoverage.FloatingIce ? SedimentMaterial : RegolithMaterial;
-            var upperCrust = MaterialForUnit(unit.MaterialId);
-            var coverDepth = topMaterial == SedimentMaterial ? 0.12 : 0.035;
-            AddStratum(strata, topMaterial, 0, coverDepth, maximumDepthKm, host);
-            AddStratum(strata, upperCrust, coverDepth, 4, maximumDepthKm, host);
-            AddStratum(strata, SilicateMaterial, 4, maximumDepthKm, maximumDepthKm, host);
-        }
-
-        var resources = ImmutableArray.CreateBuilder<PlanetaryOccurrence>();
-        var volatileOccurrence = Volatiles(bodyId, latitude, longitude, surface, unit, generatedWorld);
-        if (volatileOccurrence is not null && (volatileOccurrence.TopDepthKm ?? 0) < maximumDepthKm)
-            resources.Add(volatileOccurrence);
-        var generated = GeneratedDeposit(bodyId, seed, latitude, longitude, generatedWorld, equatorialRadiusKm);
-        if (generated is not null && generated.TopDepthKm < maximumDepthKm)
-            resources.Add(generated);
-        return new(unit, maximumDepthKm, depthReference, strata.ToImmutable(), resources.ToImmutable());
-    }
+        GeographySurface surface, PlanetaryWaterSample water, double maximumDepthKm = 5, double? equatorialRadiusKm = null) =>
+        AuthoredPlanetaryEnvironmentRegistry.Default.ResolveLegacy(bodyId).Geology
+            .Profile(bodyId, seed, location, surface, water, maximumDepthKm, equatorialRadiusKm);
 
     public static string? TileResource(string bodyId, ulong seed, GeodeticPosition location, GeographySurface surface,
-        PlanetaryWaterSample water, double? equatorialRadiusKm = null)
-    {
-        location = PlanetaryCoordinates.Normalize(location);
-        var (latitude, longitude) = AnglesInDegrees(location);
-        var generatedWorld = IsGeneratedBody(bodyId, surface);
-        var unit = BodyUnit(bodyId, seed, latitude, longitude, surface.NamedElevationKm, water.Coverage, generatedWorld);
-        if (unit is null) return null;
-        return GeneratedDeposit(bodyId, seed, latitude, longitude, generatedWorld, equatorialRadiusKm)?.MaterialId
-            ?? Volatiles(bodyId, latitude, longitude, surface, unit, generatedWorld)?.MaterialId;
-    }
+        PlanetaryWaterSample water, double? equatorialRadiusKm = null) =>
+        AuthoredPlanetaryEnvironmentRegistry.Default.ResolveLegacy(bodyId).Geology
+            .TileResource(bodyId, seed, location, surface, water, equatorialRadiusKm);
 
-    private static bool IsGeneratedBody(string bodyId, GeographySurface surface) =>
-        bodyId is not ("planet-earth" or "planet-mars" or "planet-mercury" or "planet-venus")
-        && surface.Evidence == GeographyEvidence.Synthetic;
-
-    private static PlanetaryGeologicUnit? BodyUnit(string bodyId, ulong seed, double latitude, double longitude,
-        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) => bodyId switch
+    private static PlanetaryGeologicUnit? EarthUnit(ulong seed, double latitude, double longitude,
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) => water switch
         {
-            "planet-earth" when water is PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.FloatingIce =>
+            PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.FloatingIce =>
                 Unit("earth-ocean-basin", "Ocean basin and sediment cover", Sediment, EarthGeology),
-            "planet-earth" when water == PlanetaryWaterCoverage.GroundedIce =>
+            PlanetaryWaterCoverage.GroundedIce =>
                 Unit("earth-glaciated", "Glaciated terrain", WaterIce, EarthGeology),
-            "planet-earth" when AngularDistanceKm(latitude, longitude, 39, -80, 6_371) < 350 =>
+            _ when AngularDistanceKm(latitude, longitude, 39, -80, 6_371) < 350 =>
                 Unit("earth-appalachian-sedimentary", "Appalachian sedimentary region", Sediment, EarthGeology),
-            "planet-earth" when water == PlanetaryWaterCoverage.Dry => Unit("earth-continental", "Undifferentiated continental crust", Silicate, EarthGeology),
-
-            "planet-mars" when water == PlanetaryWaterCoverage.GroundedIce =>
-                Unit("mars-polar", "Polar layered terrain", WaterIce, MarsGeology),
-            "planet-mars" when AngularDistanceKm(latitude, longitude, 4, -110, 3_390) < 1_950
-                || AngularDistanceKm(latitude, longitude, 24, 146, 3_390) < 920
-                || AngularDistanceKm(latitude, longitude, 9, 69, 3_390) < 530 =>
-                Unit("mars-volcanic-plateau", "Volcanic province", Basalt, MarsGeology),
-            "planet-mars" when latitude > 0 && namedElevationKm < -1.5 =>
-                Unit("mars-northern-lowlands", "Northern lowland deposits", Sediment, MarsGeology),
-            "planet-mars" => Unit("mars-cratered-crust", "Cratered silicate crust", Silicate, MarsGeology),
-
-            "planet-mercury" when latitude > 50 && namedElevationKm < 0
-                || AngularDistanceKm(latitude, longitude, 31, 163, 2_440) < 650 =>
-                Unit("mercury-volcanic-plains", "Volcanic smooth plains", Basalt, MercuryGeology),
-            "planet-mercury" => Unit("mercury-cratered-crust", "Cratered and intercrater terrain", Silicate, MercuryGeology),
-
-            "planet-venus" when namedElevationKm > 0.6 && (AngularDistanceKm(latitude, longitude, 64, 2, 6_052) < 1_650
-                || AngularDistanceKm(latitude, longitude, -10, 105, 6_052) < 2_100) =>
-                Unit("venus-deformed-highlands", "Deformed tessera highlands", Silicate, VenusGeology),
-            "planet-venus" => Unit("venus-volcanic-plains", "Predominantly volcanic plains", Basalt, VenusGeology),
-
-            _ when generatedWorld => FictionalUnit(seed, latitude, longitude, namedElevationKm, water),
+            PlanetaryWaterCoverage.Dry =>
+                Unit("earth-continental", "Undifferentiated continental crust", Silicate, EarthGeology),
             _ => null,
         };
+
+    private static PlanetaryGeologicUnit MarsUnit(ulong seed, double latitude, double longitude,
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld)
+    {
+        if (water == PlanetaryWaterCoverage.GroundedIce)
+            return Unit("mars-polar", "Polar layered terrain", WaterIce, MarsGeology);
+        if (AngularDistanceKm(latitude, longitude, 4, -110, 3_390) < 1_950
+            || AngularDistanceKm(latitude, longitude, 24, 146, 3_390) < 920
+            || AngularDistanceKm(latitude, longitude, 9, 69, 3_390) < 530)
+            return Unit("mars-volcanic-plateau", "Volcanic province", Basalt, MarsGeology);
+        if (latitude > 0 && namedElevationKm < -1.5)
+            return Unit("mars-northern-lowlands", "Northern lowland deposits", Sediment, MarsGeology);
+        return Unit("mars-cratered-crust", "Cratered silicate crust", Silicate, MarsGeology);
+    }
+
+    private static PlanetaryGeologicUnit MercuryUnit(ulong seed, double latitude, double longitude,
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) =>
+        latitude > 50 && namedElevationKm < 0 || AngularDistanceKm(latitude, longitude, 31, 163, 2_440) < 650
+            ? Unit("mercury-volcanic-plains", "Volcanic smooth plains", Basalt, MercuryGeology)
+            : Unit("mercury-cratered-crust", "Cratered and intercrater terrain", Silicate, MercuryGeology);
+
+    private static PlanetaryGeologicUnit VenusUnit(ulong seed, double latitude, double longitude,
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) =>
+        namedElevationKm > 0.6 && (AngularDistanceKm(latitude, longitude, 64, 2, 6_052) < 1_650
+            || AngularDistanceKm(latitude, longitude, -10, 105, 6_052) < 2_100)
+            ? Unit("venus-deformed-highlands", "Deformed tessera highlands", Silicate, VenusGeology)
+            : Unit("venus-volcanic-plains", "Predominantly volcanic plains", Basalt, VenusGeology);
+
+    private static PlanetaryGeologicUnit? SyntheticUnit(ulong seed, double latitude, double longitude,
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) =>
+        generatedWorld ? FictionalUnit(seed, latitude, longitude, namedElevationKm, water) : null;
 
     private static PlanetaryGeologicUnit FictionalUnit(ulong seed, double latitude, double longitude,
         double? namedElevationKm, PlanetaryWaterCoverage water)
@@ -182,69 +154,40 @@ public static class PlanetaryGeology
         new(id, name, material, GeographyEvidence.Modelled, source,
             "Broad game interpretation informed by surface geology. Local contacts and vertical properties are unresolved by the source.");
 
-    private static PlanetaryOccurrence? Volatiles(string bodyId, double latitude, double longitude, GeographySurface surface,
-        PlanetaryGeologicUnit unit, bool generatedWorld) => bodyId switch
-        {
-            "planet-mercury" when latitude >= 80 => new("mercury-polar-ice-potential", "Northern cold-trap ice potential",
+    private static PlanetaryOccurrence? MercuryVolatiles(double latitude, double longitude, GeographySurface surface,
+        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
+        latitude >= 80
+            ? new("mercury-polar-ice-potential", "Northern cold-trap ice potential",
                 WaterIce, null, null, null, null, null, null, null, GeographyEvidence.Modelled,
                 "https://science.nasa.gov/photojournal/water-ice-on-mercury/",
-                "MESSENGER found ice inside specific permanently shadowed craters. Local ice and depth need a cold-trap survey."),
-            "planet-mars" when Math.Abs(latitude) >= 45 => new("mars-shallow-ice-potential", "Shallow ice potential",
+                "MESSENGER found ice inside specific permanently shadowed craters. Local ice and depth need a cold-trap survey.")
+            : null;
+
+    private static PlanetaryOccurrence? MarsVolatiles(double latitude, double longitude, GeographySurface surface,
+        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
+        Math.Abs(latitude) >= 45
+            ? new("mars-shallow-ice-potential", "Shallow ice potential",
                 WaterIce, null, null, null, null, null, null, null, GeographyEvidence.Modelled,
-                "https://swim.psi.edu/", "Latitude is a broad ice potential proxy. Local presence, depth and mass need source coverage."),
-            "planet-earth" when unit.Id == "earth-appalachian-sedimentary" => new("earth-appalachian-groundwater-potential",
+                "https://swim.psi.edu/", "Latitude is a broad ice potential proxy. Local presence, depth and mass need source coverage.")
+            : null;
+
+    private static PlanetaryOccurrence? EarthVolatiles(double latitude, double longitude, GeographySurface surface,
+        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
+        unit.Id == "earth-appalachian-sedimentary"
+            ? new("earth-appalachian-groundwater-potential",
                 "Sedimentary bedrock groundwater potential", Water, null, null, null, null, null, null, null,
                 GeographyEvidence.Modelled, "https://www.usgs.gov/mission-areas/water-resources/science/principal-aquifers-united-states",
-                "Groundwater may occur in fractures and permeable strata. No local hydraulic head or volume is assigned."),
-            _ when generatedWorld && unit.MaterialId == Sediment && surface.NamedElevationKm is > 0 and < 0.4 =>
-                new(FormattableString.Invariant($"generated-aquifer-{Math.Floor(latitude / 4):0}-{Math.Floor(longitude / 4):0}"), "Groundwater-bearing sediments",
-                    Water, 0.04, 0.12, null, null, null, null, null, GeographyEvidence.Synthetic, QuasarModel,
-                    "Static inferred saturation and depth for this generated unit. A bounded reservoir volume is unresolved."),
-            _ => null,
-        };
+                "Groundwater may occur in fractures and permeable strata. No local hydraulic head or volume is assigned.")
+            : null;
 
-    private static PlanetaryOccurrence? GeneratedDeposit(string bodyId, ulong seed, double latitude, double longitude,
-        bool generatedWorld, double? equatorialRadiusKm)
-    {
-        if (Math.Abs(latitude) >= 65) return null;
-
-        var radiusOfBodyKm = equatorialRadiusKm ?? (bodyId switch
-        {
-            "planet-earth" => 6_371,
-            "planet-mars" => 3_390,
-            "planet-mercury" => 2_440,
-            "planet-venus" => 6_052,
-            "planet-geography-test" => 3_000,
-            _ => 0,
-        });
-        if (!(radiusOfBodyKm > 0) || !double.IsFinite(radiusOfBodyKm)) return null;
-        var row = (int)Math.Floor(latitude);
-        var column = (int)Math.Floor(longitude);
-        if (Fraction(seed, row, column, 1) < 0.84) return null;
-        var centreLatitude = row + 0.25 + 0.5 * Fraction(seed, row, column, 2);
-        var centreLongitude = column + 0.25 + 0.5 * Fraction(seed, row, column, 3);
-        // The centre belongs to a coarse host chosen independently of point relief or viewport refinement.
-        var centreUnit = BodyUnit(bodyId, seed, centreLatitude, centreLongitude, null, PlanetaryWaterCoverage.Unknown, generatedWorld);
-        if (centreUnit?.MaterialId is not (Basalt or Sediment)) return null;
-
-        // These bounds keep an occurrence inside its own one-degree cell, so neighboring candidates cannot overlap it.
-        var radiusKm = Math.PI / 180 * radiusOfBodyKm * Math.Cos(centreLatitude * Math.PI / 180)
-            * (0.07 + 0.13 * Fraction(seed, row, column, 4));
-        var distanceKm = AngularDistanceKm(latitude, longitude, centreLatitude, centreLongitude, radiusOfBodyKm);
-        if (distanceKm >= radiusKm) return null;
-
-        var centreDepthKm = 0.22 + 0.3 * Fraction(seed, row, column, 5);
-        var halfThicknessKm = 0.02 + 0.04 * Fraction(seed, row, column, 6);
-        var verticalHalfSpanKm = halfThicknessKm * Math.Sqrt(1 - Math.Pow(distanceKm / radiusKm, 2));
-        var grade = 0.025 + 0.075 * Fraction(seed, row, column, 7);
-        var volumeCubicMetres = 4d / 3 * Math.PI * radiusKm * radiusKm * halfThicknessKm * 1e9;
-        var massKg = volumeCubicMetres * MaterialForUnit(centreUnit.MaterialId).DensityKgPerCubicMetre * grade;
-        var material = bodyId == "planet-mercury" ? Sulfide : IronOre;
-        return new(FormattableString.Invariant($"{bodyId}-occurrence-{seed:x16}-{row}-{column}"), material == Sulfide ? "Sulfide lens" : "Iron oxide lens",
-            material, centreDepthKm - verticalHalfSpanKm, centreDepthKm + verticalHalfSpanKm, grade, massKg,
-            centreLatitude, centreLongitude, radiusKm, GeographyEvidence.Synthetic, QuasarModel,
-            "Generated in-place material in a permissive host. Mass is for the whole lens; depth refers to this point.");
-    }
+    private static PlanetaryOccurrence? SyntheticVolatiles(double latitude, double longitude, GeographySurface surface,
+        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
+        generatedWorld && unit.MaterialId == Sediment && surface.NamedElevationKm is > 0 and < 0.4
+            ? new(FormattableString.Invariant($"generated-aquifer-{Math.Floor(latitude / 4):0}-{Math.Floor(longitude / 4):0}"),
+                "Groundwater-bearing sediments",
+                Water, 0.04, 0.12, null, null, null, null, null, GeographyEvidence.Synthetic, QuasarModel,
+                "Static inferred saturation and depth for this generated unit. A bounded reservoir volume is unresolved.")
+            : null;
 
     private static void AddStratum(ImmutableArray<PlanetaryStratum>.Builder strata, PlanetaryMaterial material,
         double top, double bottom, double maximumDepthKm, GeographyEvidence evidence)
@@ -283,5 +226,121 @@ public static class PlanetaryGeology
         value = unchecked((value ^ (value >> 27)) * 0x94D049BB133111EBUL);
         value ^= value >> 31;
         return (value >> 11) * (1d / (1UL << 53));
+    }
+
+    private delegate PlanetaryGeologicUnit? UnitSelector(ulong seed, double latitude, double longitude,
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld);
+
+    private delegate PlanetaryOccurrence? VolatileSelector(double latitude, double longitude, GeographySurface surface,
+        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed);
+
+    private sealed class GeologyModelProvider(UnitSelector selectUnit, VolatileSelector selectVolatiles,
+        double fallbackRadiusKm, string depositMaterial, bool isSyntheticModel) : IPlanetaryGeologyProvider
+    {
+        public PlanetaryGeologicUnit? SurfaceUnit(string bodyId, ulong seed, GeodeticPosition location,
+            GeographySurface surface, PlanetaryWaterSample water)
+        {
+            location = PlanetaryCoordinates.Normalize(location);
+            var (latitude, longitude) = AnglesInDegrees(location);
+            var generatedWorld = isSyntheticModel && surface.Evidence == GeographyEvidence.Synthetic;
+            return selectUnit(seed, latitude, longitude, surface.NamedElevationKm, water.Coverage, generatedWorld);
+        }
+
+        public PlanetaryGeologyProfile Profile(string bodyId, ulong seed, GeodeticPosition location,
+            GeographySurface surface, PlanetaryWaterSample water, double maximumDepthKm = 5, double? equatorialRadiusKm = null)
+        {
+            if (!double.IsFinite(maximumDepthKm) || maximumDepthKm is < 0 or > MaximumSupportedDepthKm)
+                throw new ArgumentOutOfRangeException(nameof(maximumDepthKm), $"Depth must be within 0–{MaximumSupportedDepthKm} km.");
+            location = PlanetaryCoordinates.Normalize(location);
+            var (latitude, longitude) = AnglesInDegrees(location);
+            var generatedWorld = isSyntheticModel && surface.Evidence == GeographyEvidence.Synthetic;
+            var unit = selectUnit(seed, latitude, longitude, surface.NamedElevationKm, water.Coverage, generatedWorld);
+            var depthReference = water.Coverage switch
+            {
+                PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid or PlanetaryWaterCoverage.River
+                    or PlanetaryWaterCoverage.FloatingIce => "Solid bed",
+                PlanetaryWaterCoverage.GroundedIce => "Ice surface",
+                _ => "Local ground",
+            };
+            if (unit is null || maximumDepthKm == 0)
+                return new(unit, maximumDepthKm, depthReference, [], []);
+
+            var host = generatedWorld ? GeographyEvidence.Synthetic : GeographyEvidence.Modelled;
+            var strata = ImmutableArray.CreateBuilder<PlanetaryStratum>();
+            if (water.Coverage == PlanetaryWaterCoverage.GroundedIce)
+            {
+                if (water.IceThicknessKm is { } thickness)
+                {
+                    AddStratum(strata, IceMaterial, 0, thickness, maximumDepthKm, water.Evidence);
+                    AddStratum(strata, SilicateMaterial, thickness, maximumDepthKm, maximumDepthKm, host);
+                }
+            }
+            else
+            {
+                var topMaterial = water.Coverage is PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid
+                    or PlanetaryWaterCoverage.River or PlanetaryWaterCoverage.FloatingIce ? SedimentMaterial : RegolithMaterial;
+                var upperCrust = MaterialForUnit(unit.MaterialId);
+                var coverDepth = topMaterial == SedimentMaterial ? 0.12 : 0.035;
+                AddStratum(strata, topMaterial, 0, coverDepth, maximumDepthKm, host);
+                AddStratum(strata, upperCrust, coverDepth, 4, maximumDepthKm, host);
+                AddStratum(strata, SilicateMaterial, 4, maximumDepthKm, maximumDepthKm, host);
+            }
+
+            var resources = ImmutableArray.CreateBuilder<PlanetaryOccurrence>();
+            var volatileOccurrence = selectVolatiles(latitude, longitude, surface, unit, generatedWorld, seed);
+            if (volatileOccurrence is not null && (volatileOccurrence.TopDepthKm ?? 0) < maximumDepthKm)
+                resources.Add(volatileOccurrence);
+            var generated = GeneratedDeposit(bodyId, seed, latitude, longitude, generatedWorld, equatorialRadiusKm);
+            if (generated is not null && generated.TopDepthKm < maximumDepthKm)
+                resources.Add(generated);
+            return new(unit, maximumDepthKm, depthReference, strata.ToImmutable(), resources.ToImmutable());
+        }
+
+        public string? TileResource(string bodyId, ulong seed, GeodeticPosition location,
+            GeographySurface surface, PlanetaryWaterSample water, double? equatorialRadiusKm = null)
+        {
+            location = PlanetaryCoordinates.Normalize(location);
+            var (latitude, longitude) = AnglesInDegrees(location);
+            var generatedWorld = isSyntheticModel && surface.Evidence == GeographyEvidence.Synthetic;
+            var unit = selectUnit(seed, latitude, longitude, surface.NamedElevationKm, water.Coverage, generatedWorld);
+            if (unit is null) return null;
+            return GeneratedDeposit(bodyId, seed, latitude, longitude, generatedWorld, equatorialRadiusKm)?.MaterialId
+                ?? selectVolatiles(latitude, longitude, surface, unit, generatedWorld, seed)?.MaterialId;
+        }
+
+        private PlanetaryOccurrence? GeneratedDeposit(string bodyId, ulong seed, double latitude, double longitude,
+            bool generatedWorld, double? equatorialRadiusKm)
+        {
+            if (Math.Abs(latitude) >= 65) return null;
+
+            var radiusOfBodyKm = equatorialRadiusKm ?? fallbackRadiusKm;
+            if (!(radiusOfBodyKm > 0) || !double.IsFinite(radiusOfBodyKm)) return null;
+            var row = (int)Math.Floor(latitude);
+            var column = (int)Math.Floor(longitude);
+            if (Fraction(seed, row, column, 1) < 0.84) return null;
+            var centreLatitude = row + 0.25 + 0.5 * Fraction(seed, row, column, 2);
+            var centreLongitude = column + 0.25 + 0.5 * Fraction(seed, row, column, 3);
+            // The centre belongs to a coarse host chosen independently of point relief or viewport refinement.
+            var centreUnit = selectUnit(seed, centreLatitude, centreLongitude, null, PlanetaryWaterCoverage.Unknown, generatedWorld);
+            if (centreUnit?.MaterialId is not (Basalt or Sediment)) return null;
+
+            // These bounds keep an occurrence inside its own one-degree cell, so neighboring candidates cannot overlap it.
+            var radiusKm = Math.PI / 180 * radiusOfBodyKm * Math.Cos(centreLatitude * Math.PI / 180)
+                * (0.07 + 0.13 * Fraction(seed, row, column, 4));
+            var distanceKm = AngularDistanceKm(latitude, longitude, centreLatitude, centreLongitude, radiusOfBodyKm);
+            if (distanceKm >= radiusKm) return null;
+
+            var centreDepthKm = 0.22 + 0.3 * Fraction(seed, row, column, 5);
+            var halfThicknessKm = 0.02 + 0.04 * Fraction(seed, row, column, 6);
+            var verticalHalfSpanKm = halfThicknessKm * Math.Sqrt(1 - Math.Pow(distanceKm / radiusKm, 2));
+            var grade = 0.025 + 0.075 * Fraction(seed, row, column, 7);
+            var volumeCubicMetres = 4d / 3 * Math.PI * radiusKm * radiusKm * halfThicknessKm * 1e9;
+            var massKg = volumeCubicMetres * MaterialForUnit(centreUnit.MaterialId).DensityKgPerCubicMetre * grade;
+            return new(FormattableString.Invariant($"{bodyId}-occurrence-{seed:x16}-{row}-{column}"),
+                depositMaterial == Sulfide ? "Sulfide lens" : "Iron oxide lens",
+                depositMaterial, centreDepthKm - verticalHalfSpanKm, centreDepthKm + verticalHalfSpanKm, grade, massKg,
+                centreLatitude, centreLongitude, radiusKm, GeographyEvidence.Synthetic, QuasarModel,
+                "Generated in-place material in a permissive host. Mass is for the whole lens; depth refers to this point.");
+        }
     }
 }
