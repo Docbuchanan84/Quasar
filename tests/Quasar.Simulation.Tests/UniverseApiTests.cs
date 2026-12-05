@@ -214,8 +214,14 @@ public sealed class UniverseApiTests : IDisposable
             label = "Two active systems"
         }, HttpStatusCode.Created);
 
-        // Verify host with AllowDeveloperOmniscient=false denies omniscient view even with header.
+        // Verify host with AllowDeveloperOmniscient=false denies omniscient view even with header,
+        // and that seeded campaigns never interfere with legacy Sol startup recovery or /api/campaigns.
         await using var lockedHost = await StartHost(allowDeveloperOmniscient: false);
+        var legacyStatus = await lockedHost.GetJson("/api/campaigns/status");
+        Assert.Equal(JsonValueKind.Null, legacyStatus.GetProperty("recoveryError").ValueKind);
+        var legacyList = await lockedHost.GetJson("/api/campaigns");
+        Assert.Empty(legacyList.EnumerateArray());
+
         var lockedStatus = await lockedHost.GetJson("/api/universe/status");
         Assert.False(lockedStatus.GetProperty("allowDeveloperOmniscient").GetBoolean());
 
@@ -236,7 +242,7 @@ public sealed class UniverseApiTests : IDisposable
     {
         var app = QuasarHost.Build([
             "--urls=http://127.0.0.1:0",
-            $"--Quasar:Persistence:DataRoot={root}",
+            $"--Persistence:DataRoot={root}",
             $"--Quasar:Universe:AllowDeveloperOmniscient={allowDeveloperOmniscient}"
         ]);
         await app.StartAsync();
