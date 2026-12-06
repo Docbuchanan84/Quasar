@@ -235,6 +235,96 @@ export function zoomCameraCentered(
   )
 }
 
+export type ZoomPresetGroup = 'Local & Planetary' | 'Star System' | 'Galactic'
+
+export type ZoomPreset = {
+  readonly id: string
+  readonly label: string
+  readonly group: ZoomPresetGroup
+  readonly spanKm: number
+}
+
+const LOCAL_AND_SYSTEM_ZOOM_PRESETS: readonly ZoomPreset[] = Object.freeze([
+  { id: '10km', label: '10 km · Close Tactical', group: 'Local & Planetary', spanKm: 10 },
+  { id: '250km', label: '250 km · Tactical', group: 'Local & Planetary', spanKm: 250 },
+  { id: '5000km', label: '5,000 km · Close Orbit', group: 'Local & Planetary', spanKm: 5_000 },
+  { id: '50000km', label: '50,000 km · Planet', group: 'Local & Planetary', spanKm: 50_000 },
+  { id: '500000km', label: '500,000 km · Planet & Moons', group: 'Local & Planetary', spanKm: 500_000 },
+  { id: '5000000km', label: '5M km · Moon System', group: 'Local & Planetary', spanKm: 5_000_000 },
+  { id: '0.5au', label: '0.5 AU · Inner System', group: 'Star System', spanKm: 0.5 * KM_PER_AU },
+  { id: '2au', label: '2 AU · Habitable Zone', group: 'Star System', spanKm: 2 * KM_PER_AU },
+  { id: '10au', label: '10 AU · Mid System', group: 'Star System', spanKm: 10 * KM_PER_AU },
+  { id: '50au', label: '50 AU · Outer System', group: 'Star System', spanKm: 50 * KM_PER_AU },
+  { id: '250au', label: '250 AU · Outer Rim', group: 'Star System', spanKm: 250 * KM_PER_AU },
+])
+
+const GALACTIC_LY_ZOOM_PRESETS: readonly ZoomPreset[] = Object.freeze([
+  { id: '10ly', label: '10 ly · Local Stars', group: 'Galactic', spanKm: 10 * KM_PER_LIGHT_YEAR },
+  { id: '50ly', label: '50 ly · Local Sector', group: 'Galactic', spanKm: 50 * KM_PER_LIGHT_YEAR },
+  { id: '250ly', label: '250 ly · Region', group: 'Galactic', spanKm: 250 * KM_PER_LIGHT_YEAR },
+  { id: '1000ly', label: '1,000 ly · Galactic Wide', group: 'Galactic', spanKm: 1_000 * KM_PER_LIGHT_YEAR },
+])
+
+const GALACTIC_PC_ZOOM_PRESETS: readonly ZoomPreset[] = Object.freeze([
+  { id: '3pc', label: '3 pc · Local Stars', group: 'Galactic', spanKm: 3 * KM_PER_PARSEC },
+  { id: '15pc', label: '15 pc · Local Sector', group: 'Galactic', spanKm: 15 * KM_PER_PARSEC },
+  { id: '75pc', label: '75 pc · Region', group: 'Galactic', spanKm: 75 * KM_PER_PARSEC },
+  { id: '300pc', label: '300 pc · Galactic Wide', group: 'Galactic', spanKm: 300 * KM_PER_PARSEC },
+])
+
+export function getZoomPresets(options: {
+  readonly includeGalactic: boolean
+  readonly interstellarUnit: 'ly' | 'pc'
+}): readonly ZoomPreset[] {
+  if (!options.includeGalactic) return LOCAL_AND_SYSTEM_ZOOM_PRESETS
+  const galactic = options.interstellarUnit === 'pc' ? GALACTIC_PC_ZOOM_PRESETS : GALACTIC_LY_ZOOM_PRESETS
+  return [...LOCAL_AND_SYSTEM_ZOOM_PRESETS, ...galactic]
+}
+
+export function findMatchingZoomPreset(
+  viewSpanKm: number,
+  presets: readonly ZoomPreset[],
+): ZoomPreset | null {
+  if (!Number.isFinite(viewSpanKm) || viewSpanKm <= 0) return null
+  for (const preset of presets) {
+    if (Math.abs(Math.log(viewSpanKm / preset.spanKm)) < 0.03) {
+      return preset
+    }
+  }
+  return null
+}
+
+/**
+ * Sets camera zoom directly to a target viewport span (km across the shorter viewport axis)
+ * while preserving the current focus point and applying normal Galactic <-> System frame transitions.
+ */
+export function setCameraViewSpan(
+  camera: MultiscaleCameraState,
+  targetSpanKm: number,
+  viewportW: number,
+  viewportH: number,
+  systems: readonly MapStarSystemItem[],
+  activeSystem: MapSystemData | null,
+): MultiscaleCameraState {
+  if (!Number.isFinite(targetSpanKm) || targetSpanKm <= 0) return camera
+  const minDim = Math.max(240, Math.min(viewportW, viewportH))
+  const next = zoomCameraAtPoint(
+    camera,
+    targetSpanKm / minDim,
+    viewportW / 2,
+    viewportH / 2,
+    viewportW,
+    viewportH,
+    systems,
+    activeSystem,
+  )
+  // Release a system-local tracked reference if jumping out to galactic scale.
+  if (next.anchor.kind === 'galactic' && next.trackedRef !== null) {
+    return { ...next, trackedRef: null }
+  }
+  return next
+}
+
 function focusRadiusKmForObject(target: MapSystemObject, all: readonly MapSystemObject[]): number {
   const children = all.filter((o) => o.parentId === target.localId)
   let maxChildApo = 0
