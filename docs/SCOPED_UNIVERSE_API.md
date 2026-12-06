@@ -38,3 +38,13 @@ and `/api/campaigns` routes completely intact.
     `instanceId` + `revision` optimistic concurrency (`409 Conflict` on stale
     state), and system/body scope validation (`400 Bad Request` on cross-scope
     body IDs or route/payload mismatches).
+
+## Subsequent API extensions (5 December 2026)
+
+- `GET /api/shell/state` and `/api/shell/foreground` expose shell/campaign authority state; galactic AABB/nearest queries and serialized system frames support the shared map (PR #109).
+- `POST /api/universe/clock/command` implements host-owned Once, Continuous and Real-Time modes (PR #112).
+- `GET /api/universe/vessel-classes`, `GET /api/universe/spacecraft/{course-preview,course-availability,flight-path,sail-preview}`, and `POST /api/universe/spacecraft/{spawn,command}` support scoped spacecraft operations and on-demand activation via spawn (PR #112). Read-only inspection remains non-activating.
+- `POST /api/universe/campaigns/save-as` forks a seeded campaign; load accepts optional `checkpointId`. Shell state exposes checkpoint labels/counts. Legacy `POST /api/campaigns/save-as` supports the corresponding legacy operation (PR #114).
+- Scoped body definitions expose survey-projected geophysical and rotation descriptors used by planet art and star lighting (PRs #115–#116); renderers do not bypass observer visibility.
+
+See current endpoint declarations and regression tests for exact payloads; the Phase J1 contracts above remain the baseline security model.
