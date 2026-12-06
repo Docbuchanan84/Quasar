@@ -30,7 +30,7 @@ export function GeographyControls({ metadata, style, onStyle, manualInterval, on
   retry: () => void
 }) {
   return (
-    <div className="geography-controls" aria-label="Planetary map layers">
+    <div className="geography-controls" aria-label="Planetary map layers" aria-busy={loading || undefined}>
       <label>Map layer
         <select aria-label="Map layer" value={style.layer} onChange={(event) => onStyle({ ...style, layer: event.target.value as TerrainLayer })}>
           {layers.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
@@ -60,7 +60,6 @@ export function GeographyControls({ metadata, style, onStyle, manualInterval, on
         </>
       )}
       {(style.layer !== 'imagery' || style.contours) && metadata.verticalDatum && <small>{metadata.verticalDatum}</small>}
-      {loading && <small role="status">Loading terrain…</small>}
       {error && <small role="status">{error} <button type="button" onClick={retry}>Try again</button></small>}
     </div>
   )
