@@ -171,6 +171,11 @@ export type ScopedBodyDefinition = {
   surfacePressurePa: number | null
   hasSolidSurface: boolean
   isSurveyed: boolean
+  bondAlbedo?: number | null
+  volatileFraction?: number | null
+  coreMassFraction?: number | null
+  obliquityDegrees?: number | null
+  tidallyLocked?: boolean | null
 }
 
 export type ScopedBelt = {

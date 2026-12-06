@@ -602,15 +602,22 @@ main.map-workbench {
 }
 
 .inspector-preview-visual {
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
+  flex: 0 0 72px;
+  width: 72px;
+  height: 72px;
   display: grid;
   place-items: center;
   background: radial-gradient(circle at center, #0e2336 0%, #050d15 100%);
   border-radius: 6px;
   border: 1px solid #1b3347;
   overflow: hidden;
+}
+
+.inspector-preview-art {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .inspector-preview-photo {

@@ -709,6 +709,7 @@ export default function UnifiedGameApp() {
           k === 'star' || k === 'planet' || k === 'moon' || k === 'station' || k === 'spacecraft'
             ? k
             : 'small-body'
+        const isCelestial = kind === 'star' || kind === 'planet' || kind === 'moon' || kind === 'small-body'
         return {
           ref: buildRefForLocalObject(meta.systemId, o.id, kind, o.parentId),
           localId: o.id,
@@ -721,6 +722,16 @@ export default function UnifiedGameApp() {
           orbit: o.orbit ?? null,
           mapHeading: o.mapHeading,
           mapThrusting: o.mapThrusting,
+          art: isCelestial
+            ? {
+                id: o.id,
+                name: o.name,
+                kind,
+                systemId: meta.systemId,
+                spectralClass: kind === 'star' ? 'G2V' : null,
+                radiusKm: o.radiusKm ?? null,
+              }
+            : undefined,
         }
       })
       return {
@@ -765,6 +776,25 @@ export default function UnifiedGameApp() {
                   argumentOfPeriapsisRadians: ((def.argumentOfPeriapsisDegrees ?? 0) * Math.PI) / 180,
                 }
               : null,
+          art: {
+            id: b.localId,
+            name: b.name,
+            kind,
+            systemId: seededDefinition.systemId,
+            environmentClass: def?.environmentClass ?? null,
+            spectralClass: kind === 'star' ? seededDefinition.spectralClass : null,
+            radiusKm: b.radiusKm,
+            massEarth: def?.massEarth ?? null,
+            equilibriumTemperatureK: def?.equilibriumTemperatureK ?? null,
+            surfaceTemperatureK: def?.estimatedSurfaceTemperatureK ?? null,
+            surfacePressurePa: def?.surfacePressurePa ?? null,
+            bondAlbedo: def?.bondAlbedo ?? null,
+            volatileFraction: def?.volatileFraction ?? null,
+            coreMassFraction: def?.coreMassFraction ?? null,
+            obliquityDegrees: def?.obliquityDegrees ?? null,
+            tidallyLocked: def?.tidallyLocked ?? null,
+            hasSolidSurface: def?.hasSolidSurface ?? null,
+          },
         }
       })
 
