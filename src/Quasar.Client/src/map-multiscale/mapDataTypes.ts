@@ -166,7 +166,15 @@ export function toLabObjectShim(obj: MapSystemObject): LabObject {
   }
 }
 
-export function sampleOrbitKm(orbit: MapOrbitElements, segments = 128): Vec3[] {
+type OrbitBasis = {
+  readonly a: number
+  readonly e: number
+  readonly bScale: number
+  readonly p: Vec3
+  readonly q: Vec3
+}
+
+function buildOrbitBasis(orbit: MapOrbitElements): OrbitBasis {
   const {
     semiMajorAxisKm: a,
     eccentricity: e,
@@ -181,21 +189,135 @@ export function sampleOrbitKm(orbit: MapOrbitElements, segments = 128): Vec3[] {
   const cosI = Math.cos(i)
   const sinI = Math.sin(i)
   const bScale = Math.sqrt(Math.max(0, 1 - e * e))
+  return {
+    a,
+    e,
+    bScale,
+    p: {
+      x: cosNode * cosPeri - sinNode * sinPeri * cosI,
+      y: sinNode * cosPeri + cosNode * sinPeri * cosI,
+      z: sinPeri * sinI,
+    },
+    q: {
+      x: -cosNode * sinPeri - sinNode * cosPeri * cosI,
+      y: -sinNode * sinPeri + cosNode * cosPeri * cosI,
+      z: cosPeri * sinI,
+    },
+  }
+}
 
+function evaluateOrbitPoint(basis: OrbitBasis, eccentricAnomaly: number): Vec3 {
+  const x = basis.a * (Math.cos(eccentricAnomaly) - basis.e)
+  const y = basis.a * basis.bScale * Math.sin(eccentricAnomaly)
+  return {
+    x: basis.p.x * x + basis.q.x * y,
+    y: basis.p.y * x + basis.q.y * y,
+    z: basis.p.z * x + basis.q.z * y,
+  }
+}
+
+export function sampleOrbitKm(orbit: MapOrbitElements, segments = 128): Vec3[] {
+  const basis = buildOrbitBasis(orbit)
   const pts: Vec3[] = []
   for (let n = 0; n <= segments; n++) {
-    const anomaly = (n / segments) * Math.PI * 2
-    const x = a * (Math.cos(anomaly) - e)
-    const y = a * bScale * Math.sin(anomaly)
-    const u = x * cosPeri - y * sinPeri
-    const v = x * sinPeri + y * cosPeri
-    pts.push({
-      x: u * cosNode - v * cosI * sinNode,
-      y: u * sinNode + v * cosI * cosNode,
-      z: v * sinI,
-    })
+    pts.push(evaluateOrbitPoint(basis, (n / segments) * Math.PI * 2))
   }
   return pts
+}
+
+export type AdaptiveOrbitSample = {
+  readonly mode: 'full' | 'arc'
+  readonly points: Vec3[]
+  readonly visible: boolean
+  readonly segments: number
+}
+
+/**
+ * Samples a Keplerian orbit in parent-relative kilometres with guaranteed sub-pixel chord accuracy
+ * across all zoom regimes (galaxy overview down to meter-scale LEO):
+ * - Moderate screen radius (`a / kmPerCssPixel <= 600`): closed full ellipse with adaptive segment count
+ *   (`96..360`) keeping screen sagitta `< 0.25 px`.
+ * - Deep zoom into a large orbit (`a / kmPerCssPixel > 600`): samples a high-precision 160-vertex arc
+ *   only across the visible eccentric-anomaly window near `focusKm`, eliminating the 45,000+ km chord
+ *   sagitta that a fixed full-ellipse polyline produces on 1 AU+ orbits.
+ */
+export function sampleOrbitAdaptiveKm(
+  orbit: MapOrbitElements,
+  parentPosKm: Vec3,
+  focusKm: Vec3,
+  viewRadiusKm: number,
+  kmPerCssPixel: number,
+  forceArc = false,
+): AdaptiveOrbitSample {
+  const safeKmPerPx = Math.max(1e-9, kmPerCssPixel)
+  const radiusPx = orbit.semiMajorAxisKm / safeKmPerPx
+
+  if (!forceArc && radiusPx <= 600) {
+    // Sagitta in pixels is ~ radiusPx * pi^2 / (2 * N^2). Keep <= 0.25 px -> N >= pi * sqrt(radiusPx / 0.5).
+    const rawN = Math.ceil(Math.PI * Math.sqrt(Math.max(1, radiusPx) / 0.5))
+    const segments = Math.max(96, Math.min(360, Math.ceil(rawN / 32) * 32))
+    return {
+      mode: 'full',
+      points: sampleOrbitKm(orbit, segments),
+      visible: true,
+      segments,
+    }
+  }
+
+  const basis = buildOrbitBasis(orbit)
+  const relX = focusKm.x - parentPosKm.x
+  const relY = focusKm.y - parentPosKm.y
+  const relZ = focusKm.z - parentPosKm.z
+
+  // Project camera focus into the orbital plane (p, q) and normal n = p x q
+  const rx = relX * basis.p.x + relY * basis.p.y + relZ * basis.p.z
+  const ry = relX * basis.q.x + relY * basis.q.y + relZ * basis.q.z
+  const nx = basis.p.y * basis.q.z - basis.p.z * basis.q.y
+  const ny = basis.p.z * basis.q.x - basis.p.x * basis.q.z
+  const nz = basis.p.x * basis.q.y - basis.p.y * basis.q.x
+  const rz = relX * nx + relY * ny + relZ * nz
+
+  const cullDist = Math.max(1, viewRadiusKm * 2.6)
+  if (Math.abs(rz) > cullDist) {
+    return { mode: 'arc', points: [], visible: false, segments: 0 }
+  }
+
+  // Initial eccentric anomaly + 3 damped Newton iterations for exact closest point on eccentric ellipses
+  let E = Math.atan2(ry / Math.max(1, basis.a * basis.bScale), rx / Math.max(1, basis.a) + basis.e)
+  for (let iter = 0; iter < 3; iter++) {
+    const cosE = Math.cos(E)
+    const sinE = Math.sin(E)
+    const dx = basis.a * (cosE - basis.e) - rx
+    const dy = basis.a * basis.bScale * sinE - ry
+    const d1x = -basis.a * sinE
+    const d1y = basis.a * basis.bScale * cosE
+    const d2x = -basis.a * cosE
+    const d2y = -basis.a * basis.bScale * sinE
+    const grad = dx * d1x + dy * d1y
+    const hess = d1x * d1x + d1y * d1y + dx * d2x + dy * d2y
+    if (hess > 1e-6) {
+      const step = Math.max(-0.5, Math.min(0.5, grad / hess))
+      E -= step
+      if (Math.abs(step) < 1e-10) break
+    }
+  }
+
+  const closestX = basis.a * (Math.cos(E) - basis.e)
+  const closestY = basis.a * basis.bScale * Math.sin(E)
+  const distToOrbitKm = Math.hypot(closestX - rx, closestY - ry, rz)
+  if (distToOrbitKm > cullDist) {
+    return { mode: 'arc', points: [], visible: false, segments: 0 }
+  }
+
+  const arcSpeedKmPerRad = basis.a * Math.hypot(Math.sin(E), basis.bScale * Math.cos(E))
+  const halfSpan = Math.min(Math.PI, Math.max(1e-8, (viewRadiusKm * 2.2) / Math.max(1, arcSpeedKmPerRad)))
+  const segments = 160
+  const points: Vec3[] = []
+  for (let n = 0; n <= segments; n++) {
+    const anomaly = E - halfSpan + (2 * halfSpan * n) / segments
+    points.push(evaluateOrbitPoint(basis, anomaly))
+  }
+  return { mode: 'arc', points, visible: true, segments }
 }
 
 export function buildRefForLocalObject(

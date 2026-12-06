@@ -478,9 +478,11 @@ function renderPlanetPixels(
       let ry: number
       let rz: number
       if (projection === 'north-polar') {
+        // Right-handed top-down view from +Z (North Pole): East longitude increases counter-clockwise
+        // around the North Pole (0° at bottom/+Y, +90°E at right/+X, -90°W at left/-X), unmirrored.
         rx = nx
         ry = nz
-        rz = -ny
+        rz = ny
       } else {
         rx = nx * cosObliq - ny * sinObliq
         ry = -(nx * sinObliq + ny * cosObliq)

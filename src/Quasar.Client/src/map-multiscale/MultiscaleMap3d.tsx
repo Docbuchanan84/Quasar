@@ -48,6 +48,7 @@ import { panCamera3dWorldKm, zoomCameraCentered } from './cameraActions.ts'
 import {
   mapObjectColor,
   mapObjectPriority,
+  sampleOrbitAdaptiveKm,
   sampleOrbitKm,
   spectralColor,
   toBodyLodInput,
@@ -153,7 +154,19 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
       const rockQuat = Quaternion.Identity()
       const rockMatTmp = Matrix.Identity()
       const shipExtras = new Map<string, { plume: Mesh; dot: Mesh }>()
-      const orbitMeshes = new Map<string, { line: LinesMesh; key: string }>()
+      const orbitNormalColor = Color3.FromHexString('#345065')
+      const orbitSelectedColor = Color3.FromHexString('#5e88a8')
+      const orbitMeshes = new Map<
+        string,
+        {
+          line: LinesMesh
+          key: string
+          mode: 'full' | 'arc'
+          anchorOriginKm: Vec3
+          anchorParentKm: Vec3
+          viewRadiusKm: number
+        }
+      >()
       const labels = new Map<string, HTMLSpanElement>()
       const routeRoot = new TransformNode('multiscale-routes', scene)
       const routeMaterials = new Map<string, GreasedLineSimpleMaterial>()
@@ -220,13 +233,14 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
 
         let diffuseTex: Texture | null = null
         if (photoUrl) {
-          diffuseTex = new Texture(photoUrl, scene, { invertY: true })
+          // Babylon CreateSphere assigns v=0 to +Z North Pole and v=1 to -Z South Pole, so invertY must be false.
+          diffuseTex = new Texture(photoUrl, scene, { invertY: false })
           diffuseTex.wrapV = Texture.CLAMP_ADDRESSMODE
           textures.push(diffuseTex)
         } else if (diffuseCanvas) {
           const dyn = new DynamicTexture(`${key}-diff`, diffuseCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
           dyn.wrapV = Texture.CLAMP_ADDRESSMODE
-          dyn.update(true)
+          dyn.update(false)
           diffuseTex = dyn
           textures.push(dyn)
         }
@@ -235,7 +249,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
         if (emissiveCanvas) {
           const dynE = new DynamicTexture(`${key}-emis`, emissiveCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
           dynE.wrapV = Texture.CLAMP_ADDRESSMODE
-          dynE.update(true)
+          dynE.update(false)
           emissiveTex = dynE
           textures.push(dynE)
         }
@@ -318,7 +332,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               const shellTex = new DynamicTexture(`${key}-atmo`, shellCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
               shellTex.hasAlpha = true
               shellTex.wrapV = Texture.CLAMP_ADDRESSMODE
-              shellTex.update(true)
+              shellTex.update(false)
               textures.push(shellTex)
               const shellMat = new StandardMaterial(`${key}-atmo-mat`, scene)
               shellMat.diffuseTexture = shellTex
@@ -328,7 +342,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               shellMat.emissiveColor = Color3.FromInts(ac[0], ac[1], ac[2]).scale(spec.atmosphereStrength * 0.16)
               shellMat.disableDepthWrite = true
               atmoMesh = MeshBuilder.CreateSphere(`${key}-atmo-shell`, { diameter: 1.245, segments: 24 }, scene)
-              atmoMesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2))
+              atmoMesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2).multiply(Matrix.RotationZ(Math.PI)))
               atmoMesh.parent = mesh
               atmoMesh.material = shellMat
               atmoMesh.isPickable = false
@@ -683,8 +697,8 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
                   { diameter: obj.kind === 'star' ? 1.8 : 1.2, segments: 32 },
                   scene,
                 )
-                // Align Babylon's Y-up sphere pole to Quasar's Z-up north pole
-                mesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2))
+                // Align Babylon's Y-up sphere to Quasar's Z-up north pole (v=0) and ±180° seam (matching PlanetMap3d)
+                mesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2).multiply(Matrix.RotationZ(Math.PI)))
                 mesh.rotationQuaternion = Quaternion.Identity()
               }
 
@@ -814,28 +828,116 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               showLabel: camState.overlays.labels,
             })
 
-            // 3D Orbit guide (rebuilt only when band or orbit geometry changes)
+            // 3D Orbit guide: adaptive full ellipse when moderate size, or floating-origin local arc at deep zoom
+            // so 1 AU+ orbits pass dead-center through planets with sub-pixel accuracy and zero float32 drift.
             if (camState.overlays.orbits && obj.orbit && lod.orbitVisible) {
               const orbitRadiusScene = obj.orbit.semiMajorAxisKm * unitsPerKm
-              if (orbitRadiusScene >= 0.4 && orbitRadiusScene <= SCENE_CAMERA_MAX_Z * 0.8) {
+              if (orbitRadiusScene >= 0.4) {
                 const parentPos = obj.parentId ? posByLocalId.get(obj.parentId) ?? ZERO_VEC3 : ZERO_VEC3
-                const parentScene = toFloatingOriginSceneFloat32(subtractVec3(parentPos, originKm), unitsPerKm)
-                const orbitSig = `${band.exponent}:${obj.orbit.semiMajorAxisKm}:${obj.orbit.eccentricity}`
+                const radiusPx = obj.orbit.semiMajorAxisKm / Math.max(1e-9, camState.kmPerCssPixel)
+                const useArc = radiusPx > 600 || orbitRadiusScene > SCENE_CAMERA_MAX_Z * 0.35
+                const baseSig = `${band.exponent}:${obj.orbit.semiMajorAxisKm}:${obj.orbit.eccentricity}:${obj.orbit.inclinationRadians}:${obj.orbit.longitudeOfAscendingNodeRadians}:${obj.orbit.argumentOfPeriapsisRadians}`
                 let orb = orbitMeshes.get(key)
-                if (!orb || orb.key !== orbitSig) {
-                  orb?.line.dispose()
-                  const pts = sampleOrbitKm(obj.orbit, 128).map((pt) => {
-                    const p = toFloatingOriginSceneFloat32(pt, unitsPerKm)
-                    return new Vector3(p.x, p.y, p.z)
-                  })
-                  const line = MeshBuilder.CreateLines(`orbit-${key}`, { points: pts }, scene)
-                  line.color = Color3.FromHexString('#345065')
-                  line.isPickable = false
-                  orb = { line, key: orbitSig }
-                  orbitMeshes.set(key, orb)
+
+                if (!useArc) {
+                  const rawN = Math.ceil(Math.PI * Math.sqrt(Math.max(1, radiusPx) / 0.5))
+                  const segs = Math.max(96, Math.min(360, Math.ceil(rawN / 32) * 32))
+                  const orbitSig = `full:${baseSig}:${segs}`
+                  if (!orb || orb.key !== orbitSig) {
+                    orb?.line.dispose()
+                    const pts = sampleOrbitKm(obj.orbit, segs).map((pt) => {
+                      const p = toFloatingOriginSceneFloat32(pt, unitsPerKm)
+                      return new Vector3(p.x, p.y, p.z)
+                    })
+                    const line = MeshBuilder.CreateLines(`orbit-${key}`, { points: pts }, scene)
+                    line.isPickable = false
+                    orb = {
+                      line,
+                      key: orbitSig,
+                      mode: 'full',
+                      anchorOriginKm: ZERO_VEC3,
+                      anchorParentKm: ZERO_VEC3,
+                      viewRadiusKm: 0,
+                    }
+                    orbitMeshes.set(key, orb)
+                  }
+                  const parentScene = toFloatingOriginSceneFloat32(subtractVec3(parentPos, originKm), unitsPerKm)
+                  orb.line.color = isSelected ? orbitSelectedColor : orbitNormalColor
+                  orb.line.position.set(parentScene.x, parentScene.y, parentScene.z)
+                  orb.line.setEnabled(true)
+                } else {
+                  const viewRadiusKm = Math.max(
+                    camera.radius / unitsPerKm,
+                    Math.max(width, height) * 0.75 * camState.kmPerCssPixel,
+                  )
+                  const orbitSig = `arc:${baseSig}`
+                  const driftKm = orb
+                    ? Math.hypot(
+                        originKm.x - parentPos.x - (orb.anchorOriginKm.x - orb.anchorParentKm.x),
+                        originKm.y - parentPos.y - (orb.anchorOriginKm.y - orb.anchorParentKm.y),
+                        originKm.z - parentPos.z - (orb.anchorOriginKm.z - orb.anchorParentKm.z),
+                      )
+                    : Infinity
+                  const zoomRatio =
+                    orb && orb.viewRadiusKm > 0
+                      ? Math.max(viewRadiusKm / orb.viewRadiusKm, orb.viewRadiusKm / viewRadiusKm)
+                      : Infinity
+                  const needsRebuild = !orb || orb.key !== orbitSig || driftKm > viewRadiusKm * 0.22 || zoomRatio > 1.5
+                  if (needsRebuild) {
+                    const sampled = sampleOrbitAdaptiveKm(
+                      obj.orbit,
+                      parentPos,
+                      originKm,
+                      viewRadiusKm,
+                      camState.kmPerCssPixel,
+                      true,
+                    )
+                    if (!sampled.visible || sampled.points.length < 2) {
+                      if (orb) {
+                        orb.line.dispose()
+                        orbitMeshes.delete(key)
+                        orb = undefined
+                      }
+                    } else {
+                      orb?.line.dispose()
+                      const pts = sampled.points.map((pt) => {
+                        const p = toFloatingOriginSceneFloat32(
+                          {
+                            x: parentPos.x + pt.x - originKm.x,
+                            y: parentPos.y + pt.y - originKm.y,
+                            z: parentPos.z + pt.z - originKm.z,
+                          },
+                          unitsPerKm,
+                        )
+                        return new Vector3(p.x, p.y, p.z)
+                      })
+                      const line = MeshBuilder.CreateLines(`orbit-${key}`, { points: pts }, scene)
+                      line.isPickable = false
+                      orb = {
+                        line,
+                        key: orbitSig,
+                        mode: 'arc',
+                        anchorOriginKm: { ...originKm },
+                        anchorParentKm: { ...parentPos },
+                        viewRadiusKm,
+                      }
+                      orbitMeshes.set(key, orb)
+                    }
+                  }
+                  if (orb) {
+                    const shift = toFloatingOriginSceneFloat32(
+                      {
+                        x: parentPos.x - orb.anchorParentKm.x - (originKm.x - orb.anchorOriginKm.x),
+                        y: parentPos.y - orb.anchorParentKm.y - (originKm.y - orb.anchorOriginKm.y),
+                        z: parentPos.z - orb.anchorParentKm.z - (originKm.z - orb.anchorOriginKm.z),
+                      },
+                      unitsPerKm,
+                    )
+                    orb.line.color = isSelected ? orbitSelectedColor : orbitNormalColor
+                    orb.line.position.set(shift.x, shift.y, shift.z)
+                    orb.line.setEnabled(true)
+                  }
                 }
-                orb.line.position.set(parentScene.x, parentScene.y, parentScene.z)
-                orb.line.setEnabled(true)
               }
             }
           }
