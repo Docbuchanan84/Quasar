@@ -1,13 +1,15 @@
 # Unified Game Interface 0.1 — A3 Joint Design & Implementation Contract
 
-**Status:** Proposed — **Owner Review Gate (A3)** for [Issue #105](https://github.com/Docbuchanan84/Quasar/issues/105).  
+**Status:** Historical A3 contract — approved and implemented (PRs #109–#110); owner device/UX acceptance pending for [Issue #105](https://github.com/Docbuchanan84/Quasar/issues/105).  
 **Date:** 5 December 2026  
 **Baseline:** `origin/main` (`2eee7eb`, PR #104).  
 **Inputs reconciled:**
 - **A1 (Shell, routing, selection & campaign audit):** [PR #106](https://github.com/Docbuchanan84/Quasar/pull/106) (`docs/UNIFIED_GAME_INTERFACE_A1.md`, CI `verify` passing).
 - **A2 (Multiscale map architecture & precision proof):** [PR #107](https://github.com/Docbuchanan84/Quasar/pull/107) (`docs/MULTISCALE_MAP_FEASIBILITY.md`, `src/Quasar.Client/src/map-multiscale/`, `test-multiscale-map.mjs`, CI `verify` passing).
 
-> **Scope & approval guard:** This contract consolidates A1 and A2 into one reviewable specification before Wave 2 implementation begins. Nothing here silently approves new 4X gameplay mechanics, seeded flight orders, new save formats, or live deployment. Merging Wave 1 (`#106`, `#107`, and this A3 contract) requires owner approval of the explicit decisions in Section 10.
+> **Historical scope & approval guard:** This contract consolidates A1 and A2 into one reviewable specification before Wave 2 implementation begins. Nothing here silently approves new 4X gameplay mechanics, seeded flight orders, new save formats, or live deployment. Merging Wave 1 (`#106`, `#107`, and this A3 contract) requires owner approval of the explicit decisions in Section 10.
+
+> **Current-state note (5 December):** PR #112 subsequently implements seeded spacecraft orders and host-owned clock modes; PRs #113–#116 add navigator, terrain, campaign and planetary rendering refinements. This contract preserves the pre-implementation decisions and is not the latest operating guide. See [project plan](PROJECT_PLAN.md) and [development log](DEVLOG.md). Live deployment remains separately verified.
 
 ---
 
