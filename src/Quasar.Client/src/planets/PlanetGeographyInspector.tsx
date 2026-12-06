@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { formatCoordinate, formatNumber } from './planetary'
 import type { GeographyMetadata, GeographyPoint, InspectionLocation } from './planetGeography'
+import SubsurfaceGeologyChart from './SubsurfaceGeologyChart'
 import type { TerrainLayer, TerrainStyle } from './terrainTiles'
 
 const layers: { id: TerrainLayer; label: string }[] = [
@@ -13,7 +14,7 @@ const layers: { id: TerrainLayer; label: string }[] = [
   { id: 'resources', label: 'Resources' },
 ]
 
-const intervals = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
+const intervals = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
 
 export function GeographyControls({ metadata, style, onStyle, manualInterval, onInterval, intervalMetres,
   minContour, loading, error, retry }: {
@@ -189,40 +190,12 @@ export function GeographyPointDetails({ point, pressureReference }: {
             </details>
           )}
           {geology && (
-            <details>
+            <details open>
               <summary>Geology and resources</summary>
-              {geology.maximumDepthKm != null && geology.depthReference && (
-                <p className="muted">Profile to {value(geology.maximumDepthKm, 'km')} below {geology.depthReference}</p>
-              )}
-              {geology.surfaceUnit && (
-                <p>{geology.surfaceUnit.name}
-                  {geology.surfaceUnit.evidence && <small className="fact-source">{label(geology.surfaceUnit.evidence)}</small>}
-                </p>
-              )}
-              {!!geology.strata?.length && (
-                <ul className="geography-profile">
-                  {geology.strata.map((stratum, i) => (
-                    <li key={i}>
-                      <strong>{label(stratum.materialId)}</strong>
-                      <span>{value(stratum.topDepthKm, 'km')} to {value(stratum.bottomDepthKm, 'km')} deep</span>
-                      <span>{value(stratum.bulkDensityKgPerCubicMetre, 'kg/m³')}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {!!geology.occurrences?.length && (
-                <ul className="geography-profile">
-                  {geology.occurrences.map((occurrence, i) => (
-                    <li key={i}>
-                      <strong>{occurrence.name}</strong>
-                      <span>{occurrence.evidence && label(occurrence.evidence)}</span>
-                      {occurrence.topDepthKm != null && <span>{value(occurrence.topDepthKm, 'km')} to {value(occurrence.bottomDepthKm, 'km')} deep</span>}
-                      {occurrence.gradeMassFraction != null && <span>{value(occurrence.gradeMassFraction * 100, '%')} grade</span>}
-                      {occurrence.inPlaceMassKg != null && <span>{value(occurrence.inPlaceMassKg, 'kg')} in place</span>}
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <SubsurfaceGeologyChart
+                geology={geology}
+                coordinatesLabel={formatCoordinate(point)}
+              />
             </details>
           )}
         </>

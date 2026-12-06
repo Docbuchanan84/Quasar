@@ -172,3 +172,211 @@
   border-bottom: 1px solid #233846;
   font-size: 0.85rem;
 }
+
+/* Subsurface geology inspector chart */
+.subsurface-card {
+  margin-top: 6px;
+  padding: 12px 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #21384a;
+  background: #0b151e;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.subsurface-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subsurface-title-group {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.subsurface-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #edf5fa;
+  letter-spacing: 0.01em;
+}
+.subsurface-subtitle {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  color: #8fa9bc;
+  overflow-wrap: anywhere;
+}
+.subsurface-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.subsurface-pill {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #c2d5e2;
+  background: #1a2a36;
+  border: 1px solid #2c4355;
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+.subsurface-depth-toggle {
+  font-size: 0.72rem;
+  color: #9dd4f2;
+  background: #102433;
+  border: 1px solid #294960;
+  border-radius: 999px;
+  padding: 2px 9px;
+  min-height: 24px;
+  cursor: pointer;
+}
+.subsurface-svg {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  display: block;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.subsurface-col-head {
+  font: 600 8px / 1 system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  fill: #7f99ac;
+}
+.subsurface-depth-tick {
+  font: 500 9.5px / 1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  fill: #98b1c2;
+}
+.subsurface-gridline {
+  stroke: rgba(145, 178, 198, 0.16);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+.subsurface-leader {
+  stroke: #5c7588;
+  stroke-width: 1;
+}
+.subsurface-leader.enrichment {
+  stroke: #c49654;
+}
+.subsurface-dot {
+  fill: #8da6b8;
+}
+.subsurface-dot.enrichment {
+  fill: #e4b56c;
+}
+.subsurface-callout-title {
+  font: 600 10.5px / 1.15 system-ui, sans-serif;
+  fill: #e7f1f7;
+}
+.subsurface-callout-title.enrichment {
+  fill: #e7b86d;
+}
+.subsurface-callout-sub {
+  font: 400 9.5px / 1.15 system-ui, sans-serif;
+  fill: #8fa9bc;
+}
+.subsurface-callout-detail {
+  font: 500 9.5px / 1.15 system-ui, sans-serif;
+  fill: #c6d7e3;
+}
+.subsurface-scrub-zone {
+  cursor: ns-resize;
+  touch-action: none;
+}
+.subsurface-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 0.76rem;
+  color: #a9c0d0;
+}
+.subsurface-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.subsurface-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: inline-block;
+}
+.subsurface-swatch.enrichment {
+  box-shadow: inset 0 0 0 1px rgba(246, 209, 134, 0.5);
+}
+.subsurface-inspector-controls {
+  display: grid;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #1b2f3f;
+}
+.subsurface-depth-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.subsurface-depth-label {
+  font-size: 0.88rem;
+  color: #a3bac9;
+}
+.subsurface-depth-value {
+  font: 700 1.05rem / 1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #f0f8fc;
+}
+.subsurface-slider {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  accent-color: #58c7f3;
+  cursor: pointer;
+}
+.subsurface-live-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.subsurface-readout-chip {
+  font-size: 0.76rem;
+  color: #d3e5f0;
+  background: #132431;
+  border: 1px solid #243e52;
+  border-radius: 6px;
+  padding: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.subsurface-readout-chip.enrichment {
+  background: #251f15;
+  border-color: #6b522c;
+  color: #f1cb88;
+}
+.subsurface-readout-chip.muted {
+  color: #87a2b5;
+  background: #0f1b24;
+  border-color: #1c2f3e;
+}
+.subsurface-notes {
+  display: grid;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #1b2f3f;
+  font-size: 0.8rem;
+}
+.subsurface-note-item p {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+}
+.subsurface-footnote {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
