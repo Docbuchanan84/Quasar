@@ -2,11 +2,13 @@
 
 ## Public implementation sources
 
-- `README.md`: current implementation status and entry points.
+- `README.md`: current implementation baseline and unified game entry points; live deployment is a separate evidence question.
+- `docs/UNIVERSE_GENERATION_0_1_VERIFICATION.md`: bounded generation, scale tests and open acceptance checks.
+- `docs/UNIFIED_GAME_INTERFACE_CONTRACT.md`: original A3 contract; later changes are recorded in `docs/DEVLOG.md` and `docs/DECISIONS.md`.
 - `docs/DECISIONS.md`: approved choices, proposals, and open technical questions.
 - `docs/PROJECT_PLAN.md`: incremental milestones.
 - `docs/DEVLOG.md`: dated development results and validation.
-- `docs/SYSTEM_LAB.md` and `docs/COURSE_PLOTTING.md`: current gameplay and API contracts.
+- `docs/SYSTEM_LAB.md` and `docs/COURSE_PLOTTING.md`: legacy single-system and shared flight contracts; seeded API in `docs/SCOPED_UNIVERSE_API.md`.
 - `docs/PLANETS.md`: planetary data provenance, continuous coordinates, workspace,
   and campaign compatibility.
 - `docs/TORCH_DESIGNER.md`, `docs/PARAMETRIC_ENGINEERING_DESIGN.md`, and
