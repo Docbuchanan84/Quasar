@@ -48,9 +48,12 @@ import { objectRefKey } from '../src/map-multiscale/types.ts'
 import {
   applyTrackedAnchor,
   createInitialCamera,
+  findMatchingZoomPreset,
   focusObjectCamera,
   formatLocationAndScale,
+  getZoomPresets,
   panCamera2d,
+  setCameraViewSpan,
   zoomCameraAtPoint,
 } from '../src/map-multiscale/cameraActions.ts'
 import { buildRouteUrl, parseRouteUrl } from '../src/shell/routing.ts'
@@ -918,4 +921,62 @@ test('3D globe UV orientation puts North Pole at +Z (v=0 for invertY=false) and 
   // Far-away focus cleanly culls the arc
   const culled = sampleOrbitAdaptiveKm(earthOrbit, { x: 0, y: 0, z: 0 }, { x: 5 * KM_PER_AU, y: 0, z: 0 }, 600_000, 500, true)
   assert.equal(culled.visible, false)
+})
+
+test('zoom presets span local-to-galactic scales, respect single-system lock, and transition frames cleanly', () => {
+  const fullLy = getZoomPresets({ includeGalactic: true, interstellarUnit: 'ly' })
+  const fullPc = getZoomPresets({ includeGalactic: true, interstellarUnit: 'pc' })
+  const systemOnly = getZoomPresets({ includeGalactic: false, interstellarUnit: 'ly' })
+
+  assert.ok(fullLy.length > systemOnly.length)
+  assert.equal(systemOnly.some((p) => p.group === 'Galactic'), false)
+  assert.equal(fullLy.some((p) => p.id === '50ly'), true)
+  assert.equal(fullPc.some((p) => p.id === '15pc'), true)
+  for (let i = 1; i < fullLy.length; i++) {
+    assert.ok(fullLy[i].spanKm > fullLy[i - 1].spanKm, 'Zoom presets must increase strictly in spanKm')
+  }
+
+  const planetPreset = fullLy.find((p) => p.id === '50000km')
+  assert.ok(planetPreset)
+  assert.equal(findMatchingZoomPreset(50_000, fullLy)?.id, '50000km')
+  assert.equal(findMatchingZoomPreset(60_000, fullLy), null)
+  assert.equal(findMatchingZoomPreset(0, fullLy), null)
+
+  // Jumping to a planet preset preserves system anchor and hits exact viewport span
+  const solFrame = createSolFrameBasis()
+  const solSystem = {
+    systemId: 'authored/sol',
+    displayName: 'Sol',
+    sectorHint: { x: 0, y: 0, z: 0 },
+    anchorParsecs: solFrame.anchorParsecs,
+    frame: solFrame,
+    primaryBodyId: 'star-sun',
+    objects: [],
+    belts: [],
+  }
+  const trackedRef = { kind: 'body', systemId: 'authored/sol', bodyId: 'planet-earth' }
+  const inSystem = {
+    ...createInitialCamera({ lockToSingleSystem: false, systemId: 'authored/sol', viewportMinPx: 500 }),
+    anchor: { kind: 'system', systemId: 'authored/sol', offsetKm: { x: KM_PER_AU, y: 0, z: 0 } },
+    trackedRef,
+  }
+  const snapped = setCameraViewSpan(inSystem, planetPreset.spanKm, 800, 500, [solSystem], solSystem)
+  assert.equal(snapped.anchor.kind, 'system')
+  assert.ok(Math.abs(snapped.kmPerCssPixel * 500 - 50_000) < 1e-6)
+  assert.deepEqual(snapped.trackedRef, trackedRef)
+
+  // Jumping from inside a tracked system out to 50 ly exits to galactic frame and clears trackedRef
+  const sectorPreset = fullLy.find((p) => p.id === '50ly')
+  assert.ok(sectorPreset)
+  const jumpedOut = setCameraViewSpan(snapped, sectorPreset.spanKm, 800, 500, [solSystem], solSystem)
+  assert.equal(jumpedOut.anchor.kind, 'galactic')
+  assert.equal(jumpedOut.trackedRef, null)
+  assert.equal(findMatchingZoomPreset(jumpedOut.kmPerCssPixel * 500, fullLy)?.id, '50ly')
+
+  // Single-system locked campaigns stay inside their system even on wide presets
+  const locked = createInitialCamera({ lockToSingleSystem: true, systemId: 'authored/sol', viewportMinPx: 500 })
+  const rimPreset = systemOnly.find((p) => p.id === '250au')
+  assert.ok(rimPreset)
+  const lockedWide = setCameraViewSpan(locked, rimPreset.spanKm, 800, 500, [solSystem], solSystem)
+  assert.equal(lockedWide.anchor.kind, 'system')
 })

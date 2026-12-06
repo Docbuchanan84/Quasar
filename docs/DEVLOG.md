@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-05 — Fixed-position multiscale map HUD, larger zoom buttons, and preset zoom dropdown
+
+- **Non-shifting bottom HUD (`multiscaleMap.css`, `UnifiedSpaceMap.tsx`):**
+  - Changed `.multiscale-bottom-hud` from a wrapping horizontal row to a vertical
+    stack so the dynamic-width scale bar (`2,000 km`, `10,000 km`,
+    `10,000 km at focus depth`, `50 ly`) always sits cleanly above the camera
+    controls and never causes buttons to jump between one and two rows.
+  - Added deterministic container-query layout (`@container (min-width: 540px)`)
+    and fixed-width `Track`/`Tracking` and preset-select geometry so buttons
+    remain in the exact same position during zoom and tracking toggles.
+- **Larger zoom controls & preset zoom dropdown (`cameraActions.ts`, `UnifiedSpaceMap.tsx`, `test-multiscale-map.mjs`):**
+  - Enlarged `+` and `−` zoom buttons to `52 × 44 px` touch targets (`1.35rem`
+    glyphs) and placed zoom controls along the bottom edge on narrow screens.
+  - Added a grouped **Preset zoom level** `<select>` (`Local & Planetary`,
+    `Star System`, and `Galactic` in `ly`/`pc` when unlocked) backed by
+    `getZoomPresets`, `findMatchingZoomPreset`, and `setCameraViewSpan`, with
+    regression tests covering exact span snapping, Galactic ↔ System frame
+    transitions, and single-system lock behavior.
+
 ## 2026-12-05 — Planetary Surface Placement MVP (5 archetypes + 2D/3D spatial regions), Biomes, Multi-Fluid Hydrography & Resource Realism
 
 - **Planetary placement archetypes & 2D/3D spatial index (`PlanetarySurfacePlacement.cs`, `SystemLab.Planetary.cs`, `SeededCampaign.cs`):**

@@ -2,10 +2,15 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import MapBoundary from '../MapBoundary.tsx'
 import {
   applyTrackedAnchor,
+  findMatchingZoomPreset,
   focusObjectCamera,
   formatLocationAndScale,
+  getZoomPresets,
   resetCameraForScope,
+  setCameraViewSpan,
   zoomCameraCentered,
+  type ZoomPreset,
+  type ZoomPresetGroup,
 } from './cameraActions.ts'
 import type { MapStarSystemItem, MapSystemData } from './mapDataTypes.ts'
 import { formatMultiscaleRuler } from './scaleAndLod.ts'
@@ -92,6 +97,28 @@ export default function UnifiedSpaceMap({
       ),
     [camera, activeSystem, systems, viewport, interstellarUnit],
   )
+
+  const zoomPresets = useMemo(
+    () =>
+      getZoomPresets({
+        includeGalactic: !camera.lockToSingleSystem,
+        interstellarUnit,
+      }),
+    [camera.lockToSingleSystem, interstellarUnit],
+  )
+
+  const zoomPresetGroups = useMemo(() => {
+    const groups = new Map<ZoomPresetGroup, ZoomPreset[]>()
+    for (const preset of zoomPresets) {
+      const bucket = groups.get(preset.group)
+      if (bucket) bucket.push(preset)
+      else groups.set(preset.group, [preset])
+    }
+    return [...groups.entries()]
+  }, [zoomPresets])
+
+  const currentViewSpanKm = camera.kmPerCssPixel * Math.max(240, Math.min(viewport.width, viewport.height))
+  const activeZoomPresetId = findMatchingZoomPreset(currentViewSpanKm, zoomPresets)?.id ?? ''
 
   const toggleOverlay = (key: keyof MapOverlayFlags) => {
     onCameraChange({
@@ -252,71 +279,109 @@ export default function UnifiedSpaceMap({
         )}
 
         <div className="ms-camera-bar" role="group" aria-label="Map camera controls">
-          <button
-            type="button"
-            className="ms-btn"
-            aria-label="Zoom in"
-            onClick={() =>
-              onCameraChange(
-                zoomCameraCentered(camera, 0.55, viewport.width, viewport.height, systems, activeSystem),
-              )
-            }
-          >
-            +
-          </button>
-          <button
-            type="button"
-            className="ms-btn"
-            aria-label="Zoom out"
-            onClick={() =>
-              onCameraChange(
-                zoomCameraCentered(camera, 1.8, viewport.width, viewport.height, systems, activeSystem),
-              )
-            }
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="ms-btn"
-            disabled={!selectedRef}
-            onClick={() =>
-              selectedRef &&
-              onCameraChange(
-                focusObjectCamera(camera, selectedRef, systems, activeSystem, viewport.width, viewport.height, false),
-              )
-            }
-          >
-            Focus
-          </button>
-          <button
-            type="button"
-            className={`ms-btn ${isTrackingSelected ? 'active' : ''}`}
-            disabled={!selectedRef}
-            onClick={() => {
-              if (!selectedRef) return
-              if (isTrackingSelected) {
-                onCameraChange({ ...camera, trackedRef: null })
-              } else {
+          <div className="ms-zoom-controls" role="group" aria-label="Zoom controls">
+            <button
+              type="button"
+              className="ms-btn ms-btn-zoom"
+              aria-label="Zoom in"
+              onClick={() =>
                 onCameraChange(
-                  focusObjectCamera(camera, selectedRef, systems, activeSystem, viewport.width, viewport.height, true),
+                  zoomCameraCentered(camera, 0.55, viewport.width, viewport.height, systems, activeSystem),
                 )
               }
-            }}
-          >
-            {isTrackingSelected ? 'Tracking' : 'Track'}
-          </button>
-          <button
-            type="button"
-            className="ms-btn"
-            onClick={() =>
-              onCameraChange(
-                resetCameraForScope(camera, activeSystem, systems, viewport.width, viewport.height),
-              )
-            }
-          >
-            Reset
-          </button>
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="ms-btn ms-btn-zoom"
+              aria-label="Zoom out"
+              onClick={() =>
+                onCameraChange(
+                  zoomCameraCentered(camera, 1.8, viewport.width, viewport.height, systems, activeSystem),
+                )
+              }
+            >
+              −
+            </button>
+            <select
+              className="ms-zoom-select"
+              aria-label="Preset zoom level"
+              value={activeZoomPresetId}
+              onChange={(event) => {
+                const preset = zoomPresets.find((item) => item.id === event.target.value)
+                if (!preset) return
+                onCameraChange(
+                  setCameraViewSpan(
+                    camera,
+                    preset.spanKm,
+                    viewport.width,
+                    viewport.height,
+                    systems,
+                    activeSystem,
+                  ),
+                )
+              }}
+            >
+              <option value="" disabled>
+                Zoom preset…
+              </option>
+              {zoomPresetGroups.map(([groupLabel, items]) => (
+                <optgroup key={groupLabel} label={groupLabel}>
+                  {items.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+
+          <div className="ms-camera-actions" role="group" aria-label="Camera target controls">
+            <button
+              type="button"
+              className="ms-btn ms-btn-action"
+              disabled={!selectedRef}
+              onClick={() =>
+                selectedRef &&
+                onCameraChange(
+                  focusObjectCamera(camera, selectedRef, systems, activeSystem, viewport.width, viewport.height, false),
+                )
+              }
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              className={`ms-btn ms-btn-action ms-btn-track ${isTrackingSelected ? 'active' : ''}`}
+              aria-pressed={isTrackingSelected}
+              disabled={!selectedRef}
+              onClick={() => {
+                if (!selectedRef) return
+                if (isTrackingSelected) {
+                  onCameraChange({ ...camera, trackedRef: null })
+                } else {
+                  onCameraChange(
+                    focusObjectCamera(camera, selectedRef, systems, activeSystem, viewport.width, viewport.height, true),
+                  )
+                }
+              }}
+            >
+              {isTrackingSelected ? 'Tracking' : 'Track'}
+            </button>
+            <button
+              type="button"
+              className="ms-btn ms-btn-action"
+              onClick={() =>
+                onCameraChange(
+                  resetCameraForScope(camera, activeSystem, systems, viewport.width, viewport.height),
+                )
+              }
+            >
+              Reset
+            </button>
+          </div>
         </div>
       </div>
     </div>

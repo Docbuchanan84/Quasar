@@ -1,5 +1,6 @@
 .multiscale-map-shell {
   position: relative;
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-height: 360px;
@@ -166,10 +167,9 @@
   right: 0.55rem;
   z-index: 6;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 0.45rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
   pointer-events: none;
 }
 
@@ -199,9 +199,89 @@
 }
 
 .ms-camera-bar {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.ms-zoom-controls,
+.ms-camera-actions {
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.multiscale-map-shell .ms-btn-zoom {
+  width: 52px;
+  min-width: 52px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.multiscale-map-shell .ms-zoom-select {
+  width: 158px;
+  height: 44px;
+  min-height: 44px;
+  border: 1px solid #29455c;
+  border-radius: 4px;
+  background: rgba(9, 19, 28, 0.9);
+  color: #d5e4ef;
+  padding: 0 0.5rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.multiscale-map-shell .ms-zoom-select:hover,
+.multiscale-map-shell .ms-zoom-select:focus-visible {
+  border-color: #4d7fa1;
+  background: rgba(24, 52, 74, 0.92);
+  outline: none;
+}
+
+.multiscale-map-shell .ms-zoom-select option,
+.multiscale-map-shell .ms-zoom-select optgroup {
+  background: #0d1d2b;
+  color: #dce8f2;
+}
+
+.multiscale-map-shell .ms-btn-action {
+  min-width: 66px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 0.65rem;
+  text-align: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.multiscale-map-shell .ms-btn-track {
+  width: 82px;
+  min-width: 82px;
+}
+
+@container (min-width: 540px) {
+  .ms-camera-bar {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+
+  .multiscale-map-shell .ms-btn-action {
+    height: 44px;
+    min-height: 44px;
+  }
 }
 
 .ms-pick-popover {
