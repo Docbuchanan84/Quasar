@@ -176,6 +176,7 @@ export type ScopedBodyDefinition = {
   coreMassFraction?: number | null
   obliquityDegrees?: number | null
   tidallyLocked?: boolean | null
+  rotationPeriodHours?: number | null
 }
 
 export type ScopedBelt = {

@@ -793,6 +793,7 @@ export default function UnifiedGameApp() {
             coreMassFraction: def?.coreMassFraction ?? null,
             obliquityDegrees: def?.obliquityDegrees ?? null,
             tidallyLocked: def?.tidallyLocked ?? null,
+            rotationPeriodHours: def?.rotationPeriodHours ?? null,
             hasSolidSurface: def?.hasSolidSurface ?? null,
           },
         }

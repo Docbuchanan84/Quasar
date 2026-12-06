@@ -2,17 +2,35 @@ import { useEffect, useRef, useState } from 'react'
 import { Engine } from '@babylonjs/core/Engines/engine'
 import { Scene } from '@babylonjs/core/scene'
 import { Color3, Color4, Matrix, Quaternion, Vector2, Vector3 } from '@babylonjs/core/Maths/math'
+import { PointLight } from '@babylonjs/core/Lights/pointLight'
+import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder'
+import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { GreasedLineMesh } from '@babylonjs/core/Meshes/GreasedLine/greasedLineMesh'
 import { GreasedLineSimpleMaterial } from '@babylonjs/core/Materials/GreasedLine/greasedLineSimpleMaterial'
+import { FresnelParameters } from '@babylonjs/core/Materials/fresnelParameters'
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
-import type { Mesh } from '@babylonjs/core/Meshes/mesh'
+import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture'
+import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh'
 import '@babylonjs/core/Culling/ray'
 import { courseColor, type CourseLayer } from '../lab.ts'
 import { MapGesture } from '../mapGestures.ts'
 import { MapMotion } from '../mapMotion.ts'
+import {
+  getPlanetEquirectTextures,
+  getPlanetRingDiscCanvas,
+  getStarGlowDiscCanvas,
+} from '../planets/planetArtCanvas.ts'
+import {
+  computePlanetSpinRadians,
+  computeStarLightScenePosition,
+  planetArtCacheKey,
+  starLightTintRgb,
+  type PlanetArtInput,
+  type PlanetArtSpec,
+} from '../planets/planetArtModel.ts'
 import { shipPlumeBlue } from '../shipMapMarker.ts'
 import { createSpaceCamera, scaleCameraPan, stopCamera } from '../spaceCamera.ts'
 import {
@@ -98,6 +116,16 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
 
       const starMeshes = new Map<string, { mesh: Mesh; stem: LinesMesh }>()
       const objectMeshes = new Map<string, Mesh>()
+      const celestialVisuals = new Map<
+        string,
+        {
+          artKey: string
+          spec: PlanetArtSpec
+          ringMesh: Mesh | null
+          glowMesh: Mesh | null
+          textures: Texture[]
+        }
+      >()
       const shipExtras = new Map<string, { plume: Mesh; dot: Mesh }>()
       const orbitMeshes = new Map<string, { line: LinesMesh; key: string }>()
       const labels = new Map<string, HTMLSpanElement>()
@@ -110,10 +138,174 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
       let lastRouteBand: number | undefined
       let lastRouteOriginKm: Vec3 = ZERO_VEC3
 
+      // Ultra-performant star lighting: 1 floating-origin PointLight (no shadow map) + subtle galactic ambient fill
+      const starLight = new PointLight('ms-star-light', Vector3.Zero(), scene)
+      starLight.intensity = 1.4
+      const ambientLight = new HemisphericLight('ms-space-ambient', new Vector3(0, 0, 1), scene)
+      ambientLight.intensity = 0.085
+      ambientLight.diffuse = new Color3(0.55, 0.72, 1.0)
+      ambientLight.groundColor = new Color3(0.32, 0.42, 0.6)
+
+      const Z_AXIS = new Vector3(0, 0, 1)
+      const X_AXIS = new Vector3(1, 0, 0)
+      const qTiltTmp = Quaternion.Identity()
+      const qSpinTmp = Quaternion.Identity()
+
       const plumeMaterial = new StandardMaterial('ms-ship-plume', scene)
       plumeMaterial.emissiveColor = Color3.FromHexString(shipPlumeBlue)
       plumeMaterial.disableLighting = true
       const headingVec = Vector3.Zero()
+
+      function disposeCelestialVisual(key: string) {
+        const visual = celestialVisuals.get(key)
+        if (!visual) return
+        if (visual.ringMesh) {
+          visual.ringMesh.material?.dispose()
+          visual.ringMesh.dispose()
+        }
+        if (visual.glowMesh) {
+          visual.glowMesh.material?.dispose()
+          visual.glowMesh.dispose()
+        }
+        for (const tex of visual.textures) tex.dispose()
+        celestialVisuals.delete(key)
+      }
+
+      function applyCelestialMaterialAndExtras(
+        key: string,
+        mesh: Mesh,
+        mat: StandardMaterial,
+        art: PlanetArtInput,
+      ) {
+        const artKey = planetArtCacheKey(art)
+        const existing = celestialVisuals.get(key)
+        if (existing && existing.artKey === artKey) return existing
+
+        disposeCelestialVisual(key)
+        const bundle = getPlanetEquirectTextures(art)
+        if (!bundle) return null
+        const { spec, diffuseCanvas, emissiveCanvas, photoUrl } = bundle
+        const textures: Texture[] = []
+
+        let diffuseTex: Texture | null = null
+        if (photoUrl) {
+          diffuseTex = new Texture(photoUrl, scene, { invertY: true })
+          diffuseTex.wrapV = Texture.CLAMP_ADDRESSMODE
+          textures.push(diffuseTex)
+        } else if (diffuseCanvas) {
+          const dyn = new DynamicTexture(`${key}-diff`, diffuseCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
+          dyn.wrapV = Texture.CLAMP_ADDRESSMODE
+          dyn.update(true)
+          diffuseTex = dyn
+          textures.push(dyn)
+        }
+
+        let emissiveTex: Texture | null = null
+        if (emissiveCanvas) {
+          const dynE = new DynamicTexture(`${key}-emis`, emissiveCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
+          dynE.wrapV = Texture.CLAMP_ADDRESSMODE
+          dynE.update(true)
+          emissiveTex = dynE
+          textures.push(dynE)
+        }
+
+        let ringMesh: Mesh | null = null
+        let glowMesh: Mesh | null = null
+
+        if (spec.archetype === 'star') {
+          mat.disableLighting = true
+          mat.diffuseColor = Color3.Black()
+          mat.specularColor = Color3.Black()
+          mat.emissiveColor = Color3.White()
+          mat.emissiveTexture = diffuseTex
+          mat.diffuseTexture = null
+          if (mat.emissiveFresnelParameters) mat.emissiveFresnelParameters.isEnabled = false
+
+          const glowCanvas = getStarGlowDiscCanvas(spec)
+          if (glowCanvas) {
+            const glowTex = new DynamicTexture(`${key}-glow`, glowCanvas, scene, false, Texture.BILINEAR_SAMPLINGMODE)
+            glowTex.hasAlpha = true
+            glowTex.update(true)
+            textures.push(glowTex)
+            const glowMat = new StandardMaterial(`${key}-glow-mat`, scene)
+            glowMat.disableLighting = true
+            glowMat.diffuseColor = Color3.Black()
+            glowMat.specularColor = Color3.Black()
+            glowMat.emissiveTexture = glowTex
+            glowMat.opacityTexture = glowTex
+            glowMat.alphaMode = Engine.ALPHA_ADD
+            glowMat.backFaceCulling = false
+            glowMat.disableDepthWrite = true
+            glowMesh = MeshBuilder.CreatePlane(`${key}-glow-plane`, { size: 5.2 }, scene)
+            glowMesh.parent = mesh
+            glowMesh.billboardMode = Mesh.BILLBOARDMODE_ALL
+            glowMesh.material = glowMat
+            glowMesh.isPickable = false
+          }
+        } else {
+          mat.disableLighting = false
+          mat.diffuseColor = Color3.White()
+          mat.diffuseTexture = diffuseTex
+          mat.emissiveTexture = emissiveTex
+
+          if (spec.archetype === 'wet-terrestrial') {
+            mat.specularColor = new Color3(0.28, 0.35, 0.44)
+            mat.specularPower = 38
+          } else if (spec.archetype === 'frozen-world') {
+            mat.specularColor = new Color3(0.15, 0.2, 0.24)
+            mat.specularPower = 26
+          } else {
+            mat.specularColor = new Color3(0.03, 0.03, 0.03)
+            mat.specularPower = 12
+          }
+
+          if (emissiveTex) {
+            mat.emissiveColor = Color3.White()
+            if (mat.emissiveFresnelParameters) mat.emissiveFresnelParameters.isEnabled = false
+          } else if (spec.atmosphereStrength > 0.08) {
+            const ac = spec.atmosphereColor
+            mat.emissiveColor = Color3.FromInts(ac[0], ac[1], ac[2]).scale(spec.atmosphereStrength * 0.46)
+            const fresnel = new FresnelParameters()
+            fresnel.isEnabled = true
+            fresnel.bias = 0.05
+            fresnel.power = 3.4
+            fresnel.leftColor = Color3.White()
+            fresnel.rightColor = Color3.Black()
+            mat.emissiveFresnelParameters = fresnel
+          } else {
+            mat.emissiveColor = Color3.Black()
+            if (mat.emissiveFresnelParameters) mat.emissiveFresnelParameters.isEnabled = false
+          }
+
+          if (spec.ring) {
+            const ringCanvas = getPlanetRingDiscCanvas(spec.ring)
+            if (ringCanvas) {
+              const ringTex = new DynamicTexture(`${key}-ring`, ringCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
+              ringTex.hasAlpha = true
+              ringTex.update(true)
+              textures.push(ringTex)
+              const ringMat = new StandardMaterial(`${key}-ring-mat`, scene)
+              ringMat.diffuseTexture = ringTex
+              ringMat.useAlphaFromDiffuseTexture = true
+              ringMat.specularColor = Color3.Black()
+              ringMat.emissiveColor = new Color3(0.08, 0.08, 0.08)
+              ringMat.backFaceCulling = false
+              ringMesh = MeshBuilder.CreatePlane(
+                `${key}-ring-plane`,
+                { size: 1.2 * spec.ring.outerRatio, sideOrientation: Mesh.DOUBLESIDE },
+                scene,
+              )
+              ringMesh.parent = mesh
+              ringMesh.material = ringMat
+              ringMesh.isPickable = false
+            }
+          }
+        }
+
+        const created = { artKey, spec, ringMesh, glowMesh, textures }
+        celestialVisuals.set(key, created)
+        return created
+      }
 
       function getOrCreateLabel(key: string, text: string, color: string): HTMLSpanElement {
         let el = labels.get(key)
@@ -271,6 +463,8 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
         }[] = []
 
         if (inGalactic && camState.anchor.kind === 'galactic') {
+          starLight.intensity = 0
+          ambientLight.intensity = 0.05
           const camPos = camState.anchor.position
           const activeIds = new Set<string>()
           const showAllLabels = camState.overlays.labels && systems.length <= 36
@@ -353,10 +547,26 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
 
           const posByLocalId = new Map<string, Vec3>()
           const activeObjKeys = new Set<string>()
+          let primaryStarSpectral: string | null = null
           for (const obj of activeSystem.objects) {
             posByLocalId.set(obj.localId, motion.position(toLabObjectShim(obj)))
             activeObjKeys.add(objectRefKey(obj.ref))
+            if (obj.localId === activeSystem.primaryBodyId || obj.kind === 'star') {
+              primaryStarSpectral = obj.art?.spectralClass ?? primaryStarSpectral
+            }
           }
+
+          // Position real star PointLight in floating-origin scene space (clamped safely for deep-zoom float32 precision)
+          const starPosKm = activeSystem.primaryBodyId
+            ? (posByLocalId.get(activeSystem.primaryBodyId) ?? ZERO_VEC3)
+            : ZERO_VEC3
+          const lightScene = computeStarLightScenePosition(starPosKm, originKm, unitsPerKm, 10_000)
+          const tint = starLightTintRgb(primaryStarSpectral)
+          starLight.position.set(lightScene.x, lightScene.y, lightScene.z)
+          starLight.diffuse.set(tint[0] / 255, tint[1] / 255, tint[2] / 255)
+          starLight.specular.set(tint[0] / 255, tint[1] / 255, tint[2] / 255)
+          starLight.intensity = 1.42
+          ambientLight.intensity = 0.085
 
           const selectedLocalId =
             selectedRef && 'systemId' in selectedRef && selectedRef.systemId === activeSystem.systemId
@@ -390,24 +600,39 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
 
             let mesh = objectMeshes.get(key)
             const colorHex = mapObjectColor(obj)
+            const isCelestial =
+              obj.kind === 'star' || obj.kind === 'planet' || obj.kind === 'moon' || obj.kind === 'small-body'
             if (!mesh) {
-              mesh =
-                obj.kind === 'spacecraft'
-                  ? MeshBuilder.CreateCylinder(
-                      key,
-                      { diameterTop: 0, diameterBottom: SHIP_HULL_WIDTH, height: SHIP_HULL_HEIGHT, tessellation: 4 },
-                      scene,
-                    )
-                  : obj.kind === 'station'
-                    ? MeshBuilder.CreateBox(key, { size: 1.0 }, scene)
-                    : MeshBuilder.CreateSphere(
-                        key,
-                        { diameter: obj.kind === 'star' ? 1.8 : 1.2, segments: 14 },
-                        scene,
-                      )
+              if (obj.kind === 'spacecraft') {
+                mesh = MeshBuilder.CreateCylinder(
+                  key,
+                  { diameterTop: 0, diameterBottom: SHIP_HULL_WIDTH, height: SHIP_HULL_HEIGHT, tessellation: 6 },
+                  scene,
+                )
+              } else if (obj.kind === 'station') {
+                mesh = MeshBuilder.CreateBox(key, { size: 1.0 }, scene)
+              } else {
+                mesh = MeshBuilder.CreateSphere(
+                  key,
+                  { diameter: obj.kind === 'star' ? 1.8 : 1.2, segments: 32 },
+                  scene,
+                )
+                // Align Babylon's Y-up sphere pole to Quasar's Z-up north pole
+                mesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2))
+                mesh.rotationQuaternion = Quaternion.Identity()
+              }
+
               const mat = new StandardMaterial(`${key}-mat`, scene)
-              mat.emissiveColor = Color3.FromHexString(colorHex)
-              mat.disableLighting = true
+              const baseCol = Color3.FromHexString(colorHex)
+              if (obj.kind === 'spacecraft' || obj.kind === 'station') {
+                mat.disableLighting = false
+                mat.diffuseColor = baseCol.scale(0.85)
+                mat.emissiveColor = baseCol.scale(0.52)
+                mat.specularColor = new Color3(0.28, 0.34, 0.42)
+              } else {
+                mat.emissiveColor = baseCol
+                mat.disableLighting = true
+              }
               mesh.material = mat
               mesh.isPickable = false
               objectMeshes.set(key, mesh)
@@ -433,8 +658,37 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               }
             }
 
+            let visual = celestialVisuals.get(key) ?? null
+            if (isCelestial && mesh.material instanceof StandardMaterial) {
+              const artInput: PlanetArtInput = obj.art ?? {
+                id: obj.localId,
+                name: obj.name,
+                kind: obj.kind,
+                systemId: activeSystem.systemId,
+                radiusKm: obj.radiusKm,
+              }
+              visual = applyCelestialMaterialAndExtras(key, mesh, mesh.material, artInput)
+            }
+
             mesh.setEnabled(true)
             mesh.position.set(f32.x, f32.y, f32.z)
+
+            if (isCelestial && visual && obj.kind !== 'star' && mesh.rotationQuaternion) {
+              let spinRad: number
+              if (visual.spec.tidallyLocked) {
+                const lockTarget = obj.parentId ? (posByLocalId.get(obj.parentId) ?? starPosKm) : starPosKm
+                spinRad = Math.atan2(lockTarget.y - posKm.y, lockTarget.x - posKm.x)
+              } else {
+                spinRad = computePlanetSpinRadians(
+                  activeSystem.elapsedTicks,
+                  visual.spec.rotationPeriodHours,
+                  visual.spec.seed,
+                )
+              }
+              Quaternion.RotationAxisToRef(X_AXIS, visual.spec.obliquityRad, qTiltTmp)
+              Quaternion.RotationAxisToRef(Z_AXIS, spinRad, qSpinTmp)
+              qTiltTmp.multiplyToRef(qSpinTmp, mesh.rotationQuaternion)
+            }
 
             if (obj.kind === 'spacecraft') {
               const extra = shipExtras.get(key)
@@ -455,12 +709,21 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
             // True-scale sphere when zoomed into planetary vicinity; readable constant-pixel symbol otherwise.
             const dist = Math.max(0.1, Vector3.Distance(camera.position, mesh.position))
             const iconScale = Math.max(0.05, (dist / 80) * (600 / height))
+            let uniformScale = iconScale
             if (lod.renderTrueScale && obj.kind !== 'spacecraft' && obj.kind !== 'station' && obj.radiusKm > 0) {
               const baseDiameter = obj.kind === 'star' ? 1.8 : 1.2
               const trueDiameterScene = Math.min(SCENE_CAMERA_MAX_Z * 0.4, obj.radiusKm * 2 * unitsPerKm)
-              mesh.scaling.setAll(Math.max(iconScale, trueDiameterScene / baseDiameter))
+              uniformScale = Math.max(iconScale, trueDiameterScene / baseDiameter)
+            }
+            if (visual && visual.spec.archetype === 'irregular-body') {
+              const [l1, l2] = visual.spec.irregularLobes
+              mesh.scaling.set(
+                uniformScale * (1 + l1 * 1.1),
+                uniformScale * (1 - l2 * 0.9),
+                uniformScale * (1 - l1 * 0.7),
+              )
             } else {
-              mesh.scaling.setAll(iconScale)
+              mesh.scaling.setAll(uniformScale)
             }
 
             const isSelected = key === selectedKey
@@ -505,6 +768,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
 
           for (const [key, mesh] of objectMeshes) {
             if (!activeObjKeys.has(key)) {
+              disposeCelestialVisual(key)
               mesh.material?.dispose()
               mesh.dispose()
               objectMeshes.delete(key)
