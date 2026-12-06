@@ -1,5 +1,9 @@
 # Approved frontend architecture
 
+## Unified interface implementation — 5 December 2026
+
+React shell (`src/Quasar.Client/src/shell/`), contextual workspaces and Engineering consolidate the original labs. `map-multiscale/` provides shared camera/selection, floating-origin float64 coordinates, 2^k scale bands, galactic/system hysteresis, adaptive scales, spatial-grid clustering and shared picking. PixiJS and Babylon.js render server-authoritative data; planetArtModel/planetArtCanvas share spherical art across inspector and maps with star lighting and simulation-synchronized spin. Legacy renderer details below remain historical or compatible implementation context; the unified contract and DEVLOG describe later architecture. Physical phone acceptance is separate.
+
 Both maps display server-sampled course previews and committed trajectories,
 including planned departure and arrival markers. React owns route selection and
 confirmation. See [course plotting](COURSE_PLOTTING.md) for the interaction and
