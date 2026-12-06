@@ -1,9 +1,10 @@
 # Seeded Galaxy Lab workspace (Phase J2)
 
+**Historical compatibility workspace:** Phase J2 predates the unified game shell. For current gameplay, enter Main Menu (`/`), select a seeded campaign and use Campaign Map, Details, Engineering, Events or Developer Tools. The current shared 2D/3D map supports galaxy/system transitions, compact navigator, planetary inspections and seeded spacecraft operations with a host-owned clock. The original `/galaxy-lab/` route remains compatible; the controls below describe that earlier workspace, not the unified interface. See [README](../README.md) and PRs #110–#116. Physical device acceptance remains open.
+
 Issue [#84](https://github.com/Docbuchanan84/Quasar/issues/84) adds the
 `/galaxy-lab/` browser entry (`src/Quasar.Client/galaxy-lab/index.html` and
-`src/Quasar.Client/src/galaxy-lab/`) alongside the existing System Lab (`/`)
-and Torch Designer (`/torch-designer/`).
+`src/Quasar.Client/src/galaxy-lab/`) alongside the then-current System Lab and Torch Designer (`/torch-designer/`).
 
 ## Capabilities
 

@@ -1,5 +1,7 @@
 # Course plotting and map integration
 
+**Current scope (5 December 2026):** Course plotting, availability, forecasts, finite burns, solar sail trims and flight paths now also operate in seeded active systems through the unified Campaign Map and spacecraft inspector (PR #112). Local primary stars govern sunlight, not hardcoded Sol. Legacy API details below retain their original scope. See [scoped universe API](SCOPED_UNIVERSE_API.md) for seeded routes. Gate travel remains outside the implemented planner.
+
 Select a spacecraft and open **Plot Course** while simulation time is stopped.
 Choose an arrival condition supported by the installed propulsion. The destination
 picker fills with places for which the planner has verified a route from the ship's

@@ -1,11 +1,17 @@
-# System Lab campaign lifecycle
+# Campaign lifecycle — unified game and legacy Sol
+
+## Current unified workflow (5 December 2026)
+
+Main Menu at `/` provides active-first Continue, campaign creation and Load Campaign across legacy Sol and Seeded Universe. In an active campaign, **Save Checkpoint** records a named checkpoint; **Save As New** forks the current state into a separate stored campaign. Main Menu → Load Campaign → **Saves (N)** exposes named and recovery checkpoints. Return-to-Menu offers a pause/leave-running choice. Confirm the intended campaign before replacing active state.
+
+Both families use SQLite but retain separate storage formats and restoration paths; seeded format 1001 does not migrate legacy v1–v14. Seeded host recovery is isolated from legacy Sol startup. See [seeded persistence](SEEDED_PERSISTENCE.md), [scoped API](SCOPED_UNIVERSE_API.md), and PRs #102, #109, #112, #114. The older workflow and HTTP contract below are retained for legacy compatibility; they are not current unified shell labels.
 
 [Issue #12](https://github.com/Docbuchanan84/Quasar/issues/12) integrates the
 [checkpoint contract](SIMULATION_STATE.md) and [SQLite store](SQLITE_PERSISTENCE.md)
 with the ASP.NET host. [Issue #13](https://github.com/Docbuchanan84/Quasar/issues/13)
 adds the player-facing controls.
 
-## Player workflow
+## Historical legacy System Lab player workflow
 
 - Select **New Game**, enter a campaign name, and create the campaign. The
   [Solar System starter](SOLAR_SYSTEM.md) appears paused after the host commits

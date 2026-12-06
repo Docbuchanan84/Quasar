@@ -3,12 +3,27 @@
 [![Verify](https://github.com/Docbuchanan84/Quasar/actions/workflows/verify.yml/badge.svg)](https://github.com/Docbuchanan84/Quasar/actions/workflows/verify.yml) · MIT
 
 Quasar is a simulation-first 4X and grand strategy project inspired by Aurora C#.
-The playable System Lab includes a Solar System campaign, automatic course
-planning, 2D and 3D maps, planetary workspaces, and campaign save and recovery
-controls. See the
-[development log](docs/DEVLOG.md) for release history.
+The current repository provides a seeded universe and unified game interface. See the [development log](docs/DEVLOG.md) for dated release history.
 
-## Play the System Lab
+## Current repository baseline — 5 December 2026
+
+Implementation through [PR #116](https://github.com/Docbuchanan84/Quasar/pull/116) (`f6407018`), 19:01 CST. This describes code merged into main, not a verified private hosted revision. Physical iPhone 17 Pro acceptance of the unified shell remains open.
+
+- **Universe Generation 0.1:** deterministic, version-pinned 3D sectors within a configurable local 100-light-year radius, authored Sol, bounded main-sequence stars, generated planets/moons/belts, canonical physical catalogues, scoped civilization knowledge and developer omniscience. Dormant catalogues materialize on demand; inspection and physical activation are separate.
+- **Unified Game Interface 0.1:** Main Menu, map, Details, Engineering, Events and separate Developer Tools; shared PixiJS/Babylon.js multiscale camera, double-precision floating origin, adaptive parsec-to-meter scale, compact searchable/sortable navigator and universal inspector. Legacy entry points remain compatible.
+- **Spacecraft:** seeded campaigns start with Pathfinder in Sol; course plotting, finite burns, forecasts, solar sail trim and local-star illumination, manual burns and refits across active systems. Developer Tools spawns Pathfinder, Sundiver or Surveyor in any system, activating the context on demand. Host-owned Once, Continuous and Real-Time share the authoritative clock.
+- **Planets:** generated cubed-sphere environment backbones and canonical bounded geography tiles; continuous high-zoom terrain, hydrology, geology, resources and atmosphere. Data-driven 2D portraits and 3D spherical textures, stellar lighting, axial rotation, tidal locking, rings, volcanic emissive features and dynamic day/night. Rendering approximations are not canonical geography.
+- **Campaigns:** Save Checkpoint, Save As New (separate campaign), Main Menu Load Campaign with checkpoint/recovery selection. Seeded sparse SQLite storage format 1001 is separate from legacy Sol v1–v14; no live migration implied.
+- **Engineering:** embedded Fusion Torch Designer; persistent general component and ship design libraries remain future work.
+
+**Not implemented:** active interstellar/gate transit and transfer, multi-century interstellar rebasing, full civilization/economy/industry/logistics, personnel and military organizations/combat. The owner’s latest gate concept (1 December) is manufactured point-to-point links with capability-dependent range, replacing independent FTL; mechanics remain open. The owner also wants deep layered officer/enlisted personnel simulation across domains. Neither design discussion authorizes implementation.
+
+**Verification:** [Phase K](docs/UNIVERSE_GENERATION_0_1_VERIFICATION.md) generated 10,000 systems (69,819 bodies, 12,254 aggregate belts) in 1.348 s. Dormant manifests were ~800 B; 100 active systems/2,000 ships advanced 30 days in 0.103 ms in a bounded scheduler control, not a full workload benchmark. Unified interface milestone recorded 449 .NET and 45 client tests plus lint/format/build. Later changes have targeted regressions; no fresh verification or deployment claim is made here.
+
+## Play the unified game
+
+Open Main Menu at `/` and create or continue a campaign. Choose a seeded universe for procedural exploration or legacy Sol for compatibility. In Campaign Map, select a system or body using the map or navigator; tap/click to focus and long-press/double-click for Details. Engineering contains the Fusion Torch Designer; Events shows campaign history; `/tools` contains developer controls. The older System Lab instructions below describe the compatible single-system workflow, and some labels differ in the unified shell.
+
 
 New campaigns start with the Sun, eight planets, selected moons and small bodies,
 two fictional Earth stations, and Pathfinder. C# advances their 3D positions on
@@ -49,22 +64,19 @@ simulation also supports hierarchical celestial queries and moving targets.
 Use **Engine burn** on Pathfinder to command a
 prograde or retrograde burn while paused and freely coasting. Course burn
 boundaries, timed cutoff, and propellant exhaustion appear as flight notices.
-The lab is shared across browsers. The host restores SQLite checkpoints
-and exposes **New Game**, **Save Game**, **Named Save**, and **Load Game**.
-Choose **Continue** inside Load Game to recover the latest readable save.
+The lab is shared across browsers. The host restores SQLite checkpoints. Main Menu exposes Continue, New Campaign and Load Campaign; the active campaign supports Save Checkpoint and Save As New. Expand Saves to choose a checkpoint or recovery save.
 See the [campaign workflow](docs/CAMPAIGN_LIFECYCLE.md) for first run,
 confirmation, and recovery.
 
-Open **Torch Designer** from the top navigation or Pathfinder’s Propulsion
-panel to compare fusion drives in a test burn or fit a validated design to the
+Open **Fusion Torch Designer** through Engineering (or the compatible legacy designer route) to compare fusion drives in a test burn or fit a validated design to the
 campaign ship. **Debug refuel** fills the installed tank while paused and
 coasting. See the [Torch Designer guide](docs/TORCH_DESIGNER.md).
 
-Use **Launch Sundiver sail trial** in a paused Solar System campaign to add a
+Use the Developer Tools vessel spawner in a seeded campaign, or **Launch Sundiver sail trial** in a paused legacy Solar System campaign to add a
 solar sailcraft and compare sail trim with a ballistic Earth gravity assist.
 See the [Sundiver flight guide](docs/SOLAR_SAIL.md).
 
-Use **Launch Surveyor** to add a fission-electric ship and plot a multi-day
+Use the vessel spawner or legacy **Launch Surveyor** to add a fission-electric ship and plot a multi-day
 burn to Mars through the same **Plot Course** interface. See the
 [Surveyor flight guide](docs/SURVEYOR.md).
 

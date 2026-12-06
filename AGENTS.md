@@ -3,10 +3,10 @@
 ## Mission and implementation baseline
 
 - **Quasar** is an original, simulation-first, browser-based 4X/grand strategy game inspired by Aurora 4X. The player manages a civilization across space, planets, economics, logistics, engineering, military operations, politics, and characters. The goal is inspectable state, meaningful controls at different levels of detail, persistent history, and flexible time advancement.
-- The current foundation (Task 001, 8 November 2026) consists of a C#/.NET 10 simulation library, ASP.NET Core host, React + TypeScript + Vite browser client, xUnit tests project, Git repository, and local development scripts. This is a **historical baseline**; inspect code and history for current status. No game mechanics were implemented in Task 001.
+- **Current baseline (5 December 2026, PR #116):** C#/.NET 10 simulation, ASP.NET Core host, React/TypeScript/Vite client, shared PixiJS/Babylon.js multiscale maps, deterministic seeded universe, sparse SQLite campaign persistence, canonical planetary geography, multi-system spacecraft operations and unified game shell. See `README.md`, `docs/PROJECT_PLAN.md`, `docs/DEVLOG.md`; verify actual deployed revision separately.
 - **Authority:** the C# simulation owns canonical game state; the ASP.NET host exposes operations/state; the browser visualizes state and submits commands. Simulations must remain usable headlessly without a running browser.
 - **Approved frontend (8 November 2026):** React for controls/data screens, Babylon.js for 3D views/globes, and PixiJS for 2D maps, operational views, and plans. Retain TypeScript/Vite. The C# simulation remains authoritative; 2D/3D views describe the same world. See `docs/FRONTEND_ARCHITECTURE.md` for boundaries, packages, and validation.
-- PostgreSQL, WebSockets, Docker workflows, and variable-fidelity implementation techniques remain **candidates**. MapLibre GL JS is **deferred**, outside the approved initial frontend stack. Private Tailscale Serve access is approved and deployed for the skeleton; further dependencies still need a concrete task and appropriate review.
+- PostgreSQL, WebSockets, Docker workflows, and variable-fidelity implementation techniques remain **candidates**. MapLibre GL JS is **deferred**, outside the approved initial frontend stack. Private Tailscale Serve access is approved and was deployed for earlier playable releases; further dependencies still need a concrete task and appropriate review.
 - **Spatial direction:** true 3D galactic space and continuous planetary coordinates are stated project directions. Symbolic/technical maps and data-driven presentation are preferences for rendering and interaction; they do **not** imply a two-dimensional simulation world.
 - Use **Quasar** consistently; **Qasar** is an obsolete spelling.
 
@@ -24,8 +24,7 @@
   its limits, and its consequences for connected equipment and game behavior.
 - **One engineering truth:** authoritative C# calculations govern validity,
   performance and simulated outcomes. The frontend does not invent physics.
-- **Scope guard:** this principle is approved but the reusable designer is not
-  implemented. Do not assume approved component schema, physics equations,
+- **Scope guard:** this principle is approved; the Fusion Torch Designer is the first implemented slice, but the reusable cross-domain designer and persistent libraries are not implemented. Do not assume approved component schema, physics equations,
   technical rendering architecture or specific sprint. See
   [parametric engineering design](docs/PARAMETRIC_ENGINEERING_DESIGN.md).
 
@@ -36,7 +35,7 @@
 - Budget mobile GPU, memory, battery/heat, and bandwidth. Load/render needed views and stop unnecessary work while hidden. Treat backgrounding, screen lock, network changes, and reconnect as normal. The backend remains authoritative; do not silently replay uncertain orders or advance canonical time in a browser tab.
 - Validate on the actual iPhone 17 Pro as well as desktop; responsive emulation is not proof of mobile rendering or lifecycle reliability. Safari is the recommended initial browser baseline, not a confirmed installed version. Do not claim measured capacity or phone readiness without device checks.
 - **Task 002 owner check (8 November 2026):** the owner accepted the initial look/interaction and supplied actual phone portrait screenshots of the working 2D map, selection/movement, and stopped/processing Continuous controls. Basic 2D phone use is confirmed. Exact iOS/browser versions, physical-phone 3D, full gesture/lifecycle/cellular coverage, and measured capacity remain open. See `docs/MOBILE_AND_REMOTE_ACCESS.md`; keep private screenshot originals out of Git.
-- **Approved remote skeleton (8 November 2026):** private Tailscale HTTPS proxies to the published ASP.NET/client host on loopback 5080. The owner's connection address is in the ignored `docs/LOCAL_PROJECT_CONTEXT.md`, not the public repository. The owner confirmed iPhone access. Preserve other Serve routes. Unattended startup remains unresolved; see `docs/HOSTING.md`.
+- **Approved private hosting (8 November 2026):** private Tailscale HTTPS proxies to the published ASP.NET/client host on loopback 5080. The owner's connection address is in the ignored `docs/LOCAL_PROJECT_CONTEXT.md`, not the public repository. The owner confirmed iPhone access. Preserve other Serve routes. Unattended startup remains unresolved; see `docs/HOSTING.md`.
 
 ## Project knowledge and shared tracking
 

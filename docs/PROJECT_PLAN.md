@@ -1,35 +1,23 @@
 # Quasar implementation plan
 
-## Current milestone
+## Current repository baseline — 5 December 2026
 
-The playable System Lab brings together the Solar System starter campaign,
-automatic course planning, interactive maps, and persistent campaigns. The
-[development log](DEVLOG.md) records when features landed and were deployed.
+Implementation through [PR #116](https://github.com/Docbuchanan84/Quasar/pull/116) (`f6407018`), 19:01 CST. This describes code merged into main, not a verified private hosted revision. Physical iPhone 17 Pro acceptance of the unified shell remains open.
 
-| Delivered | Scope |
-| --- | --- |
-| System Lab | Solar System starter, Pathfinder, inspectable XYZ, shared 2D/3D selection, and event history |
-| Clock | Real time and nine fixed intervals, host-owned Once/Continuous, Stop, exact arrival pauses, non-pausing flight notices, and smooth map motion during Continuous play |
-| Arrival alerts | Per-device iPhone Home Screen Web Push opt-in for new arrivals that pause the clock |
-| Celestial mechanics | Analytical hierarchical position and velocity queries and sphere-of-influence data |
-| [Planetary geography](PLANETS.md) | Continuous coordinates, data-backed procedural Sol terrain, fictional test world, shared geography rendering and inspection, terrain-aware Earth and Mars fixtures, and v14 checkpoints |
-| Spacecraft movement | Lambert transfers, analytical coasting, impulses, and headless event execution |
-| Navigation | Collapsible system object tree, gesture-safe selection, pan/orbit/zoom, Reset View, and Focus Selected in both maps |
-| Course plotting | All modeled destinations, automatic gravity transitions, finite burns, approach/orbit arrival, linked time/reserve controls and locks, shared map preview, and revision-bound commit |
-| Destination orders | Shared route comparison and confirmation, with engine-specific rocket approaches or sail flybys |
-| Propulsion 1/4 | Single engine and tank, starting exploration torch, read-only Pathfinder performance, and compatible v3 checkpoints |
-| Propulsion 2/4 | Finite burns, fuel depletion notices, and active-burn v4 checkpoints |
-| Engineering prototype | [Fusion Torch Designer](TORCH_DESIGNER.md), comparative test burns, and compatible Pathfinder campaign refits |
-| Propulsion trial | [Sundiver solar sail](SOLAR_SAIL.md), timed trim and coast comparisons, ballistic Earth flyby, and v8 checkpoints |
-| Propulsion trial | [Surveyor fission-electric](SURVEYOR.md), shared course planning and multi-day finite burns, and v10 checkpoints |
-| Testing controls | Debug refill of the selected ship’s installed propellant tank |
-| Navigation 1/2 | Orbital target states, automatic coast primary changes, and checkpoint v5 |
-| Campaigns | SQLite checkpoints, autosave, startup restore, and player-facing New Game, Save Game, Named Save, and Load Game |
+- **Universe Generation 0.1:** deterministic, version-pinned 3D sectors within a configurable local 100-light-year radius, authored Sol, bounded main-sequence stars, generated planets/moons/belts, canonical physical catalogues, scoped civilization knowledge and developer omniscience. Dormant catalogues materialize on demand; inspection and physical activation are separate.
+- **Unified Game Interface 0.1:** Main Menu, map, Details, Engineering, Events and separate Developer Tools; shared PixiJS/Babylon.js multiscale camera, double-precision floating origin, adaptive parsec-to-meter scale, compact searchable/sortable navigator and universal inspector. Legacy entry points remain compatible.
+- **Spacecraft:** seeded campaigns start with Pathfinder in Sol; course plotting, finite burns, forecasts, solar sail trim and local-star illumination, manual burns and refits across active systems. Developer Tools spawns Pathfinder, Sundiver or Surveyor in any system, activating the context on demand. Host-owned Once, Continuous and Real-Time share the authoritative clock.
+- **Planets:** generated cubed-sphere environment backbones and canonical bounded geography tiles; continuous high-zoom terrain, hydrology, geology, resources and atmosphere. Data-driven 2D portraits and 3D spherical textures, stellar lighting, axial rotation, tidal locking, rings, volcanic emissive features and dynamic day/night. Rendering approximations are not canonical geography.
+- **Campaigns:** Save Checkpoint, Save As New (separate campaign), Main Menu Load Campaign with checkpoint/recovery selection. Seeded sparse SQLite storage format 1001 is separate from legacy Sol v1–v14; no live migration implied.
+- **Engineering:** embedded Fusion Torch Designer; persistent general component and ship design libraries remain future work.
 
-The [System Lab guide](SYSTEM_LAB.md), [integration record](AGENT_INTEGRATION.md),
-and [development log](DEVLOG.md) document contracts, source branches, and test
-evidence. The original lab's physical-phone portrait 2D acceptance remains
-recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
+**Not implemented:** active interstellar/gate transit and transfer, multi-century interstellar rebasing, full civilization/economy/industry/logistics, personnel and military organizations/combat. The owner’s latest gate concept (1 December) is manufactured point-to-point links with capability-dependent range, replacing independent FTL; mechanics remain open. The owner also wants deep layered officer/enlisted personnel simulation across domains. Neither design discussion authorizes implementation.
+
+**Verification:** [Phase K](UNIVERSE_GENERATION_0_1_VERIFICATION.md) generated 10,000 systems (69,819 bodies, 12,254 aggregate belts) in 1.348 s. Dormant manifests were ~800 B; 100 active systems/2,000 ships advanced 30 days in 0.103 ms in a bounded scheduler control, not a full workload benchmark. Unified interface milestone recorded 449 .NET and 45 client tests plus lint/format/build. Later changes have targeted regressions; no fresh verification or deployment claim is made here.
+
+## Earlier delivered single-system foundation
+
+The legacy Sol lab remains supported, including flight orders, arrival notifications, planetary fixtures and recoverable checkpoints. See [System Lab](SYSTEM_LAB.md), [campaign lifecycle](CAMPAIGN_LIFECYCLE.md), and [development log](DEVLOG.md).
 
 ## Unified Game Interface 0.1
 
@@ -64,8 +52,7 @@ sparse seeded persistence/rollback, scoped visibility-aware API, Galaxy Lab
 implemented and verified in separate pull requests. See the
 [verification report](UNIVERSE_GENERATION_0_1_VERIFICATION.md) and
 [issue #69](https://github.com/Docbuchanan84/Quasar/issues/69). Physical
-iPhone 17 Pro Safari validation on `/galaxy-lab/` remains an explicit owner
-device check, and live campaign migrations or hosted deployments require
+iPhone 17 Pro Safari validation of the unified interface (including the compatible `/galaxy-lab/` route where relevant) remains an explicit owner device check, and live campaign migrations or hosted deployments require
 separate owner authorization.
 
 ## Solar System starter
@@ -82,7 +69,7 @@ explicit coverage for both system and planetary maps, fixture placement and
 movement, save/load, reconnect, landscape, and cellular access. Record the iOS
 and browser versions alongside device evidence.
 
-## Persistence sequence
+## Historical persistence sequence (legacy Sol)
 
 - [Issue #10](https://github.com/Docbuchanan84/Quasar/issues/10) implements the
   version 1 headless simulation checkpoint contract and detached restore.

@@ -1,5 +1,13 @@
 # Quasar decision record
 
+## Current implementation reconciliation — 2026-12-05 (PRs #111–#116)
+
+These later merged changes extend the original approved interface contract: seeded multi-system spacecraft operations and host-owned clock (#112), compact navigator and smooth high-zoom terrain (#113), Save As New and loadable checkpoints (#114), procedural planet art (#115), and shared 2D/3D primary-star lighting, spin and textures (#116). Implementation is observed in main; this record does not independently assert owner approval of every detail or hosted deployment. See [README](../README.md) and [development log](DEVLOG.md).
+
+## Owner design direction — manufactured gates and personnel (2026-12-01)
+
+**Status: design direction, not implemented; details open.** No independent shipboard FTL; manufactured gates connect points in true 3D space within capability-dependent range. The earlier distortion-field/optional-gate concept is superseded. Receiving infrastructure, range/capacity, transit time, energy, deployment and reliability remain open. Layered personnel simulation should make enlisted crew, officers, vehicle and formation commanders feel authentic across domains. No personnel schema or gate implementation is approved by this entry.
+
 ## Approved — Unified Game Interface 0.1 shell, multiscale map, and host adapters (2026-12-05)
 
 **Status: Approved & Implemented (pending owner device/UX acceptance).** The owner
@@ -25,9 +33,7 @@ Implemented choices:
   3D scale bands, `float64` 2D polyline clipping, `2.5×` Galactic ↔ System
   hysteresis, data-driven `primaryBodyId` LOD, and `O(N)` spatial-grid overlap
   clustering/disambiguation.
-- **Deferred (unchanged):** Seeded multi-system flight orders, seeded host
-  Continuous clock, persistent ship/component design libraries, and live hosted
-  deployment remain outside this approval until separately authorized.
+- **Scope at approval:** Seeded flight orders and Continuous clock were originally deferred by this contract but subsequently implemented in PR #112. Persistent ship/component design libraries remain open. Hosted deployment requires separate evidence/authorization.
 
 ## Approved — Universe Generation 0.1 Phase D review gate and Phases E–K authorization (2026-12-04)
 
