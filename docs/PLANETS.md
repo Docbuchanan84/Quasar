@@ -1,9 +1,12 @@
 # Planetary workspace
 
+## Current planetary implementation (5 December 2026)
+
+Generated planets use a canonical cubed-sphere backbone with continuous relief, drainage/hydrology, geology, resources, atmosphere and bounded local geography queries. PR #113 smooths high-zoom relief across cell boundaries. Shared data-driven planet art (PRs #115–#116) produces consistent 2D portraits/map sprites and 3D spherical textures, with star-driven day/night, spin, tidal locking, atmosphere, rings and volcanic features. Art is a visual approximation; canonical geography and survey provenance govern gameplay. See [planetary backbones](PLANETARY_BACKBONES.md), [local geography](PLANETARY_LOCAL_GEOGRAPHY.md), and [scoped universe API](SCOPED_UNIVERSE_API.md). The Sol-specific sections below document the compatible authored implementation; do not infer generated surface fixture gameplay from inspection support.
+
 ## Planets 0.2 geography
 
-Open a planet from its System Lab inspector to inspect geography. All eight
-Sol planets have an inspection workspace. Earth and Mars also support fixtures.
+Select a planet in Campaign Map and open Details through the universal inspector or navigator. Authored Sol and generated worlds have contextual geography workspaces, subject to observer knowledge. Earth and Mars also support legacy fixtures.
 The **Geography test world** link opens a fictional rocky body with an ocean,
 an inland lake, a river, and modeled geology.
 
