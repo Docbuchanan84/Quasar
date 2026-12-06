@@ -6,6 +6,7 @@ import { Scene } from '@babylonjs/core/scene.js'
 import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera.js'
 import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector.js'
 import { MeshBuilder } from '@babylonjs/core/Meshes/meshBuilder.js'
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer.js'
 import '@babylonjs/core/Culling/ray.js'
 import { Container, Graphics } from 'pixi.js'
 
@@ -66,6 +67,7 @@ import {
   starLightTintRgb,
 } from '../src/planets/planetArtModel.ts'
 import { sampleVisibleBeltRocks } from '../src/map-multiscale/beltField.ts'
+import { sampleOrbitAdaptiveKm } from '../src/map-multiscale/mapDataTypes.ts'
 import { referenceImageryCellColor } from '../src/planets/terrainTiles.ts'
 
 test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
@@ -841,4 +843,79 @@ test('procedural planet art derives deterministic Sol presets and data-driven ge
   assert.ok(oceanRgb[2] > oceanRgb[0], 'Ocean cell should be blue-dominant')
   assert.ok(landRgb[1] > landRgb[2], 'Temperate land cell should be green-dominant')
   assert.ok(iceRgb[0] > 180 && iceRgb[2] > 190, 'Polar cap cell should be bright icy white')
+})
+
+test('3D globe UV orientation puts North Pole at +Z (v=0 for invertY=false) and adaptive orbit arc passes dead-center through Earth', () => {
+  const engine = new NullEngine()
+  const scene = new Scene(engine)
+  scene.useRightHandedSystem = true
+  const sphere = MeshBuilder.CreateSphere('globe-check', { diameter: 2, segments: 8 }, scene)
+  sphere.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2).multiply(Matrix.RotationZ(Math.PI)))
+  const pos = sphere.getVerticesData(VertexBuffer.PositionKind)
+  const uv = sphere.getVerticesData(VertexBuffer.UVKind)
+  let checkedNorth = false
+  let checkedSouth = false
+  let checkedPrime = false
+  let checkedEast = false
+  for (let i = 0; i < pos.length / 3; i++) {
+    const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]
+    const u = uv[i * 2], v = uv[i * 2 + 1]
+    if (z > 0.99) {
+      assert.ok(Math.abs(v - 0) < 1e-6, `North pole (+Z) must have v=0 for invertY=false, got ${v}`)
+      checkedNorth = true
+    } else if (z < -0.99) {
+      assert.ok(Math.abs(v - 1) < 1e-6, `South pole (-Z) must have v=1 for invertY=false, got ${v}`)
+      checkedSouth = true
+    } else if (Math.abs(z) < 0.01 && x > 0.99) {
+      assert.ok(Math.abs(u - 0.5) < 0.02, `0° Prime Meridian (+X) must map to u=0.5, got ${u}`)
+      checkedPrime = true
+    } else if (Math.abs(z) < 0.01 && y > 0.99) {
+      // +Y is +90°E -> u = 0.75 (unmirrored East longitude)
+      assert.ok(Math.abs(u - 0.75) < 0.02, `+90°E (+Y) must map to u=0.75, got ${u}`)
+      checkedEast = true
+    }
+  }
+  assert.ok(checkedNorth && checkedSouth && checkedPrime && checkedEast)
+  scene.dispose()
+  engine.dispose()
+
+  // Earth's real Horizons orbit sampled at Earth-Moon zoom (500 km/px) must pass within < 1 km of Earth
+  const earthOrbit = {
+    semiMajorAxisKm: 1.497282733911069e8,
+    eccentricity: 0.01712334069341918,
+    inclinationRadians: (3.158383402171255e-3 * Math.PI) / 180,
+    longitudeOfAscendingNodeRadians: (169.6901395169623 * Math.PI) / 180,
+    argumentOfPeriapsisRadians: (291.0006461241026 * Math.PI) / 180,
+  }
+  // Exact point on Earth's orbit at E = 1.2345 rad
+  const E = 1.2345
+  const bScale = Math.sqrt(1 - earthOrbit.eccentricity ** 2)
+  const ox = earthOrbit.semiMajorAxisKm * (Math.cos(E) - earthOrbit.eccentricity)
+  const oy = earthOrbit.semiMajorAxisKm * bScale * Math.sin(E)
+  const cN = Math.cos(earthOrbit.longitudeOfAscendingNodeRadians), sN = Math.sin(earthOrbit.longitudeOfAscendingNodeRadians)
+  const cP = Math.cos(earthOrbit.argumentOfPeriapsisRadians), sP = Math.sin(earthOrbit.argumentOfPeriapsisRadians)
+  const cI = Math.cos(earthOrbit.inclinationRadians), sI = Math.sin(earthOrbit.inclinationRadians)
+  const u = ox * cP - oy * sP
+  const v = ox * sP + oy * cP
+  const earthPos = { x: u * cN - v * cI * sN, y: u * sN + v * cI * cN, z: v * sI }
+
+  const arc = sampleOrbitAdaptiveKm(earthOrbit, { x: 0, y: 0, z: 0 }, earthPos, 600_000, 500, true)
+  assert.equal(arc.mode, 'arc')
+  assert.equal(arc.visible, true)
+  assert.ok(arc.points.length >= 160)
+  // Minimum point-to-segment distance from earthPos to sampled polyline must be < 1 km (old 128-seg sagitta was 45,060 km!)
+  let minDistKm = Infinity
+  for (let i = 0; i < arc.points.length - 1; i++) {
+    const a = arc.points[i], b = arc.points[i + 1]
+    const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z
+    const lenSq = abx * abx + aby * aby + abz * abz
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, ((earthPos.x - a.x) * abx + (earthPos.y - a.y) * aby + (earthPos.z - a.z) * abz) / lenSq)) : 0
+    const dist = Math.hypot(earthPos.x - (a.x + abx * t), earthPos.y - (a.y + aby * t), earthPos.z - (a.z + abz * t))
+    if (dist < minDistKm) minDistKm = dist
+  }
+  assert.ok(minDistKm < 1.0, `Expected < 1 km orbit-line error at Earth-Moon zoom, got ${minDistKm.toFixed(2)} km`)
+
+  // Far-away focus cleanly culls the arc
+  const culled = sampleOrbitAdaptiveKm(earthOrbit, { x: 0, y: 0, z: 0 }, { x: 5 * KM_PER_AU, y: 0, z: 0 }, 600_000, 500, true)
+  assert.equal(culled.visible, false)
 })

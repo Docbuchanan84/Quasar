@@ -1,5 +1,31 @@
 # Development log
 
+## 2026-12-05 — Fix 3D globe north-up UV orientation, deep-zoom orbit-line alignment, and seeded station icons
+
+- **3D globe & 2D North-Polar orientation (`MultiscaleMap3d.tsx`, `planetArtCanvas.ts`):**
+  - Fixed inverted North/South UV orientation on 3D spheres: Babylon.js
+    `MeshBuilder.CreateSphere` assigns `v = 0` to `+Z` North Pole and `v = 1`
+    to `-Z` South Pole after `RotationX(π/2) * RotationZ(π)`, so photo and
+    procedural equirectangular textures (`diffuseTex`, `emissiveTex`, and
+    atmosphere `shellTex`) now use `invertY = false` (matching `PlanetMap3d.tsx`),
+    putting the Arctic at `+Z` North and Antarctica at `-Z` South with
+    unmirrored East/West longitudes.
+  - Corrected 2D North-Polar top-down longitude chirality (`rz = ny`) so East
+    increases counter-clockwise around the North Pole with zero horizontal
+    mirroring.
+- **Sub-pixel accurate adaptive orbit lines (`mapDataTypes.ts`, `MultiscaleMap2d.tsx`, `MultiscaleMap3d.tsx`):**
+  - Added `sampleOrbitAdaptiveKm`: scales closed-ellipse segment density
+    (`96..360`) for moderate screen radii (`< 0.25 px` chord sagitta) and
+    switches to a high-precision 160-vertex local eccentric-anomaly arc around
+    the camera focus at deep zoom, reducing Earth's 1 AU orbit-line sagitta
+    from `45,060 km` (3.5× Earth's diameter) to `< 0.2 km` (< 0.0002 px) in
+    both 2D and 3D while computing 3D arc vertices in float64 floating-origin
+    coordinates to prevent float32 drift and far-clip disappearance.
+- **Seeded station icon classification (`UnifiedGameApp.tsx`):**
+  - Preserved `kind: 'station'` when normalizing seeded Sol bodies so
+    `Earth Staryard` and `O'Neill Habitat` render as orbital stations rather
+    than irregular rocky small bodies.
+
 ## 2026-12-05 — Smooth 60 fps planetary rotation in 2D & 3D, steady rings, and Inspector rotation readout
 
 - **Smooth sub-snapshot time & motion interpolation (`mapMotion.ts`, `MultiscaleMap2d.tsx`, `MultiscaleMap3d.tsx`):**

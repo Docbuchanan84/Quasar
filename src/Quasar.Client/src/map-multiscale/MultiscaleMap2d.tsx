@@ -31,6 +31,7 @@ import { panCamera2d, zoomCameraAtPoint } from './cameraActions.ts'
 import {
   mapObjectColor,
   mapObjectPriority,
+  sampleOrbitAdaptiveKm,
   sampleOrbitKm,
   spectralColor,
   toBodyLodInput,
@@ -494,19 +495,32 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             }
           }
 
-          // Orbit guides clipped in float64 before PixiJS Graphics upload
+          // Orbit guides clipped in float64 before PixiJS Graphics upload (adaptive arc at deep zoom eliminates chord sagitta)
           if (camera.overlays.orbits) {
+            const viewRadiusKm = Math.max(1, Math.hypot(width, height) * 0.55 * kmPerPx)
             for (const obj of activeSystem.objects) {
               if (!obj.orbit) continue
               const lod = evaluateBodyLod(toBodyLodInput(obj), activeSystem.primaryBodyId, kmPerPx, selectedLocalId, trackedLocalId)
               if (!lod.orbitVisible) continue
               const parentPos = obj.parentId ? positionByLocalId.get(obj.parentId) ?? ZERO_VEC3 : ZERO_VEC3
-              const cacheKey = `${activeSystem.systemId}:${obj.localId}:${obj.orbit.semiMajorAxisKm}:${obj.orbit.eccentricity}`
-              let sampled = orbitSampleCache.get(cacheKey)
-              if (!sampled) {
-                sampled = sampleOrbitKm(obj.orbit, 160)
-                if (orbitSampleCache.size > 512) orbitSampleCache.clear()
-                orbitSampleCache.set(cacheKey, sampled)
+              const radiusPx = obj.orbit.semiMajorAxisKm / Math.max(1e-9, kmPerPx)
+              let sampled: ReturnType<typeof sampleOrbitKm>
+              if (radiusPx <= 600) {
+                const rawN = Math.ceil(Math.PI * Math.sqrt(Math.max(1, radiusPx) / 0.5))
+                const segs = Math.max(96, Math.min(360, Math.ceil(rawN / 32) * 32))
+                const cacheKey = `${activeSystem.systemId}:${obj.localId}:${obj.orbit.semiMajorAxisKm}:${obj.orbit.eccentricity}:${obj.orbit.inclinationRadians}:${segs}`
+                const cached = orbitSampleCache.get(cacheKey)
+                if (cached) {
+                  sampled = cached
+                } else {
+                  sampled = sampleOrbitKm(obj.orbit, segs)
+                  if (orbitSampleCache.size > 512) orbitSampleCache.clear()
+                  orbitSampleCache.set(cacheKey, sampled)
+                }
+              } else {
+                const adaptive = sampleOrbitAdaptiveKm(obj.orbit, parentPos, originKm, viewRadiusKm, kmPerPx, true)
+                if (!adaptive.visible || adaptive.points.length < 2) continue
+                sampled = adaptive.points
               }
               const projected: Vec2[] = sampled.map((pt) =>
                 projectRelativeKmTo2dCss(

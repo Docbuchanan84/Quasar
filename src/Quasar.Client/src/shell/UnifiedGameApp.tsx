@@ -777,7 +777,8 @@ export default function UnifiedGameApp() {
         const def = defById.get(b.localId)
         const k = b.kind.toLowerCase()
         const kind: MapSystemObject['kind'] =
-          k === 'star' || k === 'planet' || k === 'moon' ? k : 'small-body'
+          k === 'star' || k === 'planet' || k === 'moon' || k === 'station' ? k : 'small-body'
+        const isCelestial = kind === 'star' || kind === 'planet' || kind === 'moon' || kind === 'small-body'
         return {
           ref: buildRefForLocalObject(seededDefinition.systemId, b.localId, kind, b.parentId, sectorHint),
           localId: b.localId,
@@ -797,27 +798,29 @@ export default function UnifiedGameApp() {
                   argumentOfPeriapsisRadians: ((def.argumentOfPeriapsisDegrees ?? 0) * Math.PI) / 180,
                 }
               : null,
-          art: {
-            id: b.localId,
-            name: b.name,
-            kind,
-            systemId: seededDefinition.systemId,
-            environmentClass: def?.environmentClass ?? null,
-            spectralClass: kind === 'star' ? seededDefinition.spectralClass : null,
-            radiusKm: b.radiusKm,
-            massEarth: def?.massEarth ?? null,
-            equilibriumTemperatureK: def?.equilibriumTemperatureK ?? null,
-            surfaceTemperatureK: def?.estimatedSurfaceTemperatureK ?? null,
-            surfacePressurePa: def?.surfacePressurePa ?? null,
-            bondAlbedo: def?.bondAlbedo ?? null,
-            volatileFraction: def?.volatileFraction ?? null,
-            coreMassFraction: def?.coreMassFraction ?? null,
-            obliquityDegrees: def?.obliquityDegrees ?? null,
-            tidallyLocked: def?.tidallyLocked ?? null,
-            rotationPeriodHours: def?.rotationPeriodHours ?? null,
-            atmosphereCompositionSummary: def?.atmosphereCompositionSummary ?? null,
-            hasSolidSurface: def?.hasSolidSurface ?? null,
-          },
+          art: isCelestial
+            ? {
+                id: b.localId,
+                name: b.name,
+                kind,
+                systemId: seededDefinition.systemId,
+                environmentClass: def?.environmentClass ?? null,
+                spectralClass: kind === 'star' ? seededDefinition.spectralClass : null,
+                radiusKm: b.radiusKm,
+                massEarth: def?.massEarth ?? null,
+                equilibriumTemperatureK: def?.equilibriumTemperatureK ?? null,
+                surfaceTemperatureK: def?.estimatedSurfaceTemperatureK ?? null,
+                surfacePressurePa: def?.surfacePressurePa ?? null,
+                bondAlbedo: def?.bondAlbedo ?? null,
+                volatileFraction: def?.volatileFraction ?? null,
+                coreMassFraction: def?.coreMassFraction ?? null,
+                obliquityDegrees: def?.obliquityDegrees ?? null,
+                tidallyLocked: def?.tidallyLocked ?? null,
+                rotationPeriodHours: def?.rotationPeriodHours ?? null,
+                atmosphereCompositionSummary: def?.atmosphereCompositionSummary ?? null,
+                hasSolidSurface: def?.hasSolidSurface ?? null,
+              }
+            : undefined,
         }
       })
 
