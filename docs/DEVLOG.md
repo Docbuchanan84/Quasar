@@ -1,5 +1,11 @@
 # Development log
 
+## 2026-12-05 — Documentation reconciliation (source baseline PR #116)
+
+- Reconciled README, project plan, decision/source records, agent baseline and affected gameplay/API guides with the merged seeded universe and unified interface through PR #116. Original contracts and benchmark reports remain dated historical evidence.
+- Updated the shared Google Game Design Record with the current implementation, open acceptance gates, manufactured-gate and personnel design direction; marked earlier independent FTL discussion as superseded.
+- Documentation-only: no code, live campaign, hosting configuration or private endpoint changed. No new test or deployment result claimed.
+
 ## 2026-12-05 — 3D procedural equirectangular planet textures, real star lighting, and 2D/3D planetary day/night
 
 - Extended `ScopedBodyDefinitionView` (`src/Quasar.Server/UniverseSession.cs`)
