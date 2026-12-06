@@ -2,7 +2,7 @@
 
 ## Try the current slice
 
-Open **Torch Designer** from the top navigation. Start with the stock drive,
+Open **Fusion Torch Designer** from the unified **Engineering** workspace (legacy route remains compatible). Start with the stock drive,
 then try a **2 m nozzle**, **240 GW jet power**, and **800 km/s exhaust speed**.
 The draft should show **600 kN** of thrust. In **Run test burn**, stock uses
 **9 kg** and the draft uses **22.5 kg** of reaction mass in the same 30 seconds.
@@ -11,10 +11,8 @@ the limit and how to recover.
 
 **Fit to Pathfinder** installs the draft on the active ship while paused and
 coasting. It keeps the tank and fuel. The separate **Debug refuel** control
-fills the installed tank for testing. Return to **System Lab** to plot a
-course with the fitted drive. Continuous advances through burn and gravity
-notices and pauses on arrival. An opted-in iPhone can show that arrival on
-its Lock Screen.
+fills the installed tank for testing. Return to **Campaign Map** to plot a course with the fitted drive. Seeded campaigns support refits and spacecraft orders since PR #112. Continuous advances through burn and gravity
+notices and pauses on arrival. The legacy release confirmed opted-in iPhone arrival alerts; verify current unified-host behavior separately.
 
 ## Design direction
 
