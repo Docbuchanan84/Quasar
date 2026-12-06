@@ -5,7 +5,9 @@ using Quasar.Simulation;
 
 namespace Quasar.Server;
 
-public sealed record BodyPlacementView(bool Installation, bool GroundVehicle, bool AtmosphericVehicle);
+public sealed record BodyPlacementView(bool Installation, bool GroundVehicle, bool AtmosphericVehicle,
+    bool TankCompany = false, bool NavalShip = false, bool Submarine = false,
+    bool SurfaceFacility = false, bool SubterraneanFacility = false);
 
 public sealed record PlanetaryShapeView(string? DatumId, string Kind, double EquatorialRadiusKm, double PolarRadiusKm,
     double? IntermediateRadiusKm, double? ReferencePressurePa);
@@ -41,7 +43,8 @@ public sealed record PlanetaryDefinitionView(string InstanceId, string BodyId, s
         var environment = physical?.Environment;
         var derived = properties.Derived;
         return new(instanceId, body.Id, body.Name, body.Kind.ToString().ToLowerInvariant(),
-            new(ground, ground, flags.HasFlag(BodyPlacementCapabilities.Atmospheric)), shapeView, orbit,
+            new(ground, ground, flags.HasFlag(BodyPlacementCapabilities.Atmospheric),
+                ground, ground, ground, ground, ground), shapeView, orbit,
             [
                 Fact("Composition class", physical?.Classification, Humanize),
                 Fact("Reference shape", physical?.Shape, DescribeShape),

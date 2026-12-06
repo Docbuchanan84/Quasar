@@ -11,6 +11,8 @@ internal static class PlanetaryEndpoints
         app.MapGet("/api/lab/planets/{bodyId}/entities/{entityId}/state",
             (string bodyId, string entityId, long atTicks, LabSession session) =>
                 Respond(() => session.PlanetaryEntityAt(bodyId, entityId, atTicks)));
+        app.MapPost("/api/lab/planets/{bodyId}/validate", (string bodyId, PlanetaryValidateRequest request, LabSession session) =>
+            Respond(() => session.ValidatePlanetaryPlacement(bodyId, request)));
         app.MapPost("/api/lab/planets/{bodyId}/commands", (string bodyId, PlanetaryCommand command, LabSession session,
             PlanetaryGeographyWork work, CancellationToken cancellationToken) =>
             RespondAsync(() => session.ExecutePlanetaryAsync(bodyId, command, work, cancellationToken)));

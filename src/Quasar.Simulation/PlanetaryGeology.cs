@@ -38,6 +38,9 @@ public static class PlanetaryGeology
     private const string WaterIce = "water-ice";
     private const string Water = "water";
     private const string Sulfide = "sulfide-ore";
+    private const string TitaniumIlmenite = "titanium-ilmenite";
+    private const string RareEarths = "rare-earth-elements";
+    private const string Hydrocarbons = "hydrocarbons";
 
     private static readonly PlanetaryMaterial RegolithMaterial = new(Regolith, "Rock debris and regolith", PlanetaryMaterialPhase.Solid, 1_650);
     private static readonly PlanetaryMaterial BasaltMaterial = new(Basalt, "Basaltic rock", PlanetaryMaterialPhase.Solid, 2_900);
@@ -47,9 +50,12 @@ public static class PlanetaryGeology
     private static readonly PlanetaryMaterial WaterMaterial = new(Water, "Liquid water", PlanetaryMaterialPhase.Liquid, 1_000);
     private static readonly PlanetaryMaterial IronMaterial = new(IronOre, "Iron-bearing oxide minerals", PlanetaryMaterialPhase.Solid, 5_100);
     private static readonly PlanetaryMaterial SulfideMaterial = new(Sulfide, "Metal-bearing sulfide minerals", PlanetaryMaterialPhase.Solid, 4_500);
+    private static readonly PlanetaryMaterial TitaniumMaterial = new(TitaniumIlmenite, "Titanium-bearing ilmenite", PlanetaryMaterialPhase.Solid, 4_720);
+    private static readonly PlanetaryMaterial RareEarthMaterial = new(RareEarths, "Rare-earth & refractory minerals", PlanetaryMaterialPhase.Solid, 4_900);
+    private static readonly PlanetaryMaterial HydrocarbonMaterial = new(Hydrocarbons, "Hydrocarbon & organic deposits", PlanetaryMaterialPhase.Liquid, 850);
 
     public static ImmutableArray<PlanetaryMaterial> Materials { get; } =
-        [RegolithMaterial, BasaltMaterial, SedimentMaterial, SilicateMaterial, IceMaterial, WaterMaterial, IronMaterial, SulfideMaterial];
+        [RegolithMaterial, BasaltMaterial, SedimentMaterial, SilicateMaterial, IceMaterial, WaterMaterial, IronMaterial, SulfideMaterial, TitaniumMaterial, RareEarthMaterial, HydrocarbonMaterial];
 
     internal static IPlanetaryGeologyProvider Unavailable { get; } = new GeologyModelProvider(
         (_, _, _, _, _, _) => null, (_, _, _, _, _, _) => null, 0, IronOre, isSyntheticModel: false);

@@ -5,6 +5,7 @@ import type { TerrainLayer, TerrainStyle } from './terrainTiles'
 
 const layers: { id: TerrainLayer; label: string }[] = [
   { id: 'imagery', label: 'Reference map' },
+  { id: 'biomes', label: 'Biomes' },
   { id: 'elevation', label: 'Elevation colors' },
   { id: 'relief', label: 'Shaded relief' },
   { id: 'water', label: 'Water and ice' },
@@ -117,7 +118,7 @@ export function GeographyPointDetails({ point, pressureReference }: {
   point: GeographyPoint
   pressureReference: boolean
 }) {
-  const { atmosphere, geology, water } = point
+  const { atmosphere, biome, geology, water } = point
   return (
     <div className="geography-point" data-testid="geography-point">
       <p data-testid="geography-coordinates">{formatCoordinate(point)}</p>
@@ -147,6 +148,12 @@ export function GeographyPointDetails({ point, pressureReference }: {
       {!pressureReference && (
         <>
           <dl>
+            {biome && (
+              <Fact title="Biome">
+                {biome.name}
+                {biome.localTemperatureK != null && ` · ${formatNumber(biome.localTemperatureK, 0)} K`}
+              </Fact>
+            )}
             <Fact title={point.verticalDatum ? `Elevation · ${point.verticalDatum}` : 'Elevation'}>{value(point.namedElevationKm, 'km')}</Fact>
             <Fact title="Surface ellipsoid height">{value(point.ellipsoidHeightKm, 'km')}</Fact>
             <Fact title="Point ellipsoid height">{value(point.heightKm, 'km')}</Fact>

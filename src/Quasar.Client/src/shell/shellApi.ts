@@ -1,4 +1,9 @@
 import type { Campaign, CheckpointList } from '../campaigns.ts'
+import type {
+  FixtureKind,
+  PlanetaryPlacementEvaluation,
+  PlanetarySpatialRegion,
+} from '../planets/planetary.ts'
 import {
   observerHeaders,
   UniverseApiError,
@@ -94,6 +99,33 @@ export type ScopedSystemDefinitionWithFrame = ScopedSystemDefinition & {
   } | null
 }
 
+export type ScopedPlanetaryEntityView = {
+  readonly id: string
+  readonly kind: FixtureKind
+  readonly label: string
+  readonly latitudeDegrees: number
+  readonly longitudeDegrees: number
+  readonly heightKm: number
+  readonly headingDegrees: number
+  readonly depthMetres: number
+  readonly dimensions: { readonly lengthMetres: number; readonly widthMetres: number; readonly heightMetres: number }
+  readonly spatialRegion: PlanetarySpatialRegion
+  readonly overlapping2dEntityIds: readonly string[]
+  readonly overlapping3dEntityIds: readonly string[]
+  readonly placedAtTicks: string
+}
+
+export type ScopedPlanetaryEntitiesResponse = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly systemId: string
+  readonly bodyId: string
+  readonly supportsPlacement: boolean
+  readonly entities: readonly ScopedPlanetaryEntityView[]
+  readonly editedEntityId?: string | null
+  readonly evaluation?: PlanetaryPlacementEvaluation | null
+}
+
 async function readError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { error?: string }
@@ -114,11 +146,11 @@ async function getJson<T>(url: string, signal?: AbortSignal, headers?: Record<st
   return (await response.json()) as T
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
+async function postJson<T>(url: string, body: unknown, headers?: Record<string, string>): Promise<T> {
   const response = await fetch(url, {
     method: 'POST',
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(headers ?? {}) },
     body: JSON.stringify(body),
   })
   if (!response.ok) throw new UniverseApiError(await readError(response), response.status)
@@ -180,6 +212,91 @@ export const shellApi = {
     const qs = new URLSearchParams({ mode, observerId, limit: String(limit) })
     return getJson<ScopedEventsPageView>(`/api/universe/events?${qs}`, signal, observerHeaders(mode))
   },
+  getPlanetaryEntities: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    bodyId: string,
+    sector?: { readonly x: number; readonly y: number; readonly z: number },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({ systemId, bodyId, mode, observerId })
+    if (sector) {
+      qs.set('sectorX', String(sector.x))
+      qs.set('sectorY', String(sector.y))
+      qs.set('sectorZ', String(sector.z))
+    }
+    return getJson<ScopedPlanetaryEntitiesResponse>(
+      `/api/universe/system/planetary/entities?${qs}`,
+      signal,
+      observerHeaders(mode),
+    )
+  },
+  validatePlanetaryPlacement: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly systemId: string
+      readonly bodyId: string
+      readonly kind: FixtureKind
+      readonly latitudeDegrees: number
+      readonly longitudeDegrees: number
+      readonly headingDegrees?: number
+      readonly depthMetres?: number
+      readonly excludeEntityId?: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<PlanetaryPlacementEvaluation>(
+      '/api/universe/system/planetary/validate',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  placePlanetaryEntity: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly kind: FixtureKind
+      readonly latitudeDegrees: number
+      readonly longitudeDegrees: number
+      readonly headingDegrees?: number
+      readonly depthMetres?: number
+      readonly label?: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<ScopedPlanetaryEntitiesResponse>(
+      '/api/universe/system/planetary/place',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  removePlanetaryEntity: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<ScopedPlanetaryEntitiesResponse>(
+      '/api/universe/system/planetary/remove',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
 }
 
 export function frameFromScopedDefinition(def: ScopedSystemDefinitionWithFrame): SystemFrameBasis {

@@ -1,0 +1,656 @@
+using System.Collections.Immutable;
+using System.Text.Json.Serialization;
+
+namespace Quasar.Simulation;
+
+/// <summary>Physical domain required for placing a planetary entity.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<PlanetaryPlacementDomain>))]
+public enum PlanetaryPlacementDomain
+{
+    LandSurface,
+    OceanSurface,
+    SubmergedLiquid,
+    SubterraneanLand,
+    Atmospheric,
+}
+
+/// <summary>Data-driven placement rules, default footprint dimensions, and fluid eligibility for one entity archetype.</summary>
+public sealed record PlanetaryEntityArchetype(
+    PlanetaryEntityKind Kind,
+    string Key,
+    string Label,
+    PlanetaryPlacementDomain Domain,
+    PlanetaryDimensions DefaultDimensions,
+    ImmutableArray<PlanetaryLiquid> EligibleLiquids,
+    bool AllowDepthControl,
+    double DefaultDepthMetres,
+    double MinDepthMetres,
+    double MaxDepthMetres,
+    double MinDraftMetres,
+    bool CanMove,
+    double DefaultSpeedMetresPerSecond,
+    string Description);
+
+/// <summary>
+/// Authoritative 2D footprint and 3D bounding volume of a placed planetary entity.
+/// Designed so downstream military, sensor, logistics, bombardment, and hazard systems can
+/// query 2D surface plots OR 3D vertical/subterranean/undersea volumes uniformly.
+/// </summary>
+public sealed record PlanetarySpatialRegion(
+    double CenterLatitudeDegrees,
+    double CenterLongitudeDegrees,
+    double CenterHeightKm,
+    double HeadingDegrees,
+    double LengthMetres,
+    double WidthMetres,
+    double HeightMetres,
+    double BottomHeightKm,
+    double TopHeightKm,
+    double FootprintRadiusMetres,
+    double MinLatitudeDegrees,
+    double MaxLatitudeDegrees,
+    double MinLongitudeDegrees,
+    double MaxLongitudeDegrees,
+    Position3 BodyFixedCenterKm,
+    double BoundingRadiusKm);
+
+/// <summary>Result of validating a candidate placement against authoritative surface, hydrography, biome, and spatial overlap rules.</summary>
+public sealed record PlanetaryPlacementEvaluation(
+    bool IsValid,
+    string Reason,
+    PlanetaryEntityKind Kind,
+    PlanetaryPlacementDomain Domain,
+    GeodeticPosition ResolvedLocation,
+    double DepthMetres,
+    double? SurfaceElevationMetres,
+    double? LiquidSurfaceMetres,
+    double? LiquidDepthMetres,
+    PlanetaryWaterCoverage WaterCoverage,
+    PlanetaryLiquid? Liquid,
+    string? BiomeId,
+    string? BiomeName,
+    PlanetarySpatialRegion? SpatialRegion,
+    ImmutableArray<string> Overlapping2dEntityIds,
+    ImmutableArray<string> Overlapping3dEntityIds);
+
+/// <summary>Minimal spatial descriptor for any entity registered on a celestial body.</summary>
+public readonly record struct PlanetarySpatialEntry(string EntityId, PlanetaryEntityKind Kind, PlanetarySpatialRegion Region);
+
+/// <summary>
+/// Sparse durable planetary entity record for seeded multi-system campaigns (persisted only for bodies with placed entities).
+/// </summary>
+public sealed record ScopedPlanetaryEntityRecord(
+    string Id,
+    string SystemId,
+    string BodyId,
+    string DatumId,
+    PlanetaryEntityKind Kind,
+    string Label,
+    PlanetaryDimensions Dimensions,
+    GeodeticPosition Location,
+    double HeadingRadians,
+    double DepthMetres,
+    long PlacedAtTicks);
+
+/// <summary>
+/// Authoritative archetype catalog for planetary placement MVP and legacy fixtures.
+/// Extend this catalog with new military, industrial, naval, or orbital-pad classes without changing placement plumbing.
+/// </summary>
+public static class PlanetaryEntityArchetypes
+{
+    public static readonly ImmutableArray<PlanetaryLiquid> AllOceanLiquids =
+        [PlanetaryLiquid.Water, PlanetaryLiquid.Brine, PlanetaryLiquid.Methane, PlanetaryLiquid.Ethane];
+
+    public static readonly ImmutableArray<PlanetaryLiquid> SubmarineWaterLiquids =
+        [PlanetaryLiquid.Water, PlanetaryLiquid.Brine];
+
+    public static readonly ImmutableArray<PlanetaryEntityArchetype> MvpArchetypes =
+    [
+        new(
+            PlanetaryEntityKind.TankCompany,
+            "tankCompany",
+            "Tank Company",
+            PlanetaryPlacementDomain.LandSurface,
+            new(240, 180, 5),
+            [],
+            AllowDepthControl: false,
+            DefaultDepthMetres: 0,
+            MinDepthMetres: 0,
+            MaxDepthMetres: 0,
+            MinDraftMetres: 0,
+            CanMove: true,
+            DefaultSpeedMetresPerSecond: 14,
+            "Armored ground unit occupying a surface tactical sector. Requires solid land."),
+        new(
+            PlanetaryEntityKind.NavalShip,
+            "navalShip",
+            "Naval Ship",
+            PlanetaryPlacementDomain.OceanSurface,
+            new(180, 26, 32),
+            AllOceanLiquids,
+            AllowDepthControl: false,
+            DefaultDepthMetres: 0,
+            MinDepthMetres: 0,
+            MaxDepthMetres: 0,
+            MinDraftMetres: 8,
+            CanMove: true,
+            DefaultSpeedMetresPerSecond: 16,
+            "Surface warship or marine vessel. Requires an ocean of eligible fluid (Water, Brine, Methane, or Ethane)."),
+        new(
+            PlanetaryEntityKind.Submarine,
+            "submarine",
+            "Submarine",
+            PlanetaryPlacementDomain.SubmergedLiquid,
+            new(110, 12, 18),
+            SubmarineWaterLiquids,
+            AllowDepthControl: true,
+            DefaultDepthMetres: 120,
+            MinDepthMetres: 20,
+            MaxDepthMetres: 6_000,
+            MinDraftMetres: 20,
+            CanMove: true,
+            DefaultSpeedMetresPerSecond: 12,
+            "Submersible naval vessel. Must be submerged in liquid Water or Brine above the seabed."),
+        new(
+            PlanetaryEntityKind.SurfaceFacility,
+            "surfaceFacility",
+            "Surface Facility",
+            PlanetaryPlacementDomain.LandSurface,
+            new(420, 320, 36),
+            [],
+            AllowDepthControl: false,
+            DefaultDepthMetres: 0,
+            MinDepthMetres: 0,
+            MaxDepthMetres: 0,
+            MinDraftMetres: 0,
+            CanMove: false,
+            DefaultSpeedMetresPerSecond: 0,
+            "Fixed industrial, logistics, or command complex on solid land."),
+        new(
+            PlanetaryEntityKind.SubterraneanFacility,
+            "subterraneanFacility",
+            "Subterranean Facility",
+            PlanetaryPlacementDomain.SubterraneanLand,
+            new(360, 280, 28),
+            [],
+            AllowDepthControl: true,
+            DefaultDepthMetres: 80,
+            MinDepthMetres: 10,
+            MaxDepthMetres: 10_000,
+            MinDraftMetres: 0,
+            CanMove: false,
+            DefaultSpeedMetresPerSecond: 0,
+            "Hardened underground complex built beneath solid land at a player-specified overburden depth."),
+    ];
+
+    public static readonly ImmutableArray<PlanetaryEntityArchetype> LegacyArchetypes =
+    [
+        new(
+            PlanetaryEntityKind.Installation,
+            "installation",
+            "Installation",
+            PlanetaryPlacementDomain.LandSurface,
+            new(20, 20, 8),
+            [],
+            false, 0, 0, 0, 0, false, 0,
+            "Legacy reference surface installation."),
+        new(
+            PlanetaryEntityKind.GroundVehicle,
+            "groundVehicle",
+            "Ground Vehicle",
+            PlanetaryPlacementDomain.LandSurface,
+            new(6, 3, 2.5),
+            [],
+            false, 0, 0, 0, 0, true, 10,
+            "Legacy reference ground vehicle."),
+        new(
+            PlanetaryEntityKind.AtmosphericVehicle,
+            "atmosphericVehicle",
+            "Atmospheric Vehicle",
+            PlanetaryPlacementDomain.Atmospheric,
+            new(12, 10, 4),
+            [],
+            false, 0, 0, 0, 0, true, 100,
+            "Legacy reference atmospheric vehicle."),
+    ];
+
+    public static readonly ImmutableArray<PlanetaryEntityArchetype> All =
+        [.. MvpArchetypes, .. LegacyArchetypes];
+
+    public static PlanetaryEntityArchetype Get(PlanetaryEntityKind kind)
+    {
+        foreach (var item in All)
+            if (item.Kind == kind) return item;
+        throw new ArgumentException($"Unknown planetary entity kind '{kind}'.", nameof(kind));
+    }
+
+    public static bool TryParseKey(string? key, out PlanetaryEntityKind kind)
+    {
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            foreach (var item in All)
+            {
+                if (string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(item.Kind.ToString(), key, StringComparison.OrdinalIgnoreCase))
+                {
+                    kind = item.Kind;
+                    return true;
+                }
+            }
+        }
+        kind = default;
+        return false;
+    }
+
+    public static string KeyOf(PlanetaryEntityKind kind) => Get(kind).Key;
+}
+
+/// <summary>
+/// Authoritative 2D footprint & 3D volume geometry and spatial query seam for planetary entities.
+/// Intended to be consumed directly by future sensors, combat, logistics, construction, and hazard systems.
+/// </summary>
+public static class PlanetarySpatialIndex
+{
+    public static PlanetarySpatialRegion BuildRegion(
+        BodyReferenceShape shape,
+        GeodeticPosition centerLocation,
+        double headingRadians,
+        PlanetaryDimensions dimensions,
+        double bottomHeightKm,
+        double topHeightKm)
+    {
+        ArgumentNullException.ThrowIfNull(shape);
+        ArgumentNullException.ThrowIfNull(dimensions);
+        var normalized = PlanetaryCoordinates.Normalize(centerLocation);
+        var radiusKm = Math.Sqrt(shape.EquatorialRadiusKm * shape.PolarRadiusKm);
+        var halfL = dimensions.LengthMetres * 0.5;
+        var halfW = dimensions.WidthMetres * 0.5;
+        var footprintRadiusM = double.Hypot(halfL, halfW);
+        var halfH = (topHeightKm - bottomHeightKm) * 0.5;
+        var centerHeightKm = (bottomHeightKm + topHeightKm) * 0.5;
+
+        var dLatDeg = double.RadiansToDegrees((footprintRadiusM / 1000.0) / Math.Max(1.0, radiusKm));
+        var cosLat = Math.Max(0.05, Math.Cos(normalized.LatitudeRadians));
+        var dLonDeg = Math.Min(180.0, dLatDeg / cosLat);
+        var latDeg = double.RadiansToDegrees(normalized.LatitudeRadians);
+        var lonDeg = double.RadiansToDegrees(normalized.LongitudeRadians);
+        var bodyFixed = PlanetaryCoordinates.ToBodyFixed(shape, normalized with { HeightKm = centerHeightKm });
+        var boundingRadiusKm = double.Hypot(footprintRadiusM / 1000.0, Math.Abs(halfH));
+
+        return new(
+            latDeg,
+            lonDeg,
+            centerHeightKm,
+            double.RadiansToDegrees(NormalizeAngle(headingRadians)),
+            dimensions.LengthMetres,
+            dimensions.WidthMetres,
+            dimensions.HeightMetres,
+            bottomHeightKm,
+            topHeightKm,
+            footprintRadiusM,
+            Math.Max(-90.0, latDeg - dLatDeg),
+            Math.Min(90.0, latDeg + dLatDeg),
+            lonDeg - dLonDeg,
+            lonDeg + dLonDeg,
+            bodyFixed,
+            boundingRadiusKm);
+    }
+
+    public static PlanetarySpatialRegion RegionForEntity(
+        BodyReferenceShape shape,
+        PlanetaryEntityKind kind,
+        GeodeticPosition location,
+        double headingRadians,
+        PlanetaryDimensions dimensions,
+        double depthMetres = 0)
+    {
+        var archetype = PlanetaryEntityArchetypes.Get(kind);
+        var heightKm = dimensions.HeightMetres / 1000.0;
+        double bottomKm, topKm;
+        switch (archetype.Domain)
+        {
+            case PlanetaryPlacementDomain.OceanSurface:
+                var draftKm = Math.Min(heightKm * 0.5, archetype.MinDraftMetres / 1000.0);
+                bottomKm = location.HeightKm - draftKm;
+                topKm = bottomKm + heightKm;
+                break;
+            case PlanetaryPlacementDomain.SubmergedLiquid:
+                bottomKm = location.HeightKm - heightKm * 0.5;
+                topKm = location.HeightKm + heightKm * 0.5;
+                break;
+            case PlanetaryPlacementDomain.SubterraneanLand:
+                // location.HeightKm is the center of the subterranean complex (surface - depth - h/2)
+                bottomKm = location.HeightKm - heightKm * 0.5;
+                topKm = location.HeightKm + heightKm * 0.5;
+                break;
+            default:
+                // Surface entities rest on location.HeightKm and extend upward by HeightMetres
+                bottomKm = location.HeightKm;
+                topKm = location.HeightKm + heightKm;
+                break;
+        }
+        _ = depthMetres;
+        return BuildRegion(shape, location, headingRadians, dimensions, bottomKm, topKm);
+    }
+
+    /// <summary>Exact 2D oriented bounding box (OBB) Separating Axis Theorem test in local tangent metres.</summary>
+    public static bool Intersects2d(PlanetarySpatialRegion a, PlanetarySpatialRegion b, double bodyRadiusKm)
+    {
+        var (eastM, northM) = LocalOffsetMetres(a, b, bodyRadiusKm);
+        var maxDist = a.FootprintRadiusMetres + b.FootprintRadiusMetres;
+        if (eastM * eastM + northM * northM > maxDist * maxDist + 1e-6)
+            return false;
+
+        // Heading 0 = North (+Y), +90° = East (+X): forward = (sin h, cos h), right = (cos h, -sin h)
+        var (sinA, cosA) = Math.SinCos(double.DegreesToRadians(a.HeadingDegrees));
+        var (sinB, cosB) = Math.SinCos(double.DegreesToRadians(b.HeadingDegrees));
+        var aFx = sinA; var aFy = cosA; var aRx = cosA; var aRy = -sinA;
+        var bFx = sinB; var bFy = cosB; var bRx = cosB; var bRy = -sinB;
+
+        var aHalfL = a.LengthMetres * 0.5;
+        var aHalfW = a.WidthMetres * 0.5;
+        var bHalfL = b.LengthMetres * 0.5;
+        var bHalfW = b.WidthMetres * 0.5;
+
+        return !SeparatingAxis(aFx, aFy) && !SeparatingAxis(aRx, aRy)
+            && !SeparatingAxis(bFx, bFy) && !SeparatingAxis(bRx, bRy);
+
+        bool SeparatingAxis(double ax, double ay)
+        {
+            var projDist = Math.Abs(eastM * ax + northM * ay);
+            var projA = aHalfL * Math.Abs(aFx * ax + aFy * ay) + aHalfW * Math.Abs(aRx * ax + aRy * ay);
+            var projB = bHalfL * Math.Abs(bFx * ax + bFy * ay) + bHalfW * Math.Abs(bRx * ax + bRy * ay);
+            return projDist > projA + projB + 1e-6;
+        }
+    }
+
+    /// <summary>True 3D region intersection combining 2D oriented footprint overlap and vertical altitude/depth band overlap.</summary>
+    public static bool Intersects3d(PlanetarySpatialRegion a, PlanetarySpatialRegion b, double bodyRadiusKm) =>
+        a.BottomHeightKm <= b.TopHeightKm + 1e-9
+        && b.BottomHeightKm <= a.TopHeightKm + 1e-9
+        && Intersects2d(a, b, bodyRadiusKm);
+
+    public static bool ContainsPoint(PlanetarySpatialRegion region, GeodeticPosition point, double bodyRadiusKm, bool checkVertical = false)
+    {
+        point = PlanetaryCoordinates.Normalize(point);
+        if (checkVertical && (point.HeightKm < region.BottomHeightKm - 1e-9 || point.HeightKm > region.TopHeightKm + 1e-9))
+            return false;
+
+        var latDeg = double.RadiansToDegrees(point.LatitudeRadians);
+        var lonDeg = double.RadiansToDegrees(point.LongitudeRadians);
+        var (eastM, northM) = LocalOffsetMetres(region.CenterLatitudeDegrees, region.CenterLongitudeDegrees, latDeg, lonDeg, bodyRadiusKm);
+        var (sinH, cosH) = Math.SinCos(double.DegreesToRadians(region.HeadingDegrees));
+        var forward = eastM * sinH + northM * cosH;
+        var right = eastM * cosH - northM * sinH;
+        return Math.Abs(forward) <= region.LengthMetres * 0.5 + 1e-6
+            && Math.Abs(right) <= region.WidthMetres * 0.5 + 1e-6;
+    }
+
+    public static (ImmutableArray<string> Overlaps2d, ImmutableArray<string> Overlaps3d) FindOverlaps(
+        IEnumerable<PlanetarySpatialEntry> existing,
+        double bodyRadiusKm,
+        PlanetarySpatialRegion candidate,
+        string? excludeEntityId = null)
+    {
+        var overlaps2d = ImmutableArray.CreateBuilder<string>();
+        var overlaps3d = ImmutableArray.CreateBuilder<string>();
+        foreach (var item in existing)
+        {
+            if (excludeEntityId is not null && string.Equals(item.EntityId, excludeEntityId, StringComparison.Ordinal))
+                continue;
+            if (!Intersects2d(candidate, item.Region, bodyRadiusKm))
+                continue;
+            overlaps2d.Add(item.EntityId);
+            if (candidate.BottomHeightKm <= item.Region.TopHeightKm + 1e-9
+                && item.Region.BottomHeightKm <= candidate.TopHeightKm + 1e-9)
+            {
+                overlaps3d.Add(item.EntityId);
+            }
+        }
+        return (overlaps2d.ToImmutable(), overlaps3d.ToImmutable());
+    }
+
+    /// <summary>Detects all entities whose 2D footprint (and optional 3D vertical band) covers a given point.</summary>
+    public static ImmutableArray<PlanetarySpatialEntry> QueryPoint(
+        IEnumerable<PlanetarySpatialEntry> entities,
+        double bodyRadiusKm,
+        GeodeticPosition point,
+        bool checkVertical = false)
+    {
+        var matches = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>();
+        foreach (var item in entities)
+            if (ContainsPoint(item.Region, point, bodyRadiusKm, checkVertical))
+                matches.Add(item);
+        return matches.ToImmutable();
+    }
+
+    /// <summary>Detects all entities whose footprint intersects a circular search radius (and optional vertical slab).</summary>
+    public static ImmutableArray<PlanetarySpatialEntry> QueryRadiusKm(
+        IEnumerable<PlanetarySpatialEntry> entities,
+        double bodyRadiusKm,
+        GeodeticPosition center,
+        double radiusKm,
+        double? minHeightKm = null,
+        double? maxHeightKm = null)
+    {
+        center = PlanetaryCoordinates.Normalize(center);
+        var centerLatDeg = double.RadiansToDegrees(center.LatitudeRadians);
+        var centerLonDeg = double.RadiansToDegrees(center.LongitudeRadians);
+        var radiusM = Math.Max(0, radiusKm) * 1000.0;
+        var matches = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>();
+        foreach (var item in entities)
+        {
+            if (minHeightKm is { } minH && item.Region.TopHeightKm < minH) continue;
+            if (maxHeightKm is { } maxH && item.Region.BottomHeightKm > maxH) continue;
+            var (eastM, northM) = LocalOffsetMetres(centerLatDeg, centerLonDeg, item.Region.CenterLatitudeDegrees,
+                item.Region.CenterLongitudeDegrees, bodyRadiusKm);
+            var limit = radiusM + item.Region.FootprintRadiusMetres;
+            if (eastM * eastM + northM * northM <= limit * limit + 1e-6)
+                matches.Add(item);
+        }
+        return matches.ToImmutable();
+    }
+
+    private static (double EastMetres, double NorthMetres) LocalOffsetMetres(
+        PlanetarySpatialRegion origin, PlanetarySpatialRegion target, double bodyRadiusKm) =>
+        LocalOffsetMetres(origin.CenterLatitudeDegrees, origin.CenterLongitudeDegrees,
+            target.CenterLatitudeDegrees, target.CenterLongitudeDegrees, bodyRadiusKm);
+
+    private static (double EastMetres, double NorthMetres) LocalOffsetMetres(
+        double originLatDeg, double originLonDeg, double targetLatDeg, double targetLonDeg, double bodyRadiusKm)
+    {
+        var dLatRad = double.DegreesToRadians(targetLatDeg - originLatDeg);
+        var dLonDeg = targetLonDeg - originLonDeg;
+        if (dLonDeg > 180.0) dLonDeg -= 360.0;
+        if (dLonDeg < -180.0) dLonDeg += 360.0;
+        var dLonRad = double.DegreesToRadians(dLonDeg);
+        var meanLatRad = double.DegreesToRadians((originLatDeg + targetLatDeg) * 0.5);
+        var metresPerRad = Math.Max(1.0, bodyRadiusKm) * 1000.0;
+        return (dLonRad * Math.Cos(meanLatRad) * metresPerRad, dLatRad * metresPerRad);
+    }
+
+    private static double NormalizeAngle(double radians)
+    {
+        if (!double.IsFinite(radians)) return 0;
+        var normalized = radians % Math.Tau;
+        if (normalized < 0) normalized += Math.Tau;
+        return normalized == Math.Tau ? 0 : normalized;
+    }
+}
+
+/// <summary>Authoritative placement domain validator tying archetypes, surface/hydrography/biome models, and 2D/3D spatial overlap detection together.</summary>
+public static class PlanetaryPlacementValidator
+{
+    public static PlanetaryPlacementEvaluation Evaluate(
+        PlanetaryGeography.PlanetaryWorld world,
+        PlanetaryEntityKind kind,
+        GeodeticPosition location,
+        double headingRadians,
+        double? requestedDepthMetres,
+        IEnumerable<PlanetarySpatialEntry>? existingEntities = null,
+        string? excludeEntityId = null)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        var archetype = PlanetaryEntityArchetypes.Get(kind);
+        var normalized = PlanetaryCoordinates.Normalize(location);
+        if (!double.IsFinite(headingRadians))
+            return Invalid("Heading must be finite.");
+
+        if (world.Shape is not { } shape || !shape.SupportsGeodeticCoordinates() || shape.Kind != ReferenceSurfaceKind.SolidSurface)
+            return Invalid("This world has no mapped solid surface or datum for surface placement.");
+
+        var description = world.Describe();
+        if (!description.HasTerrain)
+            return Invalid(description.Status ?? "Surface geography is unavailable for placement validation on this body.");
+
+        var env = PlanetaryEnvironment.At(world, normalized with { HeightKm = 0 });
+        var surface = env.Surface;
+        var water = env.Water;
+        var biome = env.Biome;
+        var surfaceElevM = surface.NamedElevationKm is { } ne ? ne * 1000.0 : surface.EllipsoidHeightKm is { } eh ? eh * 1000.0 : (double?)null;
+        var liquidSurfM = water.LiquidSurfaceHeightKm is { } ls ? ls * 1000.0 : (double?)null;
+        var liquidDepthM = water.LiquidDepthKm is { } ld ? ld * 1000.0 : (double?)null;
+
+        var isSolidLand = water.Coverage is PlanetaryWaterCoverage.Dry or PlanetaryWaterCoverage.GroundedIce;
+        var depthMetres = archetype.AllowDepthControl
+            ? (requestedDepthMetres ?? archetype.DefaultDepthMetres)
+            : 0.0;
+
+        if (archetype.AllowDepthControl)
+        {
+            if (!double.IsFinite(depthMetres) || depthMetres < archetype.MinDepthMetres || depthMetres > archetype.MaxDepthMetres)
+            {
+                return InvalidWithContext(
+                    $"{archetype.Label} depth must be between {archetype.MinDepthMetres:0} m and {archetype.MaxDepthMetres:0} m.");
+            }
+        }
+
+        GeodeticPosition resolvedLocation;
+        string okReason;
+
+        switch (archetype.Domain)
+        {
+            case PlanetaryPlacementDomain.LandSurface:
+                if (!isSolidLand || surface.EllipsoidHeightKm is not { } groundKm)
+                {
+                    var found = water.Liquid is { } liq ? $"{water.Coverage} ({liq})" : water.Coverage.ToString();
+                    return InvalidWithContext($"{archetype.Label} requires solid land (selected point is {found}).");
+                }
+                resolvedLocation = normalized with { HeightKm = groundKm };
+                okReason = biome is not null
+                    ? $"Valid land site · {biome.Name} ({(surfaceElevM ?? 0):0} m)."
+                    : $"Valid land site ({(surfaceElevM ?? 0):0} m).";
+                break;
+
+            case PlanetaryPlacementDomain.SubterraneanLand:
+                if (!isSolidLand || surface.EllipsoidHeightKm is not { } subGroundKm)
+                {
+                    var found = water.Liquid is { } liq ? $"{water.Coverage} ({liq})" : water.Coverage.ToString();
+                    return InvalidWithContext($"{archetype.Label} must be constructed on solid land (selected point is {found}).");
+                }
+                var subCenterHeightKm = subGroundKm - (depthMetres / 1000.0) - (archetype.DefaultDimensions.HeightMetres / 2000.0);
+                resolvedLocation = normalized with { HeightKm = subCenterHeightKm };
+                okReason = biome is not null
+                    ? $"Valid subterranean site · {depthMetres:0} m below {biome.Name} surface."
+                    : $"Valid subterranean site · {depthMetres:0} m below local ground.";
+                break;
+
+            case PlanetaryPlacementDomain.OceanSurface:
+                if (water.Coverage != PlanetaryWaterCoverage.Ocean)
+                {
+                    return InvalidWithContext(
+                        $"{archetype.Label} requires an open ocean of eligible fluid (selected point is {water.Coverage}).");
+                }
+                if (water.Liquid is not { } oceanLiquid || !archetype.EligibleLiquids.Contains(oceanLiquid))
+                {
+                    var allowed = string.Join(", ", archetype.EligibleLiquids);
+                    return InvalidWithContext(
+                        $"{archetype.Label} cannot operate in {water.Liquid?.ToString() ?? "unknown fluid"} (eligible: {allowed}).");
+                }
+                if (liquidDepthM is { } oDepthM && oDepthM < archetype.MinDraftMetres)
+                {
+                    return InvalidWithContext(
+                        $"Ocean depth ({oDepthM:0} m) is shallower than {archetype.Label}'s {archetype.MinDraftMetres:0} m draft.");
+                }
+                var seaHeightKm = water.LiquidSurfaceHeightKm ?? 0.0;
+                resolvedLocation = normalized with { HeightKm = seaHeightKm };
+                okReason = liquidDepthM is { } dM
+                    ? $"Valid {oceanLiquid} ocean site · seabed depth {dM:0} m."
+                    : $"Valid {oceanLiquid} ocean site.";
+                break;
+
+            case PlanetaryPlacementDomain.SubmergedLiquid:
+                if (water.Coverage is not (PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid))
+                {
+                    return InvalidWithContext(
+                        $"{archetype.Label} must be submerged in liquid water (selected point is {water.Coverage}).");
+                }
+                if (water.Liquid is not { } subLiquid || !archetype.EligibleLiquids.Contains(subLiquid))
+                {
+                    var allowed = string.Join(", ", archetype.EligibleLiquids);
+                    return InvalidWithContext(
+                        $"{archetype.Label} requires submerged {allowed} (found {water.Liquid?.ToString() ?? "unknown fluid"}).");
+                }
+                var minRequiredDepthM = depthMetres + archetype.DefaultDimensions.HeightMetres * 0.5;
+                if (liquidDepthM is { } colDepthM && colDepthM < minRequiredDepthM)
+                {
+                    return InvalidWithContext(
+                        $"Water depth here is {colDepthM:0} m — {archetype.Label} at {depthMetres:0} m depth needs at least {minRequiredDepthM:0} m of water.");
+                }
+                var subSurfaceKm = water.LiquidSurfaceHeightKm ?? 0.0;
+                resolvedLocation = normalized with { HeightKm = subSurfaceKm - depthMetres / 1000.0 };
+                okReason = liquidDepthM is { } waterDepthM
+                    ? $"Valid submerged {subLiquid} site · {depthMetres:0} m depth (seabed at {waterDepthM:0} m)."
+                    : $"Valid submerged {subLiquid} site · {depthMetres:0} m depth.";
+                break;
+
+            case PlanetaryPlacementDomain.Atmospheric:
+                if (env.Atmosphere.Evidence is GeographyEvidence.NotApplicable or GeographyEvidence.Unavailable)
+                    return InvalidWithContext($"{archetype.Label} requires a collisional atmosphere.");
+                var atmoHeight = Math.Max((surface.EllipsoidHeightKm ?? 0) + 0.5, location.HeightKm);
+                resolvedLocation = normalized with { HeightKm = atmoHeight };
+                okReason = $"Valid atmospheric flight point ({atmoHeight:0.0} km).";
+                break;
+
+            default:
+                return InvalidWithContext("Unsupported placement domain.");
+        }
+
+        var region = PlanetarySpatialIndex.RegionForEntity(shape, kind, resolvedLocation, headingRadians, archetype.DefaultDimensions, depthMetres);
+        var bodyRadiusKm = Math.Sqrt(shape.EquatorialRadiusKm * shape.PolarRadiusKm);
+        var (overlaps2d, overlaps3d) = existingEntities is null
+            ? (ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)
+            : PlanetarySpatialIndex.FindOverlaps(existingEntities, bodyRadiusKm, region, excludeEntityId);
+
+        if (!overlaps3d.IsEmpty)
+            okReason += $" Overlaps {overlaps3d.Length} entity 3D volume(s).";
+        else if (!overlaps2d.IsEmpty)
+            okReason += $" Shares 2D surface plot with {overlaps2d.Length} entity(s) at a different vertical level.";
+
+        return new(
+            IsValid: true,
+            Reason: okReason,
+            Kind: kind,
+            Domain: archetype.Domain,
+            ResolvedLocation: resolvedLocation,
+            DepthMetres: depthMetres,
+            SurfaceElevationMetres: surfaceElevM,
+            LiquidSurfaceMetres: liquidSurfM,
+            LiquidDepthMetres: liquidDepthM,
+            WaterCoverage: water.Coverage,
+            Liquid: water.Liquid,
+            BiomeId: biome?.BiomeId,
+            BiomeName: biome?.Name,
+            SpatialRegion: region,
+            Overlapping2dEntityIds: overlaps2d,
+            Overlapping3dEntityIds: overlaps3d);
+
+        PlanetaryPlacementEvaluation Invalid(string reason) => new(
+            false, reason, kind, archetype.Domain, normalized, 0, null, null, null,
+            PlanetaryWaterCoverage.Unknown, null, null, null, null, [], []);
+
+        PlanetaryPlacementEvaluation InvalidWithContext(string reason) => new(
+            false, reason, kind, archetype.Domain, normalized, depthMetres, surfaceElevM, liquidSurfM, liquidDepthM,
+            water.Coverage, water.Liquid, biome?.BiomeId, biome?.Name, null, [], []);
+    }
+}

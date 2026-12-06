@@ -1710,6 +1710,11 @@ export default function UnifiedGameApp() {
           activeSystem={activeSystemData}
           seededDefinition={seededDefinition}
           seededInstanceId={seededInstanceId}
+          seededRevision={seededStatus?.revision ?? 0}
+          seededRunning={Boolean(seededStatus?.running)}
+          onSeededRevisionBump={(nextRev) =>
+            setSeededStatus((prev) => (prev ? { ...prev, revision: nextRev, dirty: true } : prev))
+          }
           observerMode={observerMode}
           observerId={observerId}
           legacy={controlsBundle}

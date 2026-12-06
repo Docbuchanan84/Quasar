@@ -41,6 +41,7 @@ type Draft = SessionVersion & {
   latitude: string
   longitude: string
   height: string
+  depthMetres: string
   heading: string
   speedMetres: string
   terrainRelative: boolean
@@ -72,9 +73,18 @@ function FixtureDetails({ entity, elapsedTicks }: { entity: PlanetaryEntity; ela
       <dl>
         <div><dt>Latitude, longitude</dt><dd data-testid="fixture-coordinates">{formatCoordinate(entity)}</dd></div>
         <div><dt>Ellipsoid height</dt><dd>{formatNumber(entity.heightKm, 6)} km</dd></div>
+        {entity.depthMetres != null && entity.depthMetres > 0 && (
+          <div><dt>Subsurface / submerged depth</dt><dd>{formatNumber(entity.depthMetres, 1)} m</dd></div>
+        )}
         <div><dt>Placement reference</dt><dd>{entity.terrainRelative ? 'Local terrain' : 'Reference ellipsoid'}</dd></div>
         <div><dt>Heading</dt><dd>{formatNumber(entity.headingDegrees)}°</dd></div>
         <div><dt>Dimensions</dt><dd>{[lengthMetres, widthMetres, heightMetres].map((value) => formatNumber(value)).join(' × ')} m</dd></div>
+        {entity.spatialRegion && (
+          <div>
+            <dt>2D / 3D Overlaps</dt>
+            <dd>{entity.overlapping2dEntityIds?.length ?? 0} 2D · {entity.overlapping3dEntityIds?.length ?? 0} 3D</dd>
+          </div>
+        )}
         <div><dt>Body-relative speed</dt><dd>{formatNumber(entity.speedKmPerSecond * 1000)} m/s</dd></div>
         {movement && <div><dt>Order speed</dt><dd>{formatNumber(movement.referenceSpeedKmPerSecond * 1000)} m/s</dd></div>}
         <div><dt>Order</dt><dd>{movement ? `Moving · arrives at ${formatTime(movement.arrivalTicks)}` : 'Holding position'}</dd></div>
@@ -144,6 +154,7 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
     const entity = operation === 'place' ? undefined : selected
     const kind = entity?.kind ?? supportedKinds[0]?.kind
     if (!kind) return
+    const meta = fixtureKinds.find((f) => f.kind === kind)
     const point = operation === 'move' ? null : entity ?? picked
     const terrainRelative = entity?.terrainRelative ?? (entity ? false : !!metadata?.hasTerrain)
     setDraft({
@@ -151,8 +162,9 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
       latitude: point ? String(point.latitudeDegrees) : '',
       longitude: point ? String(point.longitudeDegrees) : '',
       height: String(kind === 'atmosphericVehicle' ? (terrainRelative ? 1 : entity?.heightKm ?? 1) : 0),
+      depthMetres: String(entity?.depthMetres ?? meta?.defaultDepthMetres ?? 0),
       heading: String(entity?.headingDegrees ?? 0),
-      speedMetres: String(kind === 'groundVehicle' ? 10 : 100),
+      speedMetres: String(kind === 'groundVehicle' || kind === 'tankCompany' ? 10 : 100),
       terrainRelative,
     })
   }
@@ -161,10 +173,15 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
     event.preventDefault()
     const point = draftPoint(draft)
     if (!draft || !point || stale || disabled || !paused) return
+    const meta = fixtureKinds.find((f) => f.kind === draft.kind)
     const placement = draft.operation === 'place' ? { kind: draft.kind } : { entityId: draft.entityId }
     const dynamics = draft.operation === 'move'
       ? { speedKmPerSecond: Number(draft.speedMetres) / 1000 }
-      : { heightKm: draft.kind === 'atmosphericVehicle' ? Number(draft.height) : 0, headingDegrees: Number(draft.heading) }
+      : {
+          heightKm: draft.kind === 'atmosphericVehicle' ? Number(draft.height) : 0,
+          headingDegrees: Number(draft.heading),
+          ...(meta?.allowDepth ? { depthMetres: Number(draft.depthMetres) } : {}),
+        }
     const succeeded = await command(draft.operation, { ...point, ...placement, ...dynamics, terrainRelative: draft.terrainRelative }, draft, (result) => {
       if (result.editedEntityId) select(result.editedEntityId)
     })
@@ -227,8 +244,17 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
             <div className="order-buttons">
               <button type="button" disabled={disabled || !paused} className="primary" onClick={() => openDraft('place')}>Place fixture</button>
               {selected && <button type="button" disabled={disabled || !paused} onClick={() => openDraft('reposition')}>Reposition</button>}
-              {selected && selected.kind !== 'installation' && (
+              {selected && selected.kind !== 'installation' && selected.kind !== 'surfaceFacility' && selected.kind !== 'subterraneanFacility' && (
                 <button type="button" disabled={disabled || !paused} onClick={() => openDraft('move')}>Set destination</button>
+              )}
+              {selected && (
+                <button
+                  type="button"
+                  disabled={disabled || !paused}
+                  onClick={() => void command('remove', { entityId: selected.id }, snapshot, () => setSelectedId(''))}
+                >
+                  Remove
+                </button>
               )}
             </div>
           )}
@@ -242,7 +268,13 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
                   <label>Fixture type
                     <select aria-label="Fixture type" value={draft.kind} onChange={(event) => {
                       const kind = event.target.value as FixtureKind
-                      setDraft({ ...draft, kind, height: kind === 'atmosphericVehicle' ? '1' : '0' })
+                      const meta = fixtureKinds.find((f) => f.kind === kind)
+                      setDraft({
+                        ...draft,
+                        kind,
+                        height: kind === 'atmosphericVehicle' ? '1' : '0',
+                        depthMetres: String(meta?.defaultDepthMetres ?? 0),
+                      })
                     }}>
                       {supportedKinds.map((fixture) => <option key={fixture.kind} value={fixture.kind}>{fixture.label}</option>)}
                     </select>
@@ -279,6 +311,12 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
                       <label>{draft.terrainRelative ? 'Clearance above terrain (km)' : 'Ellipsoid height (km)'}
                         <input type="number" min={0} step="any" required value={draft.height}
                           onChange={(event) => setDraft({ ...draft, height: event.target.value })} />
+                      </label>
+                    )}
+                    {(draft.kind === 'submarine' || draft.kind === 'subterraneanFacility') && (
+                      <label>{draft.kind === 'submarine' ? 'Submersion depth (m)' : 'Burial depth (m)'}
+                        <input type="number" min={draft.kind === 'submarine' ? 20 : 10} max={draft.kind === 'submarine' ? 6000 : 10000} step="any" required value={draft.depthMetres}
+                          onChange={(event) => setDraft({ ...draft, depthMetres: event.target.value })} />
                       </label>
                     )}
                     <label>Heading (° clockwise from north)
