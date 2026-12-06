@@ -128,7 +128,12 @@ public sealed record ScopedBodyDefinitionView(
     double? EstimatedSurfaceTemperatureK,
     double? SurfacePressurePa,
     bool HasSolidSurface,
-    bool IsSurveyed);
+    bool IsSurveyed,
+    double? BondAlbedo = null,
+    double? VolatileFraction = null,
+    double? CoreMassFraction = null,
+    double? ObliquityDegrees = null,
+    bool? TidallyLocked = null);
 
 public sealed record ScopedBeltView(
     string Id,
@@ -779,7 +784,12 @@ public sealed partial class UniverseSession
                 bodySurveyed ? desc?.EstimatedSurfaceTemperatureK : null,
                 bodySurveyed ? desc?.SurfacePressurePa : null,
                 shape?.Kind == ReferenceSurfaceKind.SolidSurface,
-                bodySurveyed));
+                bodySurveyed,
+                desc?.BondAlbedo,
+                bodySurveyed ? desc?.VolatileFraction : null,
+                bodySurveyed ? desc?.CoreMassFraction : null,
+                bodySurveyed ? desc?.ObliquityDegrees : null,
+                bodySurveyed ? desc?.TidallyLocked : null));
         }
 
         var belts = observer.Mode == UniverseViewMode.Civilization && level == SystemKnowledgeLevel.Detected

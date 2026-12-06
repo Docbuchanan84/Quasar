@@ -1,4 +1,5 @@
 import type { CourseLayer, LabObject } from '../lab.ts'
+import type { PlanetArtInput } from '../planets/planetArtModel.ts'
 import type {
   GlobalObjectRef,
   MultiscaleCameraState,
@@ -41,6 +42,7 @@ export type MapSystemObject = {
   readonly orbit: MapOrbitElements | null
   readonly mapHeading?: Vec3 | null
   readonly mapThrusting?: boolean
+  readonly art?: PlanetArtInput
 }
 
 export type MapBeltItem = {

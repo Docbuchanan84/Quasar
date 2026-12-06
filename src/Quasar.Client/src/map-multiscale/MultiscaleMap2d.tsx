@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Application, Container, Graphics, GraphicsPath, Text } from 'pixi.js'
+import { Application, CanvasSource, Container, Graphics, GraphicsPath, Sprite, Text, Texture } from 'pixi.js'
 import { courseColor } from '../lab.ts'
 import { MapGesture, wheelPixels } from '../mapGestures.ts'
 import { MapMotion } from '../mapMotion.ts'
+import {
+  PLANET_DISC_RADIUS_PX,
+  getPlanetArtCanvas,
+  subscribePlanetArtTextures,
+} from '../planets/planetArtCanvas.ts'
+import { planetArtCacheKey, type PlanetArtInput } from '../planets/planetArtModel.ts'
 import { shipPlumeBlue, tacticalHeadingAngle } from '../shipMapMarker.ts'
 import {
   committedHighlight,
@@ -87,17 +93,52 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
       const orbitLayer = new Graphics()
       const courseLayer = new Graphics()
       const dashLayer = new Graphics()
+      const bodySpriteLayer = new Container()
       const markerLayer = new Graphics()
       const labelLayer = new Container()
-      root.addChild(gridLayer, beltLayer, orbitLayer, courseLayer, dashLayer, markerLayer, labelLayer)
+      root.addChild(gridLayer, beltLayer, orbitLayer, courseLayer, dashLayer, bodySpriteLayer, markerLayer, labelLayer)
       app.stage.addChild(root)
 
       const labelPool = new Map<string, Text>()
+      const bodySpritePool = new Map<string, { sprite: Sprite; texture: Texture; artKey: string }>()
+      let cachedBodySystemId: string | null = null
       const orbitSampleCache = new Map<string, ReturnType<typeof sampleOrbitKm>>()
       const motion = new MapMotion()
       const gesture = new MapGesture()
       const pointers = gesture.pointers
       const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+
+      function clearBodySprites() {
+        for (const entry of bodySpritePool.values()) {
+          bodySpriteLayer.removeChild(entry.sprite)
+          entry.sprite.destroy({ texture: false })
+          entry.texture.destroy(true)
+        }
+        bodySpritePool.clear()
+      }
+
+      function getBodySprite(objectKey: string, art: PlanetArtInput): Sprite | null {
+        const artKey = planetArtCacheKey(art)
+        const existing = bodySpritePool.get(objectKey)
+        if (existing && existing.artKey === artKey) {
+          existing.sprite.visible = true
+          return existing.sprite
+        }
+        const canvas = getPlanetArtCanvas(art)
+        if (!canvas) return null
+        if (existing) {
+          bodySpriteLayer.removeChild(existing.sprite)
+          existing.sprite.destroy({ texture: false })
+          existing.texture.destroy(true)
+          bodySpritePool.delete(objectKey)
+        }
+        const texture = new Texture({ source: new CanvasSource({ resource: canvas }) })
+        const sprite = new Sprite(texture)
+        sprite.anchor.set(0.5)
+        bodySpriteLayer.addChild(sprite)
+        bodySpritePool.set(objectKey, { sprite, texture, artKey })
+        return sprite
+      }
 
       let lastMarkers: ScreenMarker[] = []
       let animatedCourses: { preview: boolean; segments: ReturnType<typeof visibleCourseSegments> }[] = []
@@ -178,9 +219,16 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         courseLayer.clear()
         dashLayer.clear()
         markerLayer.clear()
+        for (const entry of bodySpritePool.values()) entry.sprite.visible = false
         for (const label of labelPool.values()) label.visible = false
         animatedCourses = []
         lastMarkers = []
+
+        const currentSystemId = camera.anchor.kind === 'system' ? (activeSystem?.systemId ?? null) : null
+        if (cachedBodySystemId !== currentSystemId) {
+          clearBodySprites()
+          cachedBodySystemId = currentSystemId
+        }
 
         const selectedKey = selectedRef ? objectRefKey(selectedRef) : null
         const trackedKey = camera.trackedRef ? objectRefKey(camera.trackedRef) : null
@@ -425,9 +473,10 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             }
           }
 
-          // Visible objects -> true-scale discs when zoomed in + symbolic markers + cluster badges
+          // Visible objects -> procedural/authored planet art sprites (scaled smoothly to true scale) + symbolic markers
           const rawMarkers: ScreenMarker[] = []
           const objByKey = new Map<string, (typeof activeSystem.objects)[number]>()
+          const visualRadiusByKey = new Map<string, number>()
 
           for (const obj of activeSystem.objects) {
             const lod = evaluateBodyLod(toBodyLodInput(obj), activeSystem.primaryBodyId, kmPerPx, selectedLocalId, trackedLocalId)
@@ -439,14 +488,40 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             const key = objectRefKey(obj.ref)
             objByKey.set(key, obj)
 
-            // True-scale planetary disc/limb when zoomed to planetary/local scale
-            if (lod.renderTrueScale && obj.kind !== 'spacecraft' && obj.kind !== 'station') {
-              const rPx = lod.projectedRadiusPx
-              if (pt.x + rPx >= -64 && pt.x - rPx <= width + 64 && pt.y + rPx >= -64 && pt.y - rPx <= height + 64) {
-                if (rPx <= 12_000) {
-                  markerLayer.circle(pt.x, pt.y, rPx).fill({ color, alpha: 0.24 }).stroke({ color, width: 1.8 })
-                } else {
+            const isCelestial =
+              obj.kind === 'star' || obj.kind === 'planet' || obj.kind === 'moon' || obj.kind === 'small-body'
+            const symbolicR = obj.kind === 'star' ? 11.5 : obj.kind === 'planet' ? 8.5 : obj.kind === 'moon' ? 5.5 : 5
+            const visualDiscR = isCelestial && lod.renderTrueScale ? lod.projectedRadiusPx : symbolicR
+            visualRadiusByKey.set(key, visualDiscR)
+
+            // Celestial body rendering: shared planet/star art sprite up to 520px radius, float64 precision horizon arc above
+            let spriteDrawn = false
+            if (isCelestial) {
+              const spritePad = visualDiscR * 2.1 + 16
+              const inBounds =
+                pt.x + spritePad >= 0 &&
+                pt.x - spritePad <= width &&
+                pt.y + spritePad >= 0 &&
+                pt.y - spritePad <= height
+              if (inBounds) {
+                if (visualDiscR <= 520) {
+                  const artInput: PlanetArtInput = obj.art ?? {
+                    id: obj.localId,
+                    name: obj.name,
+                    kind: obj.kind,
+                    systemId: activeSystem.systemId,
+                    radiusKm: obj.radiusKm,
+                  }
+                  const sprite = getBodySprite(key, artInput)
+                  if (sprite) {
+                    const scale = visualDiscR / PLANET_DISC_RADIUS_PX
+                    sprite.position.set(pt.x, pt.y)
+                    sprite.scale.set(scale)
+                    spriteDrawn = true
+                  }
+                } else if (lod.renderTrueScale) {
                   // Sample visible planetary horizon limb arc in float64 when rPx is huge (e.g. LEO)
+                  const rPx = lod.projectedRadiusPx
                   const distPx = Math.hypot(width / 2 - pt.x, height / 2 - pt.y)
                   if (Math.abs(distPx - rPx) < Math.hypot(width, height) * 1.2) {
                     const baseAngle = Math.atan2(height / 2 - pt.y, width / 2 - pt.x)
@@ -501,17 +576,24 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
               }
             } else if (obj.kind === 'station') {
               markerLayer.rect(pt.x - 5, pt.y - 5, 10, 10).stroke({ color, width: 2 })
-            } else if (!lod.renderTrueScale) {
+            } else if (!spriteDrawn && !lod.renderTrueScale) {
               const r = obj.kind === 'star' ? 9.5 : obj.kind === 'planet' ? 6.5 : 4.5
               markerLayer.circle(pt.x, pt.y, r).fill({ color, alpha: 0.25 }).stroke({ color, width: 2 })
             }
 
             if (isSelected) {
-              const ringR = lod.renderTrueScale && lod.projectedRadiusPx < 240 ? lod.projectedRadiusPx + 6 : 18
-              markerLayer.circle(pt.x, pt.y, ringR).stroke({ color: '#ffffff', width: 1.6 })
+              const ringR =
+                isCelestial && visualDiscR < 520 ? Math.max(visualDiscR + 5, 16) : 18
+              if (ringR < 560) {
+                markerLayer.circle(pt.x, pt.y, ringR).stroke({ color: '#ffffff', width: 1.6 })
+              }
             }
             if (isTracked) {
-              markerLayer.circle(pt.x, pt.y, 22).stroke({ color: '#69e2f4', width: 1.2, alpha: 0.9 })
+              const trackR =
+                isCelestial && visualDiscR < 520 ? Math.max(visualDiscR + 9, 21) : 22
+              if (trackR < 560) {
+                markerLayer.circle(pt.x, pt.y, trackR).stroke({ color: '#69e2f4', width: 1.2, alpha: 0.9 })
+              }
             }
           }
 
@@ -528,9 +610,11 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
               const label = getLabel(`obj:${primaryKey}`, color)
               const zHint = Math.abs(pos.z) >= 1_000 ? `\nZ ${(pos.z / 1_000).toFixed(0)}k km` : ''
               label.text = extra > 0 ? `${obj.name} (+${extra})` : `${obj.name}${zHint}`
+              const visualR = visualRadiusByKey.get(primaryKey) ?? 8
+              const xOffset = visualR < 260 ? Math.max(14, visualR + 9) : 14
               label.position.set(
-                Math.max(4, Math.min(cluster.centerX + 14, width - 120)),
-                Math.max(4, Math.min(height - 32, obj.kind === 'planet' ? cluster.centerY - 30 : cluster.centerY + 12)),
+                Math.max(4, Math.min(cluster.centerX + xOffset, width - 120)),
+                Math.max(4, Math.min(height - 32, obj.kind === 'planet' ? cluster.centerY - 24 : cluster.centerY - 7)),
               )
             }
           }
@@ -681,12 +765,18 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
       intersection.observe(element)
       document.addEventListener('visibilitychange', visibility)
       reducedMotion.addEventListener('change', visibility)
+      const unsubscribeArt = subscribePlanetArtTextures(() => {
+        clearBodySprites()
+        redrawRef.current()
+      })
 
       propsRef.current.onViewportResize?.(app.screen.width, app.screen.height)
       draw()
 
       cleanup = () => {
         redrawRef.current = () => {}
+        unsubscribeArt()
+        clearBodySprites()
         cancelAnimationFrame(animationFrame)
         intersection.disconnect()
         reducedMotion.removeEventListener('change', visibility)

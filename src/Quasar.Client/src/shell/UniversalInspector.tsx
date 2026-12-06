@@ -303,6 +303,7 @@ export default function UniversalInspector({
         kind={previewKind}
         environmentClass={scopedBodyDef?.environmentClass}
         spectralClass={seededDefinition?.spectralClass}
+        planetArt={obj?.art}
         spacecraftDrive={spacecraftDrive}
         thrusting={Boolean(obj?.mapThrusting)}
         subtitle={previewSubtitle}

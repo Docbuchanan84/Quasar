@@ -1,5 +1,35 @@
 # Development log
 
+## 2026-12-05 — Data-driven procedural planet art shared across 2D map and inspector
+
+- Extended `ScopedBodyDefinitionView` (`src/Quasar.Server/UniverseSession.cs`)
+  with optional geophysical fields (`BondAlbedo`, `VolatileFraction`,
+  `CoreMassFraction`, `ObliquityDegrees`, `TidallyLocked`), preserving observer
+  survey-visibility projection.
+- Built a deterministic, Aurora 4X v3.3-inspired layered procedural planet art
+  generator (`src/Quasar.Client/src/planets/planetArtModel.ts` and
+  `planetArtCanvas.ts`):
+  - Sol system keeps authored Earth/Mars spherical photographic textures and
+    calibrated physical presets for Sun, Mercury, Venus, Moon, Jupiter, Saturn
+    (with multi-band Cassini-division rings), Uranus, Neptune, Io, Europa,
+    Titan, Enceladus, and irregular small bodies.
+  - Every procedurally generated planet, moon, and small body outside Sol is
+    rendered on the fly into a bounded LRU-cached 160×160 spherical canvas from
+    its authoritative C# physical data: 3D seam-free fBM topography, impact
+    craters, hydrosphere ocean basins and coastal shelves (`VolatileFraction`),
+    latitude/temperature polar ice caps and tidally-locked terminators, Europa-
+    like ice fracture lineae, emissive volcanic magma rifts on scorched worlds,
+    Sudarsky-class turbulent gas/ice giant bands with storm ovals and optional
+    tilted rings, dynamic cloud decks and Fresnel atmospheric rim scattering
+    (`SurfacePressurePa`), and irregular lobes for asteroids/small moons.
+- Wired the exact same cached planet art into both `ObjectPreviewCard.tsx`
+  (Inspector) and `MultiscaleMap2d.tsx` (PixiJS 8 GPU sprites), scaling smoothly
+  from crisp symbolic markers at system overview zoom up to exact true-scale
+  orbital radius on close zoom (with float64 horizon limb arc fallback above
+  520 px) and offsetting labels past the body's visual radius so text never
+  overlaps the planet art. Added deterministic model tests in
+  `src/Quasar.Client/scripts/test-multiscale-map.mjs`.
+
 ## 2026-12-05 — Save As New campaigns, loadable checkpoints in Main Menu, and mobile footer clearance
 
 - Added **Save As New** alongside **Save Checkpoint** for both Seeded Universe

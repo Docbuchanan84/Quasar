@@ -1,5 +1,6 @@
-import earthTexture from '../planets/textures/earth.webp'
-import marsTexture from '../planets/textures/mars.webp'
+import { useEffect, useState } from 'react'
+import { getPlanetArtDataUrl, subscribePlanetArtTextures } from '../planets/planetArtCanvas.ts'
+import { hashPlanetSeed, type PlanetArtInput } from '../planets/planetArtModel.ts'
 
 export type ObjectPreviewKind =
   | 'system'
@@ -17,18 +18,10 @@ export type ObjectPreviewProps = {
   readonly kind: ObjectPreviewKind
   readonly environmentClass?: string | null
   readonly spectralClass?: string | null
+  readonly planetArt?: PlanetArtInput
   readonly spacecraftDrive?: 'torch' | 'sail' | 'electric' | 'generic'
   readonly thrusting?: boolean
   readonly subtitle?: string | null
-}
-
-function hashSeed(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h >>> 0
 }
 
 function starPalette(spectralClass?: string | null): { core: string; mid: string; glow: string } {
@@ -50,96 +43,53 @@ function starPalette(spectralClass?: string | null): { core: string; mid: string
   }
 }
 
-function bodyPalette(id: string, kind: ObjectPreviewKind, environmentClass?: string | null) {
-  const env = (environmentClass ?? '').toLowerCase()
-  const lowerId = id.toLowerCase()
-  if (env.includes('wet') || lowerId === 'planet-earth') {
-    return {
-      variant: 'wet' as const,
-      base: '#1c5385',
-      accent: '#3d8a5c',
-      accent2: '#7a9e68',
-      rim: '#7ad3f8',
-    }
-  }
-  if (env.includes('frozen') || lowerId === 'moon-europa' || lowerId === 'moon-enceladus') {
-    return {
-      variant: 'frozen' as const,
-      base: '#9ec4d9',
-      accent: '#d6ebf5',
-      accent2: '#6b94ad',
-      rim: '#c7f0ff',
-    }
-  }
-  if (env.includes('icegiant') || lowerId === 'planet-uranus' || lowerId === 'planet-neptune') {
-    return {
-      variant: 'banded' as const,
-      base: '#4b98b8',
-      accent: '#7bc7df',
-      accent2: '#2e6c8c',
-      rim: '#9be7ff',
-      ringed: false,
-    }
-  }
-  if (
-    env.includes('gasgiant') ||
-    env.includes('subneptune') ||
-    lowerId === 'planet-jupiter' ||
-    lowerId === 'planet-saturn'
-  ) {
-    return {
-      variant: 'banded' as const,
-      base: '#b88f65',
-      accent: '#e2c79d',
-      accent2: '#8a5d3b',
-      rim: '#f0d8b0',
-      ringed: lowerId === 'planet-saturn' || hashSeed(id) % 3 === 0,
-    }
-  }
-  if (env.includes('dry') || lowerId === 'planet-mars' || lowerId === 'planet-venus') {
-    return {
-      variant: 'dry' as const,
-      base: lowerId === 'planet-venus' ? '#c9a468' : '#b86342',
-      accent: lowerId === 'planet-venus' ? '#e8d09e' : '#d88c63',
-      accent2: lowerId === 'planet-venus' ? '#8f6c3d' : '#7b3c25',
-      rim: '#f2b891',
-    }
-  }
-  return {
-    variant: kind === 'moon' || kind === 'small-body' ? ('cratered' as const) : ('dry' as const),
-    base: '#6f7985',
-    accent: '#97a1ad',
-    accent2: '#4a525c',
-    rim: '#a6b6c4',
-  }
-}
-
 export default function ObjectPreviewCard({
   id,
   name,
   kind,
   environmentClass,
   spectralClass,
+  planetArt,
   spacecraftDrive = 'generic',
   thrusting = false,
   subtitle,
 }: ObjectPreviewProps) {
-  const seed = hashSeed(`${id}:${name}`)
+  const [textureRevision, setTextureRevision] = useState(0)
+
+  useEffect(() => {
+    return subscribePlanetArtTextures(() => {
+      setTextureRevision((rev) => rev + 1)
+    })
+  }, [])
+
+  const seed = hashPlanetSeed(`${id}:${name}`)
   const gradId = `prev-${seed.toString(36)}`
 
-  const lowerId = id.toLowerCase()
-  const authoredTexture =
-    lowerId === 'planet-earth' ? earthTexture : lowerId === 'planet-mars' ? marsTexture : null
+  const isCelestialArt = kind === 'planet' || kind === 'moon' || kind === 'small-body' || kind === 'star'
+  const effectiveArt: PlanetArtInput | null = isCelestialArt
+    ? (planetArt ?? {
+        id,
+        name,
+        kind,
+        environmentClass,
+        spectralClass,
+      })
+    : null
+  // Reference textureRevision so React re-reads the cached PNG once async Earth/Mars webp decodes
+  const artDataUrl = effectiveArt && textureRevision >= 0 ? getPlanetArtDataUrl(effectiveArt) : null
 
   return (
     <div className="inspector-preview-card" aria-label={`Visual preview of ${name}`}>
       <div className="inspector-preview-visual" aria-hidden="true">
-        {authoredTexture && kind === 'planet' ? (
-          <div className="inspector-preview-photo">
-            <img src={authoredTexture} alt="" />
-            <div className="inspector-preview-photo-shade" />
-          </div>
-        ) : kind === 'star' || kind === 'system' ? (
+        {artDataUrl ? (
+          <img
+            src={artDataUrl}
+            alt=""
+            className="inspector-preview-art"
+            width={64}
+            height={64}
+          />
+        ) : kind === 'system' || kind === 'star' ? (
           (() => {
             const pal = starPalette(spectralClass)
             return (
@@ -225,92 +175,13 @@ export default function ObjectPreviewCard({
               </g>
             )}
           </svg>
-        ) : kind === 'station' ? (
+        ) : (
           <svg viewBox="0 0 80 80" width="64" height="64">
             <circle cx="40" cy="40" r="22" fill="none" stroke="#9ac2dc" strokeWidth="4" />
             <line x1="18" y1="40" x2="62" y2="40" stroke="#6b94ad" strokeWidth="2.5" />
             <line x1="40" y1="18" x2="40" y2="62" stroke="#6b94ad" strokeWidth="2.5" />
             <circle cx="40" cy="40" r="6" fill="#e99dcd" />
           </svg>
-        ) : (
-          (() => {
-            const pal = bodyPalette(id, kind, environmentClass)
-            const shiftX = ((seed % 11) - 5) * 2
-            const shiftY = (((seed >> 4) % 9) - 4) * 2
-            return (
-              <svg viewBox="0 0 80 80" width="64" height="64">
-                <defs>
-                  <clipPath id={`${gradId}-clip`}>
-                    <circle cx="40" cy="40" r="26" />
-                  </clipPath>
-                  <radialGradient id={`${gradId}-shade`} cx="32%" cy="30%" r="72%">
-                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.22" />
-                    <stop offset="52%" stopColor="#000000" stopOpacity="0" />
-                    <stop offset="100%" stopColor="#02080e" stopOpacity="0.72" />
-                  </radialGradient>
-                </defs>
-                {'ringed' in pal && pal.ringed && (
-                  <ellipse
-                    cx="40"
-                    cy="40"
-                    rx="37"
-                    ry="11"
-                    fill="none"
-                    stroke="#d8c39a"
-                    strokeWidth="4.5"
-                    opacity="0.58"
-                    transform="rotate(-22 40 40)"
-                  />
-                )}
-                <circle cx="40" cy="40" r="27.2" fill="none" stroke={pal.rim} strokeWidth="1.2" opacity="0.45" />
-                <g clipPath={`url(#${gradId}-clip)`}>
-                  <circle cx="40" cy="40" r="26" fill={pal.base} />
-                  {pal.variant === 'wet' && (
-                    <>
-                      <ellipse cx={30 + shiftX} cy={31 + shiftY} rx="14" ry="9" fill={pal.accent} opacity="0.88" />
-                      <ellipse cx={50 - shiftX * 0.6} cy={47 - shiftY * 0.5} rx="12" ry="8" fill={pal.accent2} opacity="0.82" />
-                      <ellipse cx={36 - shiftX * 0.5} cy={22} rx="11" ry="4" fill="#d9f0ff" opacity="0.32" />
-                      <ellipse cx={46 + shiftX * 0.4} cy={56} rx="13" ry="3.5" fill="#d9f0ff" opacity="0.28" />
-                    </>
-                  )}
-                  {pal.variant === 'banded' && (
-                    <>
-                      <rect x="10" y="20" width="60" height="7" fill={pal.accent} opacity="0.58" />
-                      <rect x="10" y="33" width="60" height="6" fill={pal.accent2} opacity="0.55" />
-                      <rect x="10" y="45" width="60" height="8" fill={pal.accent} opacity="0.52" />
-                      <ellipse cx={46 + shiftX * 0.5} cy="48" rx="6" ry="3.2" fill={pal.accent2} opacity="0.7" />
-                    </>
-                  )}
-                  {pal.variant === 'frozen' && (
-                    <>
-                      <path
-                        d={`M 16 ${34 + shiftY} Q 40 ${24 + shiftY} 66 ${38 + shiftY}`}
-                        fill="none"
-                        stroke={pal.accent2}
-                        strokeWidth="1.6"
-                        opacity="0.6"
-                      />
-                      <path
-                        d={`M 18 ${50 - shiftY} Q 42 ${44 - shiftY} 64 ${53 - shiftY}`}
-                        fill="none"
-                        stroke={pal.accent}
-                        strokeWidth="1.8"
-                        opacity="0.7"
-                      />
-                    </>
-                  )}
-                  {(pal.variant === 'dry' || pal.variant === 'cratered') && (
-                    <>
-                      <circle cx={32 + shiftX} cy={32 + shiftY} r="7" fill={pal.accent2} opacity="0.45" />
-                      <circle cx={49 - shiftX * 0.6} cy={45 - shiftY * 0.4} r="5.5" fill={pal.accent} opacity="0.4" />
-                      <circle cx={38 - shiftX * 0.3} cy={52 + shiftY * 0.3} r="4" fill={pal.accent2} opacity="0.4" />
-                    </>
-                  )}
-                  <circle cx="40" cy="40" r="26" fill={`url(#${gradId}-shade)`} />
-                </g>
-              </svg>
-            )
-          })()
         )}
       </div>
       <div className="inspector-preview-meta">

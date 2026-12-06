@@ -53,6 +53,11 @@ import {
   zoomCameraAtPoint,
 } from '../src/map-multiscale/cameraActions.ts'
 import { buildRouteUrl, parseRouteUrl } from '../src/shell/routing.ts'
+import {
+  buildPlanetArtSpec,
+  fbm3d,
+  planetArtCacheKey,
+} from '../src/planets/planetArtModel.ts'
 
 test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
   const scenarios = [
@@ -596,4 +601,113 @@ test('unified shell router preserves legacy deep links and round-trips slash-nam
     campaignId: 'abc',
     tab: 'ships',
   })
+})
+
+test('procedural planet art derives deterministic Sol presets and data-driven geophysical worlds outside Sol', () => {
+  // Sol presets keep Earth/Mars photo textures and Saturn rings
+  const earth = buildPlanetArtSpec({
+    id: 'planet-earth',
+    name: 'Earth',
+    kind: 'planet',
+    systemId: 'authored/sol',
+  })
+  assert.equal(earth.photoTextureKey, 'earth')
+  assert.equal(earth.archetype, 'wet-terrestrial')
+
+  const saturn = buildPlanetArtSpec({
+    id: 'planet-saturn',
+    name: 'Saturn',
+    kind: 'planet',
+    systemId: 'authored/sol',
+  })
+  assert.equal(saturn.archetype, 'gas-giant')
+  assert.ok(saturn.ring !== null && saturn.ring.outerRatio > 1.8)
+
+  // Generated wet terrestrial responds to volatileFraction, surfacePressurePa, and temperature
+  const dryWet = buildPlanetArtSpec({
+    id: 'body-wet-1',
+    name: 'QS-1 A II',
+    kind: 'planet',
+    systemId: 'generated/001',
+    environmentClass: 'WetTerrestrial',
+    surfaceTemperatureK: 288,
+    surfacePressurePa: 101_325,
+    volatileFraction: 0.02,
+    coreMassFraction: 0.32,
+    hasSolidSurface: true,
+  })
+  const oceanWorld = buildPlanetArtSpec({
+    id: 'body-wet-1',
+    name: 'QS-1 A II',
+    kind: 'planet',
+    systemId: 'generated/001',
+    environmentClass: 'WetTerrestrial',
+    surfaceTemperatureK: 288,
+    surfacePressurePa: 220_000,
+    volatileFraction: 0.25,
+    coreMassFraction: 0.32,
+    hasSolidSurface: true,
+  })
+  assert.equal(dryWet.archetype, 'wet-terrestrial')
+  assert.ok(oceanWorld.oceanLevel > dryWet.oceanLevel, 'Higher volatile fraction raises ocean level')
+  assert.ok(oceanWorld.cloudCoverage > dryWet.cloudCoverage, 'Higher surface pressure thickens clouds')
+  assert.notEqual(
+    planetArtCacheKey({
+      id: 'body-wet-1',
+      name: 'QS-1 A II',
+      kind: 'planet',
+      systemId: 'generated/001',
+      volatileFraction: 0.02,
+    }),
+    planetArtCacheKey({
+      id: 'body-wet-1',
+      name: 'QS-1 A II',
+      kind: 'planet',
+      systemId: 'generated/001',
+      volatileFraction: 0.25,
+    }),
+  )
+
+  // Scorched world renders emissive volcanic rifts; frozen moon renders ice lineae + craters; small body is irregular
+  const lava = buildPlanetArtSpec({
+    id: 'body-hot',
+    name: 'QS-1 A I',
+    kind: 'planet',
+    systemId: 'generated/001',
+    environmentClass: 'DryTerrestrial',
+    surfaceTemperatureK: 1120,
+    hasSolidSurface: true,
+  })
+  assert.equal(lava.archetype, 'volcanic-world')
+  assert.equal(lava.fissureEmissive, true)
+
+  const frozenMoon = buildPlanetArtSpec({
+    id: 'moon-ice',
+    name: 'QS-CAFE8DAB A III Moon 2',
+    kind: 'moon',
+    systemId: 'generated/cafe8dab',
+    environmentClass: 'FrozenWorld',
+    surfaceTemperatureK: 118,
+    volatileFraction: 0.42,
+    radiusKm: 1650,
+    hasSolidSurface: true,
+  })
+  assert.equal(frozenMoon.archetype, 'frozen-world')
+  assert.ok(frozenMoon.fissureStrength > 0)
+  assert.ok(frozenMoon.craters.length > 0)
+
+  const asteroid = buildPlanetArtSpec({
+    id: 'minor-1',
+    name: 'QS-1 Rock',
+    kind: 'small-body',
+    systemId: 'generated/001',
+    radiusKm: 25,
+  })
+  assert.equal(asteroid.archetype, 'irregular-body')
+
+  // Deterministic 3D spherical noise stays bounded in [0, 1]
+  const n1 = fbm3d(0.4, -0.5, 0.7, frozenMoon.seed, 4)
+  const n2 = fbm3d(0.4, -0.5, 0.7, frozenMoon.seed, 4)
+  assert.equal(n1, n2)
+  assert.ok(n1 >= 0 && n1 <= 1)
 })
