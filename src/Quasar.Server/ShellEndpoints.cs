@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Quasar.Server.Persistence;
+using Quasar.Simulation;
 
 namespace Quasar.Server;
 
@@ -91,7 +92,9 @@ public sealed record StoredCampaignEntryView(
     DateTimeOffset? CreatedUtc,
     DateTimeOffset? UpdatedUtc,
     long? HeadSequence,
-    string? Error);
+    string? Error,
+    string? LatestCheckpointLabel = null,
+    int CheckpointCount = 0);
 
 public sealed record ContinueTargetView(
     bool Available,
@@ -176,7 +179,32 @@ internal static class ShellEndpoints
             var stored = new List<StoredCampaignEntryView>();
             foreach (var entry in store.ListCampaigns())
             {
-                var isSeeded = entry.Campaign is not null && store.IsSeededCampaign(entry.Id);
+                var isSeeded = false;
+                string? latestLabel = null;
+                var checkpointCount = 0;
+                if (entry.Campaign is not null && entry.Error is null)
+                {
+                    try
+                    {
+                        var discovery = store.DiscoverCheckpoints(entry.Id);
+                        checkpointCount = discovery.Checkpoints.Count;
+                        if (checkpointCount > 0)
+                        {
+                            isSeeded = SeededCampaignCheckpoint.IsSeededStorageFormatVersion(discovery.Checkpoints[0].StateFormatVersion);
+                            latestLabel = discovery.Checkpoints[0].Label
+                                ?? discovery.Checkpoints.FirstOrDefault(cp => !string.IsNullOrWhiteSpace(cp.Label))?.Label;
+                        }
+                        else
+                        {
+                            isSeeded = store.IsSeededCampaign(entry.Id);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        isSeeded = store.IsSeededCampaign(entry.Id);
+                    }
+                }
+
                 stored.Add(new(
                     Family: isSeeded ? "seeded" : "legacy",
                     Id: entry.Id,
@@ -184,7 +212,9 @@ internal static class ShellEndpoints
                     CreatedUtc: entry.Campaign?.CreatedUtc,
                     UpdatedUtc: entry.Campaign?.UpdatedUtc,
                     HeadSequence: entry.Campaign?.HeadSequence,
-                    Error: entry.Error is null ? null : "Campaign metadata could not be read."));
+                    Error: entry.Error is null ? null : "Campaign metadata could not be read.",
+                    LatestCheckpointLabel: latestLabel,
+                    CheckpointCount: checkpointCount));
             }
 
             stored.Sort((a, b) => Nullable.Compare(b.UpdatedUtc, a.UpdatedUtc));

@@ -784,6 +784,61 @@ main.map-workbench {
   gap: 0.5rem;
 }
 
+.menu-campaign-card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.55rem;
+}
+
+.menu-campaign-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.menu-campaign-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.menu-checkpoint-drawer {
+  border-top: 1px solid #24455f;
+  padding-top: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.menu-checkpoint-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.menu-checkpoint-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  background: rgba(7, 17, 26, 0.72);
+  border: 1px solid #1e384d;
+  border-radius: 4px;
+}
+
+.menu-checkpoint-title {
+  font-size: 0.8rem;
+  color: #e2effa;
+}
+
 .shell-error {
   background: #2d1417;
   border: 1px solid #964549;
@@ -818,8 +873,13 @@ main.map-workbench {
     grid-template-columns: minmax(0, 1fr);
     min-height: auto;
     padding: 0.25rem;
-    padding-bottom: calc(4rem + env(safe-area-inset-bottom, 0));
+    padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0));
     gap: 0.45rem;
+  }
+
+  .shell-page {
+    padding: 0.55rem;
+    padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0));
   }
 
   .workbench-map-col {
@@ -898,9 +958,13 @@ main.map-workbench {
 }
 
 @media (max-width: 960px) and (orientation: landscape) and (max-height: 520px) {
+  .map-workbench,
+  .shell-page {
+    padding-bottom: 0.75rem;
+  }
+
   .map-workbench {
     grid-template-columns: minmax(0, 1.35fr) minmax(240px, 0.9fr);
-    padding-bottom: 0.5rem;
   }
 
   .workbench-map-col {

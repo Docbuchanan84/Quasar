@@ -17,11 +17,14 @@ public sealed partial class SqliteCampaignStore
             && SeededCampaignCheckpoint.IsSeededStorageFormatVersion(discovery.Checkpoints[0].StateFormatVersion);
     }
 
-    public CampaignInfo CreateSeededCampaign(string displayName, string gameBuild, SeededCampaign seededCampaign)
+    public CampaignInfo CreateSeededCampaign(string displayName, string gameBuild, SeededCampaign seededCampaign,
+        string? initialCheckpointLabel = null)
     {
         ArgumentNullException.ThrowIfNull(seededCampaign);
         RequireInputText(displayName, MaxLabelLength, nameof(displayName));
         RequireInputText(gameBuild, MaxBuildLength, nameof(gameBuild));
+        if (initialCheckpointLabel is not null)
+            RequireInputText(initialCheckpointLabel, MaxLabelLength, nameof(initialCheckpointLabel));
 
         var (checkpoint, payload) = EncodeSeededCheckpoint(seededCampaign);
         var now = DateTimeOffset.UtcNow;
@@ -36,7 +39,8 @@ public sealed partial class SqliteCampaignStore
                 VALUES (1, $id, $name, $now, $now, 0);
                 """, ("$id", IdText(campaign.Id)), ("$name", displayName), ("$now", UtcText(now)));
             insert.ExecuteNonQuery();
-            var saved = InsertSeededCheckpoint(connection, transaction, campaign, CheckpointKind.Recovery, null,
+            var initialKind = initialCheckpointLabel is not null ? CheckpointKind.Named : CheckpointKind.Recovery;
+            var saved = InsertSeededCheckpoint(connection, transaction, campaign, initialKind, initialCheckpointLabel,
                 gameBuild, checkpoint, payload);
             campaign = campaign with { HeadSequence = saved.Sequence, UpdatedUtc = saved.CreatedUtc };
             transaction.Commit();

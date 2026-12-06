@@ -356,7 +356,40 @@ public sealed partial class UniverseSession
         }
     }
 
-    public UniverseSessionStatus LoadCampaign(SessionVersion expected, Guid campaignId)
+    public UniverseSessionStatus SaveAsNewCampaign(SessionVersion expected, string displayName)
+    {
+        var trimmed = displayName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+            throw new ArgumentException("Campaign display name is required.", nameof(displayName));
+
+        byte[] snapshotBytes;
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before saving as a new campaign.");
+            snapshotBytes = RequireCampaignLocked().Save();
+        }
+
+        var cloned = SeededCampaign.Restore(snapshotBytes);
+        var storedInfo = store.CreateSeededCampaign(trimmed, GameBuild, cloned, initialCheckpointLabel: trimmed);
+        var checkpoints = store.ListCheckpoints(storedInfo.Id);
+
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            campaign = cloned;
+            campaignInfo = storedInfo;
+            lastCheckpoint = checkpoints.Count > 0 ? checkpoints[0] : null;
+            instanceId = Guid.NewGuid().ToString();
+            revision = 0;
+            dirty = false;
+            ResetClockAndPreviewsLocked();
+            return BuildStatusLocked();
+        }
+    }
+
+    public UniverseSessionStatus LoadCampaign(SessionVersion expected, Guid campaignId, Guid? checkpointId = null)
     {
         lock (gate)
             RequireCurrentLocked(expected);
@@ -364,15 +397,25 @@ public sealed partial class UniverseSession
         var info = store.GetCampaign(campaignId);
         if (!store.IsSeededCampaign(campaignId))
             throw new InvalidDataException("The selected campaign is a legacy single-system campaign, not a seeded universe campaign.");
-        var recovery = store.LoadLatestValidSeededCheckpoint(campaignId);
-        if (recovery.Checkpoint is null)
-            throw new InvalidDataException("No valid seeded checkpoint could be recovered for this campaign.");
+
+        LoadedSeededCheckpoint loaded;
+        if (checkpointId is { } cpId)
+        {
+            loaded = store.LoadSeededCheckpoint(campaignId, cpId);
+        }
+        else
+        {
+            var recovery = store.LoadLatestValidSeededCheckpoint(campaignId);
+            if (recovery.Checkpoint is null)
+                throw new InvalidDataException("No valid seeded checkpoint could be recovered for this campaign.");
+            loaded = recovery.Checkpoint;
+        }
 
         lock (gate)
         {
-            campaign = recovery.Checkpoint.Campaign;
+            campaign = loaded.Campaign;
             campaignInfo = info;
-            lastCheckpoint = recovery.Checkpoint.Info;
+            lastCheckpoint = loaded.Info;
             instanceId = Guid.NewGuid().ToString();
             revision = 0;
             dirty = false;

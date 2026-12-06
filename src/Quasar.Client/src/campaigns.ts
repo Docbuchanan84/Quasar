@@ -46,6 +46,7 @@ export type CampaignAction =
   | { route: 'new'; displayName: string }
   | { route: 'save' }
   | { route: 'save-named'; label: string }
+  | { route: 'save-as'; displayName: string }
   | { route: 'continue'; campaignId: string }
   | { route: 'load'; campaignId: string; checkpointId: string }
 
