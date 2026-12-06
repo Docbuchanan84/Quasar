@@ -1,5 +1,22 @@
 # Development log
 
+## 2026-12-06 — Procedural Planetary Surface Fidelity v2 & Hybrid Ever-Scaling Vector Rendering
+
+- **Authoritative v2 procedural surface engine (`PlanetaryBackbone.cs`, `PlanetaryLocalGeography.cs`, `PlanetaryGeography.cs`, `PlanetaryEnvironmentProviders.cs`, `SeededCampaign.cs`, `PlanetaryGeographyEndpoints.cs`):**
+  - Bumped `planetary-environment` to **v2** (retaining restore compatibility with v1 manifests so existing local saves upgrade smoothly) and raised default cubed-sphere backbone resolution to **`6 × 64²` (24,576 cells, 576.2 KiB/planet)** using the globally shared immutable `PlanetaryGridTopology`.
+  - Replaced plain 3-octave value noise with zero-allocation C²-continuous 3D quintic Perlin gradient noise, two-scale 3D spherical domain warping (producing natural peninsulas, bays, fjords, and island arcs/archipelagos), tectonic cordillera belts, and a fast 2×2×2 lattice Voronoi multi-scale impact crater field for airless, dry, and frozen worlds (`0.0` pole error, `0.0` antimeridian seam error, and strict cross-LOD `HydroClass` invariance).
+  - Eliminated coarse cubed-sphere water/ice/geology square artifacts: inland lakes (`InlandLiquid`) smooth against continuous basin spill elevations, polar/sea ice uses continuous climate+elevation fields, geology/resource provinces use continuous domain-warped fields, and rivers no longer flood entire backbone cells.
+  - Fixed `ExtractMappedRivers` / added `ExtractMappedRiverFeatures` to clip Strahler multi-order (`1..5`) meandering river polylines (with 6-step binary-search coastline mouth snapping) via Liang–Barsky into tile-normalized `[0..1, 0..1]` coordinates, backed by a compact O(1) CSR cell-to-segment spatial index for gentle river valley incision (`>85%` of cells skip with zero loop work).
+- **2D PixiJS hybrid ever-scaling vector renderer (`terrainTiles.ts`, `planetGeography.ts`, `PlanetMap2d.tsx`, `planets.css`):**
+  - Decoupled clean raster terrain underlays (`128 × 128` 4× sub-cell bilinear shoreline/ice/hillshade rendering = 64 KiB VRAM/tile, 4× smaller GPU footprint than the old 256×256 bitmaps) from cached vector geometry (`coastlineSegments`, `extractTerrainVectors`) so toggling contours or stepping contour intervals reuses GPU textures with zero pixel regeneration.
+  - Lifted coastlines/lake shorelines, Strahler multi-order rivers (progressively revealing fine tributaries on zoom), and major/minor contours into batched live screen-space PixiJS `Graphics` strokes that stay hairline-sharp at every zoom level.
+  - Replaced blurry rasterized contour text with a pooled 20-element screen-space DOM label overlay using GPU-composited `translate3d`, greedy de-overlap, and a bottom-left safe zone clearing the zoom controls.
+- **3D Babylon.js globe vector overlays (`PlanetMap3d.tsx`):**
+  - Added GPU-texture reuse across contour updates and 2–4 batched `MeshBuilder.CreateLineSystem` vector overlays (coastlines, rivers, major/minor contours with a 6,000-segment mobile cap) draped cleanly onto the 3D ellipsoid.
+- **Performance & verification (`PlanetaryBackboneTests.cs`, `map-coordinates.test.mjs`, `Benchmark-PlanetaryBackbone.cs`):**
+  - Release-mode benchmark (`CubedSphere res=64`, 24,576 cells, `576.2 KiB` retained, `0.0` pole/seam error, acyclic drainage): `4,000` surface samples in `7.36 ms` (dry + 2-scale craters, `1.84 µs/sample`), `14.24 ms` (frozen), `14.74 ms` (wet including first-sample river network build).
+  - Verified full `scripts/Verify.ps1` suite (`472` xUnit tests, `0` warnings/errors, `oxlint`, renderer check, all client coordinate/vector/map tests, Vite production build) and live desktop browser inspection on generated `WetTerrestrial` world `QS-DB4FEA0E A III` in both 2D Surface (overview + 4× zoom) and 3D Globe with zero console or network errors. Physical iPhone 17 Pro Safari validation remains an explicit owner check.
+
 ## 2026-12-06 — Celestial Body Workspace map-first layout, 2D full-viewport infinite wrap, smooth zoom contours, and subsurface geology chart
 
 - **Map-first Celestial Body Workspace (`ContextualWorkspaces.tsx`):**

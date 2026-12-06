@@ -1,9 +1,10 @@
-# Planetary environment backbones (Phase H1)
+# Planetary environment backbones (Phase H1 / v2)
 
-Issue [#80](https://github.com/Docbuchanan84/Quasar/issues/80) implements stage
-`planetary-environment` v1 in `src/Quasar.Simulation/PlanetaryBackbone.cs` and
-compares cubed-sphere vs latitude/longitude backbone topologies before adopting
-cubed-sphere as the default.
+Issue [#80](https://github.com/Docbuchanan84/Quasar/issues/80) introduced stage
+`planetary-environment` in `src/Quasar.Simulation/PlanetaryBackbone.cs`, and
+**v2** upgrades default resolution to `6 × 64²` with two-scale 3D spherical
+domain warping, multi-scale 2×2×2 Voronoi impact craters, continuous
+lake/ice/geology fields, and Strahler multi-order clipped vector rivers.
 
 ## Architecture
 
@@ -13,9 +14,11 @@ cubed-sphere as the default.
   and 4-neighbor adjacency shared across all planets for a given topology and
   resolution, cutting per-planet retained RAM by 40%) covering canonical relief,
   sea level, Priority-Flood directed drainage (guaranteed acyclic),
-  ocean/inland-lake/river/ice/dry hydro classes, and geologic provinces.
-- **Adopted default topology — Cubed-Sphere (`6 × 32²` = 6,144 cells, 144.2 KiB
-  per-planet retained; `6 × 64²` = 24,576 cells, 576.2 KiB per-planet retained):**
+  ocean/inland-lake/river/ice/dry hydro classes, Strahler multi-order meandering
+  tile-clipped river polylines with an O(1) CSR segment index, and continuous
+  warped tectonic provinces.
+- **Adopted default topology — Cubed-Sphere (`6 × 64²` = 24,576 cells, 576.2 KiB
+  per-planet retained; `6 × 32²` = 6,144 cells, 144.2 KiB per-planet retained):**
   Eliminates polar singularity, keeps cell area distortion bounded (~4.87×–5.03×
   vs 35.0×–70.7× on matched lat/lon grids), and closes pole and antimeridian
   seams to zero error via 3D unit-direction field evaluation. Also shared with

@@ -18,9 +18,11 @@ import {
 } from '../src/planets/planetProjection.ts'
 import {
   automaticContourStep,
+  coastlineSegments,
   contourSegments,
   contourStepNearest,
   contourValues,
+  extractTerrainVectors,
   minimumContourStep,
   tileBounds,
   visibleTerrainPlan,
@@ -481,4 +483,55 @@ test('scale bars fit in the overlay and show the distance represented by their w
   for (const invalidScale of [0, -1, Infinity, NaN]) {
     assert.equal(mapRuler(invalidScale), null)
   }
+})
+
+test('vector terrain extraction produces sub-cell coastlines, multi-order rivers, and contour label anchors', () => {
+  const tile = {
+    level: 1,
+    x: 0,
+    y: 0,
+    side: 3,
+    heightsMetres: [
+      -200, 100, 600,
+      -100, 200, 800,
+      50, 400, 1100,
+    ],
+    hydrologyClasses: [
+      'ocean', 'dry', 'dry',
+      'ocean', 'dry', 'dry',
+      'dry', 'dry', 'dry',
+    ],
+    liquidSurfacesMetres: [
+      0, null, null,
+      0, null, null,
+      null, null, null,
+    ],
+    riverLines: [
+      [[0.85, 0.85], [0.55, 0.55], [0.22, 0.35]],
+      [[0.75, 0.15], [0.55, 0.55]],
+    ],
+    riverOrders: [4, 1],
+  }
+
+  const coast = coastlineSegments(tile)
+  assert.ok(coast.length >= 4 && coast.length % 4 === 0, 'Expected packed coastline segments [x1,y1,x2,y2,...]')
+  for (const coord of coast) {
+    assert.ok(coord >= 0 && coord <= 1, `Expected normalized coastline coord in [0,1], got ${coord}`)
+  }
+
+  const vectors = extractTerrainVectors(
+    tile,
+    { layer: 'imagery', contours: true, bathymetry: false, intervalMetres: 100 },
+    { environmentClass: 'WetTerrestrial', hasStaticPhoto: false },
+  )
+  assert.equal(vectors.showCoastlines, true)
+  assert.equal(vectors.showRivers, true)
+  assert.equal(vectors.showContours, true)
+  assert.equal(vectors.rivers.length, 2)
+  assert.equal(vectors.rivers[0].order, 4)
+  assert.equal(vectors.rivers[1].order, 1)
+  assert.equal(vectors.rivers[0].points.length, 6)
+  assert.ok(vectors.majorContours.length > 0, 'Expected major 500 m / 1000 m contour segments')
+  assert.ok(vectors.minorContours.length > 0, 'Expected minor 100 m contour segments')
+  assert.ok(vectors.labels.length >= 1, 'Expected at least one screen-space contour label anchor')
 })

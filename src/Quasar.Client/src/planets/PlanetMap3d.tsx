@@ -18,6 +18,90 @@ import { globeCoordinate, globePoint, globeRayHit, wrapLongitude } from './plane
 import { fixtureKinds, type PlanetMapProps } from './planetary'
 import { tileBounds, type TerrainView, type TerrainVisual } from './terrainTiles'
 
+const MAX_3D_MINOR_SEGMENTS = 6000
+
+function projectTileVectorPoint(
+  u: number,
+  v: number,
+  bounds: { west: number; east: number; north: number; south: number },
+  polarRatio: number,
+  lift: number,
+): Vector3 {
+  const p = globePoint({
+    latitudeDegrees: bounds.north + v * (bounds.south - bounds.north),
+    longitudeDegrees: bounds.west + u * (bounds.east - bounds.west),
+  }, polarRatio, lift)
+  return new Vector3(p.x, p.y, p.z)
+}
+
+function makeTerrainVectorLines(scene: Scene, visuals: TerrainVisual[], polarRatio: number): Mesh[] {
+  const coastLines: Vector3[][] = []
+  const riverLines: Vector3[][] = []
+  const majorLines: Vector3[][] = []
+  const minorLines: Vector3[][] = []
+  let bathymetry = false
+
+  for (const visual of visuals) {
+    const bounds = tileBounds(visual.tile)
+    const { vectors } = visual
+    if (vectors.showCoastlines && vectors.coastlines.length > 0) {
+      const segs = vectors.coastlines
+      for (let i = 0; i < segs.length; i += 4) {
+        coastLines.push([
+          projectTileVectorPoint(segs[i], segs[i + 1], bounds, polarRatio, 0.0024),
+          projectTileVectorPoint(segs[i + 2], segs[i + 3], bounds, polarRatio, 0.0024),
+        ])
+      }
+    }
+    if (vectors.showRivers && vectors.rivers.length > 0) {
+      const minOrder = visual.tile.level >= 2 ? 1 : 2
+      for (const river of vectors.rivers) {
+        if (river.order < minOrder || river.points.length < 4) continue
+        const poly: Vector3[] = []
+        for (let p = 0; p < river.points.length; p += 2) {
+          poly.push(projectTileVectorPoint(river.points[p], river.points[p + 1], bounds, polarRatio, 0.0026))
+        }
+        riverLines.push(poly)
+      }
+    }
+    if (vectors.showContours) {
+      bathymetry = vectors.bathymetry
+      const majors = vectors.majorContours
+      for (let i = 0; i < majors.length; i += 4) {
+        majorLines.push([
+          projectTileVectorPoint(majors[i], majors[i + 1], bounds, polarRatio, 0.0028),
+          projectTileVectorPoint(majors[i + 2], majors[i + 3], bounds, polarRatio, 0.0028),
+        ])
+      }
+      if (minorLines.length < MAX_3D_MINOR_SEGMENTS) {
+        const minors = vectors.minorContours
+        for (let i = 0; i < minors.length && minorLines.length < MAX_3D_MINOR_SEGMENTS; i += 4) {
+          minorLines.push([
+            projectTileVectorPoint(minors[i], minors[i + 1], bounds, polarRatio, 0.0025),
+            projectTileVectorPoint(minors[i + 2], minors[i + 3], bounds, polarRatio, 0.0025),
+          ])
+        }
+      }
+    }
+  }
+
+  const meshes: Mesh[] = []
+  const build = (name: string, lines: Vector3[][], hex: string, alpha = 1) => {
+    if (lines.length === 0) return
+    const system = MeshBuilder.CreateLineSystem(name, { lines, useVertexAlpha: false }, scene)
+    system.isPickable = false
+    system.color = Color3.FromHexString(hex)
+    system.alpha = alpha
+    meshes.push(system)
+  }
+
+  build('terrain-contours-minor', minorLines, bathymetry ? '#5c95c4' : '#bbaa86', 0.55)
+  build('terrain-contours-major', majorLines, bathymetry ? '#96d8f5' : '#ede3c4', 0.86)
+  build('terrain-coastlines', coastLines, '#a6daf0', 0.88)
+  build('terrain-rivers', riverLines, '#6fd2f5', 0.92)
+  return meshes
+}
+
 function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: number) {
   const bounds = tileBounds(visual.tile)
   const name = `terrain-${visual.tile.level}-${visual.tile.x}-${visual.tile.y}`
@@ -198,13 +282,22 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       target.isPickable = false
       target.renderingGroupId = 1
       let terrainMeshes: Mesh[] = []
+      let terrainVectorMeshes: Mesh[] = []
       let activeVisuals: TerrainVisual[] | undefined
+      let activeCanvases: HTMLCanvasElement[] = []
       const syncMarkers = () => {
         const { entities, selectedId, target: point, terrain } = current.current
         if (terrain.visuals !== activeVisuals) {
           activeVisuals = terrain.visuals
-          for (const patch of terrainMeshes) patch.dispose(false, true)
-          terrainMeshes = activeVisuals.map((visual) => makeTerrainPatch(scene, visual, polarRatio))
+          const sameRasters = activeVisuals.length === activeCanvases.length
+            && activeVisuals.every((item, idx) => item.canvas === activeCanvases[idx])
+          if (!sameRasters) {
+            activeCanvases = activeVisuals.map((item) => item.canvas)
+            for (const patch of terrainMeshes) patch.dispose(false, true)
+            terrainMeshes = activeVisuals.map((visual) => makeTerrainPatch(scene, visual, polarRatio))
+          }
+          for (const lineMesh of terrainVectorMeshes) lineMesh.dispose(false, true)
+          terrainVectorMeshes = makeTerrainVectorLines(scene, activeVisuals, polarRatio)
         }
         const ids = new Set(entities.map((entity) => entity.id))
         for (const [id, marker] of markers) {

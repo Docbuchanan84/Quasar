@@ -13,7 +13,7 @@ public sealed class UniverseGeneratorPins
         [StellarGenerator.StageName] = [StellarGenerator.StageVersion],
         [SystemFormationGenerator.StageName] = [SystemFormationGenerator.StageVersion],
         [SystemCatalogueBuilder.StageName] = [SystemCatalogueBuilder.StageVersion],
-        [PlanetaryBackboneBuilder.StageName] = [PlanetaryBackboneBuilder.StageVersion],
+        [PlanetaryBackboneBuilder.StageName] = [1u, PlanetaryBackboneBuilder.StageVersion],
     });
 
     private readonly IReadOnlyDictionary<string, ImmutableHashSet<uint>> supported;

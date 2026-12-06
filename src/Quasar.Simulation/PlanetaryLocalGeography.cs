@@ -72,7 +72,8 @@ public sealed record CanonicalGeographyTile(
     string? VerticalDatum,
     double TileSpacingKm,
     long EstimatedBytes,
-    string?[]? BiomeIds = null)
+    string?[]? BiomeIds = null,
+    int[]? RiverOrders = null)
 {
     /// <summary>Canonical geodetic coordinate for a vertex on the equirectangular display tile grid.</summary>
     public static GeodeticPosition PointAtVertex(int level, int x, int y, int side, int row, int column)
@@ -234,8 +235,8 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         var tileDegrees = 180.0 / rows;
         var west = x * tileDegrees - 180.0;
         var north = 90.0 - y * tileDegrees;
-        var rivers = world.MappedRiverLines(west, north - tileDegrees, west + tileDegrees, north);
-        var estimatedBytes = EstimateTileBytes(length, rivers);
+        var (rivers, riverOrders) = world.MappedRiverFeatures(west, north - tileDegrees, west + tileDegrees, north);
+        var estimatedBytes = EstimateTileBytes(length, rivers, riverOrders);
         return new(
             level, x, y, side,
             relief, bed, liquid, hydro, geology, resources, rivers,
@@ -244,7 +245,8 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             description.VerticalDatum,
             spacingKm,
             estimatedBytes,
-            biomes);
+            biomes,
+            riverOrders);
 
         static double? Metres(double? heightKm) => heightKm is { } value ? Math.Round(value * 1000.0, 1) : null;
     }
@@ -385,7 +387,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             ? FormattableString.Invariant($"{worldVersion}/{level}/{x}/{y}")
             : FormattableString.Invariant($"{scopeKey}|{worldVersion}/{level}/{x}/{y}");
 
-    private static long EstimateTileBytes(int length, double[][][]? rivers)
+    private static long EstimateTileBytes(int length, double[][][]? rivers, int[]? riverOrders = null)
     {
         // 3 double?[] arrays (16 B/elem) + 3 string?[] ref arrays (8 B/elem) + object/string overhead
         long bytes = length * (3L * 16 + 3L * 8) + 2_048;
@@ -394,6 +396,8 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             foreach (var line in rivers)
                 bytes += 32 + line.LongLength * 32;
         }
+        if (riverOrders is not null)
+            bytes += 24 + riverOrders.LongLength * sizeof(int);
         return bytes;
     }
 

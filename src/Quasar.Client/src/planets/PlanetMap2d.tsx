@@ -84,8 +84,155 @@ function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: n
   }
 }
 
+const MAX_CONTOUR_LABELS = 20
+
+function drawTileVectors(
+  vg: Graphics,
+  visuals: TerrainVisual[],
+  left: number,
+  top: number,
+  size: number,
+  width: number,
+  height: number,
+  labelCandidates: Array<{ x: number; y: number; text: string; bathymetry: boolean }>,
+) {
+  const halfSize = size * 0.5
+  const margin = 24
+  const zoomScale = Math.max(1, Math.min(1.55, Math.log2(Math.max(2, size / 320)) * 0.16 + 0.9))
+
+  // Batch passes across all visible tiles for minimum PixiJS GPU draw calls:
+  // 1. Minor contours
+  let drewMinor = false
+  let minorBathymetry = false
+  for (let v = 0; v < visuals.length; v++) {
+    const { tile, vectors } = visuals[v]
+    if (!vectors.showContours || vectors.minorContours.length === 0) continue
+    const b = tileBounds(tile)
+    const tx = left + ((b.west + 180) / 360) * size
+    const ty = top + ((90 - b.north) / 180) * halfSize
+    const tw = ((b.east - b.west) / 360) * size
+    const th = ((b.north - b.south) / 180) * halfSize
+    if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
+    minorBathymetry = vectors.bathymetry
+    const segs = vectors.minorContours
+    for (let i = 0; i < segs.length; i += 4) {
+      const x1 = tx + segs[i] * tw
+      const y1 = ty + segs[i + 1] * th
+      const x2 = tx + segs[i + 2] * tw
+      const y2 = ty + segs[i + 3] * th
+      if ((x1 < -margin && x2 < -margin) || (x1 > width + margin && x2 > width + margin)
+        || (y1 < -margin && y2 < -margin) || (y1 > height + margin && y2 > height + margin)) continue
+      vg.moveTo(x1, y1).lineTo(x2, y2)
+      drewMinor = true
+    }
+  }
+  if (drewMinor) {
+    vg.stroke({ color: minorBathymetry ? 0x5c95c4 : 0xbbaa86, alpha: 0.5, width: 0.75 })
+  }
+
+  // 2. Major contours + collect screen-space DOM label candidates
+  let drewMajor = false
+  let majorBathymetry = false
+  for (let v = 0; v < visuals.length; v++) {
+    const { tile, vectors } = visuals[v]
+    if (!vectors.showContours) continue
+    const b = tileBounds(tile)
+    const tx = left + ((b.west + 180) / 360) * size
+    const ty = top + ((90 - b.north) / 180) * halfSize
+    const tw = ((b.east - b.west) / 360) * size
+    const th = ((b.north - b.south) / 180) * halfSize
+    if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
+    majorBathymetry = vectors.bathymetry
+    const segs = vectors.majorContours
+    for (let i = 0; i < segs.length; i += 4) {
+      const x1 = tx + segs[i] * tw
+      const y1 = ty + segs[i + 1] * th
+      const x2 = tx + segs[i + 2] * tw
+      const y2 = ty + segs[i + 3] * th
+      if ((x1 < -margin && x2 < -margin) || (x1 > width + margin && x2 > width + margin)
+        || (y1 < -margin && y2 < -margin) || (y1 > height + margin && y2 > height + margin)) continue
+      vg.moveTo(x1, y1).lineTo(x2, y2)
+      drewMajor = true
+    }
+    if (tw >= 72) {
+      for (let l = 0; l < vectors.labels.length; l++) {
+        const lbl = vectors.labels[l]
+        const lx = tx + lbl.x * tw
+        const ly = ty + lbl.y * th
+        const inControlSafeZone = lx < 210 && ly > height - 62
+        if (!inControlSafeZone && lx >= 36 && lx <= width - 36 && ly >= 16 && ly <= height - 16) {
+          labelCandidates.push({ x: lx, y: ly, text: lbl.text, bathymetry: vectors.bathymetry })
+        }
+      }
+    }
+  }
+  if (drewMajor) {
+    vg.stroke({ color: majorBathymetry ? 0x96d8f5 : 0xede3c4, alpha: 0.84, width: 1.35 })
+  }
+
+  // 3. Ever-scaling vector coastlines & lake shorelines (subtle contrast halo + crisp shoreline hairline)
+  let drewCoast = false
+  for (let v = 0; v < visuals.length; v++) {
+    const { tile, vectors } = visuals[v]
+    if (!vectors.showCoastlines || vectors.coastlines.length === 0) continue
+    const b = tileBounds(tile)
+    const tx = left + ((b.west + 180) / 360) * size
+    const ty = top + ((90 - b.north) / 180) * halfSize
+    const tw = ((b.east - b.west) / 360) * size
+    const th = ((b.north - b.south) / 180) * halfSize
+    if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
+    const segs = vectors.coastlines
+    for (let i = 0; i < segs.length; i += 4) {
+      const x1 = tx + segs[i] * tw
+      const y1 = ty + segs[i + 1] * th
+      const x2 = tx + segs[i + 2] * tw
+      const y2 = ty + segs[i + 3] * th
+      if ((x1 < -margin && x2 < -margin) || (x1 > width + margin && x2 > width + margin)
+        || (y1 < -margin && y2 < -margin) || (y1 > height + margin && y2 > height + margin)) continue
+      vg.moveTo(x1, y1).lineTo(x2, y2)
+      drewCoast = true
+    }
+  }
+  if (drewCoast) {
+    vg.stroke({ color: 0xa6daf0, alpha: 0.84, width: 1.25 })
+  }
+
+  // 4. Multi-order vector rivers batched by Strahler stream order (fine tributaries fade in smoothly on zoom)
+  const minVisibleOrder = size >= 1500 ? 1 : size >= 760 ? 2 : 3
+  for (let order = minVisibleOrder; order <= 5; order++) {
+    let drewRiver = false
+    for (let v = 0; v < visuals.length; v++) {
+      const { tile, vectors } = visuals[v]
+      if (!vectors.showRivers || vectors.rivers.length === 0) continue
+      const b = tileBounds(tile)
+      const tx = left + ((b.west + 180) / 360) * size
+      const ty = top + ((90 - b.north) / 180) * halfSize
+      const tw = ((b.east - b.west) / 360) * size
+      const th = ((b.north - b.south) / 180) * halfSize
+      if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
+      for (let r = 0; r < vectors.rivers.length; r++) {
+        const river = vectors.rivers[r]
+        if (Math.min(5, Math.max(1, river.order)) !== order) continue
+        const pts = river.points
+        if (pts.length < 4) continue
+        vg.moveTo(tx + pts[0] * tw, ty + pts[1] * th)
+        for (let p = 2; p < pts.length; p += 2) {
+          vg.lineTo(tx + pts[p] * tw, ty + pts[p + 1] * th)
+        }
+        drewRiver = true
+      }
+    }
+    if (drewRiver) {
+      const baseWidth = (0.78 + order * 0.44) * zoomScale
+      const alpha = Math.min(0.95, 0.68 + order * 0.06)
+      vg.stroke({ color: order >= 3 ? 0x76d6f8 : 0x5ebce3, alpha, width: baseWidth })
+    }
+  }
+}
+
 export default function PlanetMap2d(props: PlanetMapProps) {
   const host = useRef<HTMLDivElement>(null)
+  const labelLayer = useRef<HTMLDivElement>(null)
   const current = useRef(props)
   const redraw = useRef(() => {})
   const action = useRef<(action: MapAction) => void>(() => {})
@@ -122,10 +269,26 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const surfaceGraphics = new Graphics()
       const staticLayer = new Container()
       const terrainLayer = new Container()
+      const vectorGraphics = new Graphics()
       const graphics = new Graphics()
       const terrainGroups: Container[] = []
-      app.stage.addChild(surfaceGraphics, staticLayer, terrainLayer, graphics)
+      app.stage.addChild(surfaceGraphics, staticLayer, terrainLayer, vectorGraphics, graphics)
+
+      // Reusable pool of DOM spans for Retina-crisp screen-space contour labels (zero React renders during pan/zoom).
+      const labelPool: HTMLSpanElement[] = []
+      if (labelLayer.current) {
+        labelLayer.current.textContent = ''
+        for (let i = 0; i < MAX_CONTOUR_LABELS; i++) {
+          const span = document.createElement('span')
+          span.className = 'map-contour-label'
+          span.style.display = 'none'
+          labelLayer.current.appendChild(span)
+          labelPool.push(span)
+        }
+      }
+
       let activeVisuals: TerrainVisual[] | undefined
+      let activeCanvases: HTMLCanvasElement[] = []
       let terrainTextures: Texture[] = []
       const populateTerrainGroup = (group: Container, visuals: TerrainVisual[], textures: Texture[]) => {
         for (const child of group.removeChildren()) child.destroy()
@@ -158,6 +321,11 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const syncTerrain = (visuals: TerrainVisual[]) => {
         if (visuals === activeVisuals) return
         activeVisuals = visuals
+        // Reuse GPU textures whenever only contour vectors changed (same raster canvas references).
+        const sameRasters = visuals.length === activeCanvases.length
+          && visuals.every((item, idx) => item.canvas === activeCanvases[idx])
+        if (sameRasters) return
+        activeCanvases = visuals.map((item) => item.canvas)
         for (const group of terrainGroups) for (const child of group.removeChildren()) child.destroy()
         for (const item of terrainTextures) item.destroy(true)
         terrainTextures = visuals.map(({ canvas }) => Texture.from(canvas, true))
@@ -187,6 +355,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const render = () => {
         if (document.hidden) return
         surfaceGraphics.clear()
+        vectorGraphics.clear()
         graphics.clear()
         const view = frame()
         const { width, height, size, x, y, minCopy, maxCopy } = view
@@ -206,6 +375,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         for (let i = copyCount; i < terrainGroups.length; i++) terrainGroups[i].visible = false
         for (let i = copyCount; i < tiles.length; i++) tiles[i].visible = false
         markers = []
+        const labelCandidates: Array<{ x: number; y: number; text: string; bathymetry: boolean }> = []
         for (let idx = 0; idx < copyCount; idx++) {
           const copy = minCopy + idx
           const cx = x + copy * size
@@ -228,6 +398,9 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           }
           if (!visible) continue
           surfaceGraphics.rect(left, top, size, size / 2).fill(0x152d3d)
+          if (terrain.visuals.length > 0) {
+            drawTileVectors(vectorGraphics, terrain.visuals, left, top, size, width, height, labelCandidates)
+          }
           // Draw north/south pole edges only so east-west wrapping across ±180° is seamless.
           graphics.moveTo(left, top).lineTo(left + size, top).stroke({ color: 0x7195a8, width: 1 })
           graphics.moveTo(left, bottom).lineTo(left + size, bottom).stroke({ color: 0x7195a8, width: 1 })
@@ -239,6 +412,30 @@ export default function PlanetMap2d(props: PlanetMapProps) {
             const gy = y + row * size / 12
             gridLine(left, gy, left + size, gy, row === 0)
           }
+        }
+        // Update pooled screen-space DOM contour labels with greedy de-overlap (zero layout thrash).
+        let placed = 0
+        const placedCoords: Array<{ x: number; y: number }> = []
+        for (let c = 0; c < labelCandidates.length && placed < labelPool.length; c++) {
+          const cand = labelCandidates[c]
+          let overlaps = false
+          for (let p = 0; p < placedCoords.length; p++) {
+            if (Math.abs(placedCoords[p].x - cand.x) < 74 && Math.abs(placedCoords[p].y - cand.y) < 22) {
+              overlaps = true
+              break
+            }
+          }
+          if (overlaps) continue
+          const span = labelPool[placed]
+          span.textContent = cand.text
+          span.dataset.mode = cand.bathymetry ? 'bathymetry' : 'elevation'
+          span.style.transform = `translate3d(${Math.round(cand.x)}px, ${Math.round(cand.y)}px, 0) translate(-50%, -50%)`
+          span.style.display = 'block'
+          placedCoords.push({ x: cand.x, y: cand.y })
+          placed++
+        }
+        for (let i = placed; i < labelPool.length; i++) {
+          labelPool[i].style.display = 'none'
         }
         // Render symbols after all neighbouring copies so seam markers remain selectable on both sides.
         for (let copy = minCopy; copy <= maxCopy; copy++) {
@@ -394,6 +591,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
   return (
     <>
       <div className="map-canvas" ref={host} />
+      <div className="map-contour-labels" ref={labelLayer} aria-hidden="true" />
       {error ? <p className="map-error" role="alert">2D display unavailable. Use the coordinate form or switch to 3D.</p>
         : <PlanetMapControls action={(control) => action.current(control)} />}
     </>
