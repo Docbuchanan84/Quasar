@@ -55,8 +55,12 @@ import {
 import { buildRouteUrl, parseRouteUrl } from '../src/shell/routing.ts'
 import {
   buildPlanetArtSpec,
+  computePlanetSpinRadians,
+  computeStarLightScenePosition,
+  computeStarScreenAngle2d,
   fbm3d,
   planetArtCacheKey,
+  starLightTintRgb,
 } from '../src/planets/planetArtModel.ts'
 
 test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
@@ -710,4 +714,30 @@ test('procedural planet art derives deterministic Sol presets and data-driven ge
   const n2 = fbm3d(0.4, -0.5, 0.7, frozenMoon.seed, 4)
   assert.equal(n1, n2)
   assert.ok(n1 >= 0 && n1 <= 1)
+
+  // 2D star-relative day/night terminator angles point accurately toward the primary star
+  const starAtOrigin = { x: 0, y: 0, z: 0 }
+  assert.ok(Math.abs(computeStarScreenAngle2d({ x: -100, y: 0 }, starAtOrigin) - 0) < 1e-9)
+  assert.ok(Math.abs(computeStarScreenAngle2d({ x: 0, y: 100 }, starAtOrigin) - Math.PI / 2) < 1e-9)
+  assert.ok(Math.abs(computeStarScreenAngle2d({ x: 0, y: -100 }, starAtOrigin) + Math.PI / 2) < 1e-9)
+  assert.equal(computeStarScreenAngle2d({ x: 0, y: 0 }, starAtOrigin), null)
+
+  // 3D floating-origin star light position stays exact nearby and safely clamped at extreme deep zoom
+  const nearLight = computeStarLightScenePosition(starAtOrigin, { x: 150, y: 0, z: 0 }, 1, 10_000)
+  assert.equal(nearLight.x, -150)
+  const farLight = computeStarLightScenePosition(starAtOrigin, { x: 1e9, y: 0, z: 0 }, 1, 10_000)
+  assert.ok(Math.abs(farLight.x + 10_000) < 1e-3 && farLight.y === 0 && farLight.z === 0)
+
+  // Planetary spin advances cleanly over 6 hours (quarter rotation for 24h day) and preserves precision over 100 years
+  const s0 = computePlanetSpinRadians('0', 24, 0)
+  const s6h = computePlanetSpinRadians(String(6n * 36_000_000_000n), 24, 0)
+  assert.ok(Math.abs(s6h - s0 - Math.PI / 2) < 1e-9)
+  const s100y = computePlanetSpinRadians(String(36500n * 24n * 36_000_000_000n), 24, 0)
+  assert.ok(Math.abs(s100y - s0) < 1e-9)
+
+  // Star spectral lighting tints shift warm for M-class and cool for O-class
+  const mTint = starLightTintRgb('M4V')
+  const oTint = starLightTintRgb('O5V')
+  assert.ok(mTint[0] > mTint[2], 'M-dwarf light should be warmer (R > B)')
+  assert.ok(oTint[2] >= oTint[0], 'O-type star light should be cooler (B >= R)')
 })

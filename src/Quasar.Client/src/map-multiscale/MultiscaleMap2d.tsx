@@ -5,10 +5,16 @@ import { MapGesture, wheelPixels } from '../mapGestures.ts'
 import { MapMotion } from '../mapMotion.ts'
 import {
   PLANET_DISC_RADIUS_PX,
-  getPlanetArtCanvas,
+  getPlanetArt2dAlbedoCanvas,
+  getPlanetTerminatorCanvas,
   subscribePlanetArtTextures,
 } from '../planets/planetArtCanvas.ts'
-import { planetArtCacheKey, type PlanetArtInput } from '../planets/planetArtModel.ts'
+import {
+  buildPlanetArtSpec,
+  computeStarScreenAngle2d,
+  planetArtCacheKey,
+  type PlanetArtInput,
+} from '../planets/planetArtModel.ts'
 import { shipPlumeBlue, tacticalHeadingAngle } from '../shipMapMarker.ts'
 import {
   committedHighlight,
@@ -100,44 +106,80 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
       app.stage.addChild(root)
 
       const labelPool = new Map<string, Text>()
-      const bodySpritePool = new Map<string, { sprite: Sprite; texture: Texture; artKey: string }>()
+      const bodySpritePool = new Map<
+        string,
+        { container: Container; sprite: Sprite; shadow: Sprite | null; texture: Texture; artKey: string; emissive: boolean }
+      >()
       let cachedBodySystemId: string | null = null
+      let terminatorAtmoTexture: Texture | null = null
+      let terminatorAirlessTexture: Texture | null = null
       const orbitSampleCache = new Map<string, ReturnType<typeof sampleOrbitKm>>()
       const motion = new MapMotion()
       const gesture = new MapGesture()
       const pointers = gesture.pointers
       const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
+      function getTerminatorTexture(atmospheric: boolean): Texture | null {
+        if (atmospheric) {
+          if (!terminatorAtmoTexture) {
+            const c = getPlanetTerminatorCanvas(true)
+            if (c) terminatorAtmoTexture = new Texture({ source: new CanvasSource({ resource: c }) })
+          }
+          return terminatorAtmoTexture
+        }
+        if (!terminatorAirlessTexture) {
+          const c = getPlanetTerminatorCanvas(false)
+          if (c) terminatorAirlessTexture = new Texture({ source: new CanvasSource({ resource: c }) })
+        }
+        return terminatorAirlessTexture
+      }
+
       function clearBodySprites() {
         for (const entry of bodySpritePool.values()) {
-          bodySpriteLayer.removeChild(entry.sprite)
-          entry.sprite.destroy({ texture: false })
+          bodySpriteLayer.removeChild(entry.container)
+          entry.container.destroy({ children: true, texture: false })
           entry.texture.destroy(true)
         }
         bodySpritePool.clear()
       }
 
-      function getBodySprite(objectKey: string, art: PlanetArtInput): Sprite | null {
+      function getBodyVisual(objectKey: string, art: PlanetArtInput) {
         const artKey = planetArtCacheKey(art)
         const existing = bodySpritePool.get(objectKey)
         if (existing && existing.artKey === artKey) {
-          existing.sprite.visible = true
-          return existing.sprite
+          existing.container.visible = true
+          return existing
         }
-        const canvas = getPlanetArtCanvas(art)
+        const canvas = getPlanetArt2dAlbedoCanvas(art)
         if (!canvas) return null
         if (existing) {
-          bodySpriteLayer.removeChild(existing.sprite)
-          existing.sprite.destroy({ texture: false })
+          bodySpriteLayer.removeChild(existing.container)
+          existing.container.destroy({ children: true, texture: false })
           existing.texture.destroy(true)
           bodySpritePool.delete(objectKey)
         }
+        const spec = buildPlanetArtSpec(art)
+        const container = new Container()
         const texture = new Texture({ source: new CanvasSource({ resource: canvas }) })
         const sprite = new Sprite(texture)
         sprite.anchor.set(0.5)
-        bodySpriteLayer.addChild(sprite)
-        bodySpritePool.set(objectKey, { sprite, texture, artKey })
-        return sprite
+        container.addChild(sprite)
+
+        let shadow: Sprite | null = null
+        if (art.kind !== 'star') {
+          const termTex = getTerminatorTexture(spec.atmosphereStrength > 0.14)
+          if (termTex) {
+            shadow = new Sprite(termTex)
+            shadow.anchor.set(0.5)
+            shadow.alpha = spec.fissureEmissive ? 0.72 : 1
+            container.addChild(shadow)
+          }
+        }
+
+        bodySpriteLayer.addChild(container)
+        const created = { container, sprite, shadow, texture, artKey, emissive: spec.fissureEmissive }
+        bodySpritePool.set(objectKey, created)
+        return created
       }
 
       let lastMarkers: ScreenMarker[] = []
@@ -219,7 +261,7 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         courseLayer.clear()
         dashLayer.clear()
         markerLayer.clear()
-        for (const entry of bodySpritePool.values()) entry.sprite.visible = false
+        for (const entry of bodySpritePool.values()) entry.container.visible = false
         for (const label of labelPool.values()) label.visible = false
         animatedCourses = []
         lastMarkers = []
@@ -473,10 +515,13 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             }
           }
 
-          // Visible objects -> procedural/authored planet art sprites (scaled smoothly to true scale) + symbolic markers
+          // Visible objects -> procedural/authored planet art sprites (scaled smoothly to true scale) + star-lit day/night terminator
           const rawMarkers: ScreenMarker[] = []
           const objByKey = new Map<string, (typeof activeSystem.objects)[number]>()
           const visualRadiusByKey = new Map<string, number>()
+          const starPosKm = activeSystem.primaryBodyId
+            ? (positionByLocalId.get(activeSystem.primaryBodyId) ?? ZERO_VEC3)
+            : ZERO_VEC3
 
           for (const obj of activeSystem.objects) {
             const lod = evaluateBodyLod(toBodyLodInput(obj), activeSystem.primaryBodyId, kmPerPx, selectedLocalId, trackedLocalId)
@@ -494,7 +539,7 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             const visualDiscR = isCelestial && lod.renderTrueScale ? lod.projectedRadiusPx : symbolicR
             visualRadiusByKey.set(key, visualDiscR)
 
-            // Celestial body rendering: shared planet/star art sprite up to 520px radius, float64 precision horizon arc above
+            // Celestial body rendering: shared planet/star art sprite + real-time star-relative day/night terminator
             let spriteDrawn = false
             if (isCelestial) {
               const spritePad = visualDiscR * 2.1 + 16
@@ -512,11 +557,20 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
                     systemId: activeSystem.systemId,
                     radiusKm: obj.radiusKm,
                   }
-                  const sprite = getBodySprite(key, artInput)
-                  if (sprite) {
+                  const visual = getBodyVisual(key, artInput)
+                  if (visual) {
                     const scale = visualDiscR / PLANET_DISC_RADIUS_PX
-                    sprite.position.set(pt.x, pt.y)
-                    sprite.scale.set(scale)
+                    visual.container.position.set(pt.x, pt.y)
+                    visual.container.scale.set(scale)
+                    if (visual.shadow) {
+                      const sunAngle = computeStarScreenAngle2d(pos, starPosKm)
+                      if (sunAngle !== null) {
+                        visual.shadow.visible = true
+                        visual.shadow.rotation = sunAngle
+                      } else {
+                        visual.shadow.visible = false
+                      }
+                    }
                     spriteDrawn = true
                   }
                 } else if (lod.renderTrueScale) {
@@ -777,6 +831,10 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         redrawRef.current = () => {}
         unsubscribeArt()
         clearBodySprites()
+        terminatorAtmoTexture?.destroy(true)
+        terminatorAtmoTexture = null
+        terminatorAirlessTexture?.destroy(true)
+        terminatorAirlessTexture = null
         cancelAnimationFrame(animationFrame)
         intersection.disconnect()
         reducedMotion.removeEventListener('change', visibility)

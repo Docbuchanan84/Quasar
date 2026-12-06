@@ -19,6 +19,7 @@ export type PlanetArtInput = {
   readonly coreMassFraction?: number | null
   readonly obliquityDegrees?: number | null
   readonly tidallyLocked?: boolean | null
+  readonly rotationPeriodHours?: number | null
   readonly hasSolidSurface?: boolean | null
 }
 
@@ -66,6 +67,7 @@ export type PlanetArtSpec = {
   readonly photoTextureKey: 'earth' | 'mars' | null
   readonly obliquityRad: number
   readonly tidallyLocked: boolean
+  readonly rotationPeriodHours: number
   readonly oceanLevel: number
   readonly polarIceLat: number
   readonly cloudCoverage: number
@@ -218,6 +220,7 @@ function baseSpec(seed: number, archetype: PlanetArtArchetype): PlanetArtSpec {
     photoTextureKey: null,
     obliquityRad: 0.18,
     tidallyLocked: false,
+    rotationPeriodHours: 24,
     oceanLevel: -1,
     polarIceLat: 1.2,
     cloudCoverage: 0,
@@ -273,6 +276,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       ...baseSpec(seed, 'wet-terrestrial'),
       photoTextureKey: 'earth',
       obliquityRad: 0.41,
+      rotationPeriodHours: 23.934,
       oceanLevel: 0.54,
       polarIceLat: 0.78,
       cloudCoverage: 0.48,
@@ -293,6 +297,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       ...baseSpec(seed, 'dry-terrestrial'),
       photoTextureKey: 'mars',
       obliquityRad: 0.44,
+      rotationPeriodHours: 24.623,
       polarIceLat: 0.87,
       atmosphereStrength: 0.28,
       atmosphereColor: [232, 160, 120],
@@ -308,6 +313,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
     return {
       ...baseSpec(seed, 'airless-rocky'),
       obliquityRad: 0.02,
+      rotationPeriodHours: 1407.6,
       surfaceLow: [92, 88, 84],
       surfaceMid: [138, 134, 128],
       surfaceHigh: [172, 168, 162],
@@ -320,6 +326,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
     return {
       ...baseSpec(seed, 'dry-terrestrial'),
       obliquityRad: 0.05,
+      rotationPeriodHours: -5832.5,
       cloudCoverage: 0.94,
       cloudOpacity: 0.88,
       cloudColor: [242, 224, 176],
@@ -336,6 +343,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
     return {
       ...baseSpec(seed, 'gas-giant'),
       obliquityRad: 0.06,
+      rotationPeriodHours: 9.925,
       atmosphereStrength: 0.35,
       atmosphereColor: [232, 204, 162],
       bandFrequency: 11,
@@ -354,6 +362,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
     return {
       ...baseSpec(seed, 'gas-giant'),
       obliquityRad: 0.46,
+      rotationPeriodHours: 10.656,
       atmosphereStrength: 0.32,
       atmosphereColor: [240, 222, 176],
       bandFrequency: 9,
@@ -380,6 +389,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
     return {
       ...baseSpec(seed, 'ice-giant'),
       obliquityRad: 1.28,
+      rotationPeriodHours: -17.24,
       atmosphereStrength: 0.52,
       atmosphereColor: [168, 236, 242],
       bandFrequency: 5,
@@ -406,6 +416,7 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
     return {
       ...baseSpec(seed, 'ice-giant'),
       obliquityRad: 0.49,
+      rotationPeriodHours: 16.11,
       atmosphereStrength: 0.62,
       atmosphereColor: [112, 174, 255],
       bandFrequency: 7,
@@ -423,6 +434,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
   if (id === 'moon-luna' || id === 'moon-moon') {
     return {
       ...baseSpec(seed, 'airless-rocky'),
+      tidallyLocked: true,
+      rotationPeriodHours: 655.7,
       surfaceLow: [104, 108, 114],
       surfaceMid: [158, 162, 166],
       surfaceHigh: [192, 196, 200],
@@ -513,6 +526,12 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
   const radiusKm = input.radiusKm ?? (input.kind === 'moon' ? 1400 : 5500)
   const obliquityRad = (((input.obliquityDegrees ?? ((seed % 34) - 17)) * Math.PI) / 180)
   const tidallyLocked = Boolean(input.tidallyLocked)
+  const rotationPeriodHours =
+    input.rotationPeriodHours && Number.isFinite(input.rotationPeriodHours) && Math.abs(input.rotationPeriodHours) > 0.1
+      ? input.rotationPeriodHours
+      : input.kind === 'planet' && env.includes('giant')
+        ? 11 + (seed % 9)
+        : 16 + (seed % 36)
   const albedoScale = 0.76 + albedo * 0.46
 
   // Irregular small bodies & tiny moons (< 380 km radius)
@@ -521,6 +540,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
     return {
       ...baseSpec(seed, 'irregular-body'),
       obliquityRad,
+      rotationPeriodHours,
       surfaceLow: scaleRgb(tint, 0.65 * albedoScale),
       surfaceMid: scaleRgb(tint, 0.96 * albedoScale),
       surfaceHigh: scaleRgb(tint, 1.22 * albedoScale),
@@ -590,6 +610,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       ...baseSpec(seed, 'gas-giant'),
       obliquityRad,
       tidallyLocked,
+      rotationPeriodHours,
       atmosphereStrength: 0.42,
       atmosphereColor: atmo,
       bandFrequency: 8 + Math.floor(rand() * 6),
@@ -623,6 +644,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       ...baseSpec(seed, isSub ? 'sub-neptune' : 'ice-giant'),
       obliquityRad,
       tidallyLocked,
+      rotationPeriodHours,
       atmosphereStrength: isSub ? 0.66 : 0.56,
       atmosphereColor: palette[3],
       bandFrequency: 5 + Math.floor(rand() * 4),
@@ -657,6 +679,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       ...baseSpec(seed, 'wet-terrestrial'),
       obliquityRad,
       tidallyLocked,
+      rotationPeriodHours,
       oceanLevel,
       polarIceLat,
       cloudCoverage: 0.24 + atmLog * 0.46,
@@ -684,6 +707,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       ...baseSpec(seed, 'frozen-world'),
       obliquityRad,
       tidallyLocked,
+      rotationPeriodHours,
       polarIceLat: 0.35 + rand() * 0.3,
       cloudCoverage: atmLog * 0.45,
       cloudOpacity: atmLog * 0.45,
@@ -706,6 +730,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       ...baseSpec(seed, 'volcanic-world'),
       obliquityRad,
       tidallyLocked,
+      rotationPeriodHours,
       atmosphereStrength: pressurePa > 5_000 ? 0.48 : 0.16,
       atmosphereColor: [244, 134, 68],
       surfaceLow: [46, 36, 36],
@@ -733,6 +758,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       ...baseSpec(seed, 'dry-terrestrial'),
       obliquityRad,
       tidallyLocked,
+      rotationPeriodHours,
       polarIceLat: temp < 265 ? 0.72 + clamp01((temp - 180) / 90) * 0.22 : 1.2,
       cloudCoverage: denseOvercast ? 0.88 : atmLog * 0.42,
       cloudOpacity: denseOvercast ? 0.82 : atmLog * 0.45,
@@ -753,6 +779,7 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
     ...baseSpec(seed, 'airless-rocky'),
     obliquityRad,
     tidallyLocked,
+    rotationPeriodHours,
     surfaceLow: scaleRgb(regolith, 0.62 * albedoScale),
     surfaceMid: scaleRgb(regolith, 0.98 * albedoScale),
     surfaceHigh: scaleRgb(regolith, 1.24 * albedoScale),
@@ -811,4 +838,89 @@ export function fbm3d(x: number, y: number, z: number, seed: number, octaves = 4
     freq *= 2.04
   }
   return value / norm
+}
+
+const TICKS_PER_HOUR = 36_000_000_000
+
+/**
+ * Computes deterministic planetary axial spin angle (radians) from authoritative simulation
+ * elapsed ticks and rotation period without float precision collapse on multi-year campaigns.
+ */
+export function computePlanetSpinRadians(
+  elapsedTicks: string,
+  rotationPeriodHours: number,
+  seed: number,
+): number {
+  const phaseOffset = ((seed & 0xffff) / 65536) * Math.PI * 2
+  if (!Number.isFinite(rotationPeriodHours) || Math.abs(rotationPeriodHours) < 1e-3) {
+    return phaseOffset
+  }
+  const periodTicks = Math.max(1, Math.round(Math.abs(rotationPeriodHours) * TICKS_PER_HOUR))
+  const sign = rotationPeriodHours < 0 ? -1 : 1
+  try {
+    const ticks = BigInt(elapsedTicks || '0')
+    const periodBig = BigInt(periodTicks)
+    const modTicks = Number(((ticks % periodBig) + periodBig) % periodBig)
+    return phaseOffset + sign * (modTicks / periodTicks) * Math.PI * 2
+  } catch {
+    const ticksNum = Number(elapsedTicks) || 0
+    return phaseOffset + sign * ((ticksNum / periodTicks) % 1) * Math.PI * 2
+  }
+}
+
+/**
+ * Screen-space angle (radians, 0 = +X right, +PI/2 = +Y down) pointing from a celestial body
+ * toward the system's primary star on the 2D XY orbital map (world +Y maps to screen -Y).
+ */
+export function computeStarScreenAngle2d(
+  bodyPosKm: { readonly x: number; readonly y: number },
+  starPosKm: { readonly x: number; readonly y: number },
+): number | null {
+  const dx = starPosKm.x - bodyPosKm.x
+  const dy = starPosKm.y - bodyPosKm.y
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || dx * dx + dy * dy < 1e-6) {
+    return null
+  }
+  return Math.atan2(-dy, dx)
+}
+
+/**
+ * Computes a float32-safe PointLight position in floating-origin 3D scene space for the primary star.
+ * When the star is nearby (system overview), places the light at the exact star position so planets
+ * on all 360° sides receive true radial illumination. When zoomed deep into an outer planet/moon,
+ * clamps distance to `maxDistanceScene` along the exact float64 unit direction to avoid float32 overflow.
+ */
+export function computeStarLightScenePosition(
+  starPosKm: { readonly x: number; readonly y: number; readonly z: number },
+  originKm: { readonly x: number; readonly y: number; readonly z: number },
+  unitsPerKm: number,
+  maxDistanceScene = 10_000,
+): { readonly x: number; readonly y: number; readonly z: number } {
+  const rx = starPosKm.x - originKm.x
+  const ry = starPosKm.y - originKm.y
+  const rz = starPosKm.z - originKm.z
+  const distKm = Math.hypot(rx, ry, rz)
+  if (!Number.isFinite(distKm) || distKm < 1e-6) {
+    return { x: 0, y: 0, z: 0 }
+  }
+  const distScene = distKm * unitsPerKm
+  if (distScene <= maxDistanceScene) {
+    return {
+      x: Math.fround(rx * unitsPerKm),
+      y: Math.fround(ry * unitsPerKm),
+      z: Math.fround(rz * unitsPerKm),
+    }
+  }
+  const scale = maxDistanceScene / distKm
+  return {
+    x: Math.fround(rx * scale),
+    y: Math.fround(ry * scale),
+    z: Math.fround(rz * scale),
+  }
+}
+
+/** Realistic starlight diffuse tint (blends 70% crisp white with 30% spectral color). */
+export function starLightTintRgb(spectralClass?: string | null): Rgb {
+  const star = starColorsForSpectral(spectralClass)
+  return lerpRgb([255, 255, 255], star.mid, 0.28)
 }

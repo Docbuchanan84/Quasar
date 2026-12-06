@@ -1,5 +1,34 @@
 # Development log
 
+## 2026-12-05 — 3D procedural equirectangular planet textures, real star lighting, and 2D/3D planetary day/night
+
+- Extended `ScopedBodyDefinitionView` (`src/Quasar.Server/UniverseSession.cs`)
+  with `RotationPeriodHours` (survey-visibility projected) and added
+  authoritative Sol rotation periods plus `computePlanetSpinRadians`,
+  `computeStarScreenAngle2d`, `computeStarLightScenePosition`, and
+  `starLightTintRgb` in `src/Quasar.Client/src/planets/planetArtModel.ts`.
+- Upgraded `src/Quasar.Client/src/planets/planetArtCanvas.ts` to share a single
+  3D spherical geophysical surface evaluator across Inspector portraits, 2D map
+  albedo sprites, and seamless 256×128 3D equirectangular globe textures (plus
+  emissive lava-rift maps for scorched worlds, 256×256 alpha planetary ring
+  annulus textures, soft radial star corona billboards, and two shared 160×160
+  curved day/night terminator overlays).
+- **2D Map real-time day/night (`MultiscaleMap2d.tsx`):** Switched 2D celestial
+  sprites to evenly lit albedo canvases paired with a shared GPU terminator
+  sprite rotated each frame toward the system's primary star so every planet and
+  moon displays accurate 360° star-driven day/night phases with zero per-frame
+  CPU rendering cost.
+- **3D Map procedural globes & star lighting (`MultiscaleMap3d.tsx`):** Added an
+  ultra-performant floating-origin star `PointLight` (tinted by the primary
+  star's spectral class and safely clamped at extreme deep zoom) plus subtle
+  galactic `HemisphericLight` fill, 32-segment Z-up textured spheres (native
+  Earth/Mars photos + procedural equirectangular globes), built-in atmospheric
+  Fresnel limb scattering, emissive volcanic night-side rifts, 3D tilted
+  planetary rings, additive star corona billboards, irregular asteroid scaling,
+  and live axial-tilt day/night rotation synced to simulation ticks (and tidal
+  locking for tidally locked moons/planets). Added unit tests in
+  `src/Quasar.Client/scripts/test-multiscale-map.mjs`.
+
 ## 2026-12-05 — Data-driven procedural planet art shared across 2D map and inspector
 
 - Extended `ScopedBodyDefinitionView` (`src/Quasar.Server/UniverseSession.cs`)
