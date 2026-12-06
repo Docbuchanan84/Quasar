@@ -168,6 +168,7 @@ public sealed class PlanetaryGridTopology
 public sealed class PlanetaryBackbone
 {
     private const byte FlagHasLiquid = 1;
+    internal const byte FlagNearLake = 16;
     private const byte LiquidShift = 2;
     private const byte LiquidMask = 0x3 << LiquidShift;
     private readonly BackboneCell[] cells;
@@ -415,18 +416,32 @@ public sealed class PlanetaryBackbone
 
     private double FindLocalLakeSpillKm(int cellIdx)
     {
-        var best = double.NegativeInfinity;
         var c = cells[cellIdx];
-        if (c.HydroClass == (byte)PlanetaryWaterCoverage.InlandLiquid)
-            best = c.LiquidSurfaceKm;
+        if ((c.Flags & FlagNearLake) == 0)
+            return double.NegativeInfinity;
+        var best = c.HydroClass == (byte)PlanetaryWaterCoverage.InlandLiquid
+            ? (double)c.LiquidSurfaceKm
+            : double.NegativeInfinity;
         var nbrs = gridTopology.NeighborsOf(cellIdx);
         for (var k = 0; k < nbrs.Length; k++)
         {
             var ni = nbrs[k];
-            if (ni >= 0 && cells[ni].HydroClass == (byte)PlanetaryWaterCoverage.InlandLiquid)
+            if (ni < 0) continue;
+            if (cells[ni].HydroClass == (byte)PlanetaryWaterCoverage.InlandLiquid)
             {
-                var level = cells[ni].LiquidSurfaceKm;
+                var level = (double)cells[ni].LiquidSurfaceKm;
                 if (level > best) best = level;
+            }
+            // Also check diagonal neighbors (1-hop from orthogonal neighbors) so lake shorelines never square off at cell corners.
+            var diagNbrs = gridTopology.NeighborsOf(ni);
+            for (var d = 0; d < diagNbrs.Length; d++)
+            {
+                var di = diagNbrs[d];
+                if (di >= 0 && cells[di].HydroClass == (byte)PlanetaryWaterCoverage.InlandLiquid)
+                {
+                    var level = (double)cells[di].LiquidSurfaceKm;
+                    if (level > best) best = level;
+                }
             }
         }
         return best;
@@ -452,21 +467,22 @@ public sealed class PlanetaryBackbone
         ExtractMappedRiverFeatures(westDeg, southDeg, eastDeg, northDeg).Lines;
 
     /// <summary>
-    /// Traces connected multi-order meandering river channels from the canonical Priority-Flood graph,
-    /// clipped via Liang-Barsky and normalized into [0..1] tile coordinates with Strahler stream order.
+    /// Traces connected multi-order smoothly curved river channels from the canonical Priority-Flood graph,
+    /// clipped via Liang-Barsky and normalized into [0..1] tile coordinates with Strahler stream order and physical width (km).
     /// </summary>
-    public (double[][][]? Lines, int[]? Orders) ExtractMappedRiverFeatures(double westDeg, double southDeg, double eastDeg, double northDeg)
+    public (double[][][]? Lines, int[]? Orders, double[]? WidthsKm) ExtractMappedRiverFeatures(double westDeg, double southDeg, double eastDeg, double northDeg)
     {
-        if (OceanFraction <= 0) return (null, null);
+        if (OceanFraction <= 0) return (null, null, null);
         var width = eastDeg - westDeg;
         var height = northDeg - southDeg;
-        if (width <= 0 || height <= 0) return (null, null);
+        if (width <= 0 || height <= 0) return (null, null, null);
 
         var network = GetRiverNetwork();
-        if (network.Polylines.Length == 0) return (null, null);
+        if (network.Polylines.Length == 0) return (null, null, null);
 
         var lines = new List<double[][]>();
         var orders = new List<int>();
+        var widths = new List<double>();
         var current = new List<double[]>();
 
         for (var p = 0; p < network.Polylines.Length; p++)
@@ -500,6 +516,7 @@ public sealed class PlanetaryBackbone
                     {
                         lines.Add([.. current]);
                         orders.Add(poly.StreamOrder);
+                        widths.Add(poly.WidthKm);
                     }
                     current.Clear();
                     continue;
@@ -516,6 +533,7 @@ public sealed class PlanetaryBackbone
                     {
                         lines.Add([.. current]);
                         orders.Add(poly.StreamOrder);
+                        widths.Add(poly.WidthKm);
                     }
                     current.Clear();
                     current.Add([Math.Round(sx, 5), Math.Round(sy, 5)]);
@@ -528,6 +546,7 @@ public sealed class PlanetaryBackbone
                     {
                         lines.Add([.. current]);
                         orders.Add(poly.StreamOrder);
+                        widths.Add(poly.WidthKm);
                     }
                     current.Clear();
                 }
@@ -539,11 +558,12 @@ public sealed class PlanetaryBackbone
             {
                 lines.Add([.. current]);
                 orders.Add(poly.StreamOrder);
+                widths.Add(poly.WidthKm);
             }
             if (lines.Count >= 900) break;
         }
 
-        return lines.Count > 0 ? ([.. lines], [.. orders]) : (null, null);
+        return lines.Count > 0 ? ([.. lines], [.. orders], [.. widths]) : (null, null, null);
     }
 
     public string? MappedRiverNear(GeodeticPosition location)
@@ -646,12 +666,12 @@ public sealed class PlanetaryBackbone
             }
         }
 
-        // 2. Trace connected reaches grouped by consistent Strahler stream order with deterministic sub-cell meandering
-        //    and exact binary-search mouth snapping onto the continuous coastline or lake shoreline.
+        // 2. Trace connected reaches grouped by consistent Strahler stream order, then apply Chaikin spline smoothing
+        //    + continuous low-frequency organic meandering (pinned at headwaters, confluences, and snapped mouths).
         var polylines = new List<RiverPolylineData>();
         var segments = new List<RiverSegment3d>();
         var visitedEdge = new HashSet<long>();
-        var scratchDirs = new List<Vector3d>(64);
+        var rawDirs = new List<Vector3d>(32);
 
         for (var i = 0; i < count; i++)
         {
@@ -663,8 +683,8 @@ public sealed class PlanetaryBackbone
             var reachOrder = Math.Max((int)order[i], 1);
             var reachFlow = cells[i].FlowAccumulation;
             var channelId = (i % 97) + 1;
-            scratchDirs.Clear();
-            scratchDirs.Add(CellCenterDirection(i));
+            rawDirs.Clear();
+            rawDirs.Add(CellCenterDirection(i));
 
             var cur = i;
             var guard = 0;
@@ -690,8 +710,7 @@ public sealed class PlanetaryBackbone
                     b = SnapMouthToShoreline(a, b, targetSurface, envClass);
                 }
 
-                // Append 4 deterministic meandering subsegments between a and b, pinned at both endpoints.
-                AppendMeanderSubsegments(scratchDirs, a, b, Seed ^ (ulong)cur * 0x9e3779b97f4a7c15UL ^ (ulong)next * 0xbf58476d1ce4e5b9UL, isMouth ? 0.11 : 0.19);
+                rawDirs.Add(b);
                 reachFlow = Math.Max(reachFlow, cells[cur].FlowAccumulation);
 
                 if (isMouth || nextHydro != (byte)PlanetaryWaterCoverage.River || order[next] > reachOrder)
@@ -699,19 +718,23 @@ public sealed class PlanetaryBackbone
                 cur = next;
             }
 
-            if (scratchDirs.Count < 2) continue;
+            if (rawDirs.Count < 2) continue;
 
-            // Physical channel half-width (0.6 km order-1 streams up to ~4.5 km major continental trunks) & gentle valley width.
-            var halfWidthKm = Math.Clamp(0.45 + 0.55 * reachOrder + Math.Sqrt(Math.Max(1, reachFlow)) * 0.08, 0.5, 4.8);
+            // Smooth 90-degree cubed-sphere bends into organic curves, then add continuous noise meanders.
+            var smoothDirs = BuildOrganicRiverCurve(rawDirs, Seed ^ (ulong)i * 0x9e3779b97f4a7c15UL);
+
+            // Physical channel width (0.35 km order-1 streams up to ~3.6 km major continental trunks) & gentle valley width.
+            var fullWidthKm = Math.Round(Math.Clamp(0.28 + 0.38 * reachOrder + Math.Sqrt(Math.Max(1, reachFlow)) * 0.085, 0.35, 3.8), 2);
+            var halfWidthKm = fullWidthKm * 0.5;
             var halfWidthRad = (float)(halfWidthKm / radiusKm);
-            var valleyHalfWidthRad = (float)(Math.Min(26.0, halfWidthKm * 4.5 + 4.5) / radiusKm);
+            var valleyHalfWidthRad = (float)(Math.Min(24.0, halfWidthKm * 4.8 + 4.0) / radiusKm);
             var valleyDepthKm = (float)Math.Min(0.085, 0.015 + 0.014 * reachOrder);
 
-            for (var s = 0; s < scratchDirs.Count - 1; s++)
+            for (var s = 0; s < smoothDirs.Count - 1; s++)
             {
                 segments.Add(new RiverSegment3d(
-                    scratchDirs[s],
-                    scratchDirs[s + 1],
+                    smoothDirs[s],
+                    smoothDirs[s + 1],
                     halfWidthRad,
                     valleyHalfWidthRad,
                     valleyDepthKm,
@@ -720,7 +743,7 @@ public sealed class PlanetaryBackbone
                     (byte)reachOrder));
             }
 
-            EmitAntimeridianSafePolylines(polylines, scratchDirs, reachOrder, reachFlow);
+            EmitAntimeridianSafePolylines(polylines, smoothDirs, reachOrder, reachFlow, fullWidthKm);
         }
 
         // 3. Build compact CSR cell -> segment index covering each segment's endpoints and immediate 4-neighbors.
@@ -774,44 +797,85 @@ public sealed class PlanetaryBackbone
         return NormalizeDir(landDir * (1.0 - hi) + waterDir * hi);
     }
 
-    private static void AppendMeanderSubsegments(List<Vector3d> dst, Vector3d a, Vector3d b, ulong edgeSeed, double amplitudeFactor)
+    /// <summary>
+    /// Converts a coarse cubed-sphere reach into a smooth, organically meandering river curve:
+    /// subdivides long spans, runs 2 Chaikin corner-cutting passes (eliminating 90-degree grid kinks),
+    /// applies continuous 3D gradient-noise meandering perpendicular to the local tangent, and finishes
+    /// with a final Chaikin pass while keeping both endpoints strictly pinned for seamless junctions and mouths.
+    /// </summary>
+    private static List<Vector3d> BuildOrganicRiverCurve(List<Vector3d> coarse, ulong reachSeed)
     {
-        var chord = b - a;
-        var chordLen = chord.Length;
-        if (chordLen < 1e-7)
+        // Insert midpoints if a reach has only 2 points so it can still curve naturally.
+        var pts = new List<Vector3d>(coarse.Count * 2);
+        pts.Add(coarse[0]);
+        for (var i = 0; i < coarse.Count - 1; i++)
         {
-            dst.Add(b);
-            return;
+            var a = coarse[i];
+            var b = coarse[i + 1];
+            pts.Add(NormalizeDir(a + b));
+            pts.Add(b);
         }
 
-        // Tangent perpendicular to the segment on the unit sphere.
-        var midBase = NormalizeDir(a + b);
-        var perp = Cross(midBase, chord);
-        var perpLen = perp.Length;
-        if (perpLen < 1e-9)
+        // 2 passes of Chaikin smoothing convert 90-degree grid corners into sweeping C1 curves.
+        pts = ChaikinSmoothPinned(pts);
+        pts = ChaikinSmoothPinned(pts);
+
+        // Apply gentle continuous spherical-noise meandering perpendicular to local tangent, tapered to 0 at endpoints.
+        var n = pts.Count;
+        if (n >= 4)
         {
-            dst.Add(b);
-            return;
+            var totalLen = 0.0;
+            for (var i = 0; i < n - 1; i++)
+                totalLen += (pts[i + 1] - pts[i]).Length;
+            var avgStep = totalLen / Math.Max(1, n - 1);
+            var meanderAmp = Math.Min(0.012, avgStep * 2.1);
+
+            var displaced = new List<Vector3d>(n) { pts[0] };
+            for (var i = 1; i < n - 1; i++)
+            {
+                var p = pts[i];
+                var tangent = pts[i + 1] - pts[i - 1];
+                var perp = Cross(p, tangent);
+                var perpLen = perp.Length;
+                if (perpLen < 1e-9)
+                {
+                    displaced.Add(p);
+                    continue;
+                }
+                perp = perp * (1.0 / perpLen);
+
+                var u = (double)i / (n - 1);
+                var endTaper = Math.Sin(Math.PI * Math.Clamp(u * 3.0, 0.0, 0.5))
+                    * Math.Sin(Math.PI * Math.Clamp((1.0 - u) * 3.0, 0.0, 0.5));
+                var wave = BackboneNoise.GradNoise(p.X * 42.0, p.Y * 42.0, p.Z * 42.0, reachSeed) * 0.72
+                    + BackboneNoise.GradNoise(p.X * 92.0, p.Y * 92.0, p.Z * 92.0, reachSeed ^ 0xbf58476d1ce4e5b9UL) * 0.28;
+                displaced.Add(NormalizeDir(p + perp * (wave * meanderAmp * endTaper)));
+            }
+            displaced.Add(pts[^1]);
+            pts = ChaikinSmoothPinned(displaced);
         }
-        perp = perp * (1.0 / perpLen);
 
-        var r1 = BackboneNoise.HashSigned(edgeSeed ^ 0x123456789abcdef1UL);
-        var r2 = BackboneNoise.HashSigned(edgeSeed ^ 0x9e3779b97f4a7c15UL);
-        var r3 = BackboneNoise.HashSigned(edgeSeed ^ 0xd1b54a32d192ed03UL);
-        var amp = chordLen * amplitudeFactor;
-
-        // 3 interior points (4 smooth subsegments) forming an S-curve or gentle bend pinned at a and b.
-        var p1 = NormalizeDir(a * 0.75 + b * 0.25 + perp * (amp * (0.62 * r1 + 0.35 * r2)));
-        var p2 = NormalizeDir(a * 0.50 + b * 0.50 + perp * (amp * (0.25 * r1 - 0.55 * r2 + 0.35 * r3)));
-        var p3 = NormalizeDir(a * 0.25 + b * 0.75 + perp * (amp * (-0.52 * r1 + 0.42 * r3)));
-
-        dst.Add(p1);
-        dst.Add(p2);
-        dst.Add(p3);
-        dst.Add(b);
+        return pts;
     }
 
-    private static void EmitAntimeridianSafePolylines(List<RiverPolylineData> polylines, List<Vector3d> dirs, int streamOrder, int flow)
+    private static List<Vector3d> ChaikinSmoothPinned(List<Vector3d> input)
+    {
+        if (input.Count <= 2) return [.. input];
+        var output = new List<Vector3d>(input.Count * 2) { input[0] };
+        for (var i = 0; i < input.Count - 1; i++)
+        {
+            var a = input[i];
+            var b = input[i + 1];
+            if (i > 0)
+                output.Add(NormalizeDir(a * 0.75 + b * 0.25));
+            if (i < input.Count - 2)
+                output.Add(NormalizeDir(a * 0.25 + b * 0.75));
+        }
+        output.Add(input[^1]);
+        return output;
+    }
+
+    private static void EmitAntimeridianSafePolylines(List<RiverPolylineData> polylines, List<Vector3d> dirs, int streamOrder, int flow, double widthKm)
     {
         var lons = new List<double>(dirs.Count);
         var lats = new List<double>(dirs.Count);
@@ -827,7 +891,7 @@ public sealed class PlanetaryBackbone
             if (lons.Count > 0 && Math.Abs(lon - lons[^1]) > 90.0)
             {
                 if (lons.Count >= 2)
-                    polylines.Add(new([.. lons], [.. lats], streamOrder, flow, minLon, maxLon, minLat, maxLat));
+                    polylines.Add(new([.. lons], [.. lats], streamOrder, flow, widthKm, minLon, maxLon, minLat, maxLat));
                 lons.Clear();
                 lats.Clear();
                 minLon = double.PositiveInfinity;
@@ -845,7 +909,7 @@ public sealed class PlanetaryBackbone
         }
 
         if (lons.Count >= 2)
-            polylines.Add(new([.. lons], [.. lats], streamOrder, flow, minLon, maxLon, minLat, maxLat));
+            polylines.Add(new([.. lons], [.. lats], streamOrder, flow, widthKm, minLon, maxLon, minLat, maxLat));
     }
 
     private void RegisterSegmentInCellRing(List<int>[] cellLists, int centerCell, int segIdx)
@@ -915,6 +979,7 @@ public sealed class PlanetaryBackbone
         double[] Lats,
         int StreamOrder,
         int FlowAccumulation,
+        double WidthKm,
         double MinLon,
         double MaxLon,
         double MinLat,
@@ -1321,6 +1386,28 @@ public static class PlanetaryBackboneBuilder
             }
         }
 
+        // Mark 3x3 neighborhood (including diagonals) around every InlandLiquid cell so continuous lake shoreline
+        // queries stay O(1) for non-lake terrain and never clip horizontally/vertically at cell corners.
+        for (var i = 0; i < count; i++)
+        {
+            if (cells[i].HydroClass != (byte)PlanetaryWaterCoverage.InlandLiquid) continue;
+            cells[i] = cells[i] with { Flags = (byte)(cells[i].Flags | PlanetaryBackbone.FlagNearLake) };
+            var nbrs = gridTopology.NeighborsOf(i);
+            for (var k = 0; k < nbrs.Length; k++)
+            {
+                var ni = nbrs[k];
+                if (ni < 0) continue;
+                cells[ni] = cells[ni] with { Flags = (byte)(cells[ni].Flags | PlanetaryBackbone.FlagNearLake) };
+                var diagNbrs = gridTopology.NeighborsOf(ni);
+                for (var d = 0; d < diagNbrs.Length; d++)
+                {
+                    var di = diagNbrs[d];
+                    if (di >= 0)
+                        cells[di] = cells[di] with { Flags = (byte)(cells[di].Flags | PlanetaryBackbone.FlagNearLake) };
+                }
+            }
+        }
+
         oceanFraction = (double)oceanCount / count;
     }
 }
@@ -1515,7 +1602,7 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
         public double[][][]? MappedRiverLines(double west, double south, double east, double north) =>
             getBackbone().ExtractMappedRivers(west, south, east, north);
 
-        public (double[][][]? Lines, int[]? Orders) MappedRiverFeatures(double west, double south, double east, double north) =>
+        public (double[][][]? Lines, int[]? Orders, double[]? WidthsKm) MappedRiverFeatures(double west, double south, double east, double north) =>
             getBackbone().ExtractMappedRiverFeatures(west, south, east, north);
 
         public string? MappedRiverNear(GeodeticPosition location) =>

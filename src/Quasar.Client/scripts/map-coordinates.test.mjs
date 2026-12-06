@@ -511,7 +511,23 @@ test('vector terrain extraction produces sub-cell coastlines, multi-order rivers
       [[0.75, 0.15], [0.55, 0.55]],
     ],
     riverOrders: [4, 1],
+    riverWidthsKm: [2.4, 0.45],
   }
+
+  // Open water cells must not produce underwater contours unless Liquid depth (bathymetry) is enabled.
+  const openOceanTile = {
+    level: 1,
+    x: 0,
+    y: 0,
+    side: 3,
+    heightsMetres: [-2000, -1500, -1000, -1800, -1200, -800, -1600, -900, -400],
+    bedMetres: [-2000, -1500, -1000, -1800, -1200, -800, -1600, -900, -400],
+    hydrologyClasses: Array(9).fill('ocean'),
+    liquidSurfacesMetres: Array(9).fill(0),
+  }
+  assert.deepEqual(contourValues(openOceanTile, false), Array(9).fill(null))
+  assert.equal(contourSegments(contourValues(openOceanTile, false), 3, 200).length, 0)
+  assert.ok(contourSegments(contourValues(openOceanTile, true), 3, 200).length > 0)
 
   const coast = coastlineSegments(tile)
   assert.ok(coast.length >= 4 && coast.length % 4 === 0, 'Expected packed coastline segments [x1,y1,x2,y2,...]')
@@ -529,7 +545,9 @@ test('vector terrain extraction produces sub-cell coastlines, multi-order rivers
   assert.equal(vectors.showContours, true)
   assert.equal(vectors.rivers.length, 2)
   assert.equal(vectors.rivers[0].order, 4)
+  assert.equal(vectors.rivers[0].widthKm, 2.4)
   assert.equal(vectors.rivers[1].order, 1)
+  assert.equal(vectors.rivers[1].widthKm, 0.45)
   assert.equal(vectors.rivers[0].points.length, 6)
   assert.ok(vectors.majorContours.length > 0, 'Expected major 500 m / 1000 m contour segments')
   assert.ok(vectors.minorContours.length > 0, 'Expected minor 100 m contour segments')

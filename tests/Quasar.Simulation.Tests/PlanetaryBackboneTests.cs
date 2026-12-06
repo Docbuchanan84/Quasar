@@ -133,14 +133,17 @@ public sealed class PlanetaryBackboneTests
         for (var tx = 0; tx < 2; tx++)
         {
             var west = -180.0 + tx * 180.0;
-            var (lines, orders) = backbone.ExtractMappedRiverFeatures(west, -90.0, west + 180.0, 90.0);
+            var (lines, orders, widthsKm) = backbone.ExtractMappedRiverFeatures(west, -90.0, west + 180.0, 90.0);
             if (lines is null) continue;
             Assert.NotNull(orders);
+            Assert.NotNull(widthsKm);
             Assert.Equal(lines.Length, orders!.Length);
+            Assert.Equal(lines.Length, widthsKm!.Length);
             for (var i = 0; i < lines.Length; i++)
             {
                 Assert.True(lines[i].Length >= 2);
                 Assert.InRange(orders[i], 1, 5);
+                Assert.InRange(widthsKm[i], 0.3, 4.5);
                 foreach (var pt in lines[i])
                 {
                     Assert.InRange(pt[0], -1e-4, 1.0 + 1e-4);

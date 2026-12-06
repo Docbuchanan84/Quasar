@@ -12,8 +12,8 @@ public interface IPlanetarySurfaceProvider
     double SlopeSpacingKm(CelestialBody body, GeographyWorldDefinition? definition);
     double? VerticalUncertaintyMetres(GeographyEvidence evidence) => null;
     double[][][]? MappedRiverLines(double west, double south, double east, double north) => null;
-    (double[][][]? Lines, int[]? Orders) MappedRiverFeatures(double west, double south, double east, double north) =>
-        (MappedRiverLines(west, south, east, north), null);
+    (double[][][]? Lines, int[]? Orders, double[]? WidthsKm) MappedRiverFeatures(double west, double south, double east, double north) =>
+        (MappedRiverLines(west, south, east, north), null, null);
     string? MappedRiverNear(GeodeticPosition location) => null;
 }
 

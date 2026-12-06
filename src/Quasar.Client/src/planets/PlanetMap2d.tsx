@@ -94,11 +94,12 @@ function drawTileVectors(
   size: number,
   width: number,
   height: number,
+  equatorialRadiusKm: number,
   labelCandidates: Array<{ x: number; y: number; text: string; bathymetry: boolean }>,
 ) {
   const halfSize = size * 0.5
   const margin = 24
-  const zoomScale = Math.max(1, Math.min(1.55, Math.log2(Math.max(2, size / 320)) * 0.16 + 0.9))
+  const pxPerKmEq = size / (2 * Math.PI * Math.max(1, equatorialRadiusKm))
 
   // Batch passes across all visible tiles for minimum PixiJS GPU draw calls:
   // 1. Minor contours
@@ -197,36 +198,53 @@ function drawTileVectors(
     vg.stroke({ color: 0xa6daf0, alpha: 0.84, width: 1.25 })
   }
 
-  // 4. Multi-order vector rivers batched by Strahler stream order (fine tributaries fade in smoothly on zoom)
+  // 4. Multi-order vector rivers scaled to physical river width (with legible hairline floor when zoomed out),
+  //    quantized into compact 0.5px width bins and stroked with round caps/joins for smooth natural curves.
   const minVisibleOrder = size >= 1500 ? 1 : size >= 760 ? 2 : 3
-  for (let order = minVisibleOrder; order <= 5; order++) {
-    let drewRiver = false
-    for (let v = 0; v < visuals.length; v++) {
-      const { tile, vectors } = visuals[v]
-      if (!vectors.showRivers || vectors.rivers.length === 0) continue
-      const b = tileBounds(tile)
-      const tx = left + ((b.west + 180) / 360) * size
-      const ty = top + ((90 - b.north) / 180) * halfSize
-      const tw = ((b.east - b.west) / 360) * size
-      const th = ((b.north - b.south) / 180) * halfSize
-      if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
-      for (let r = 0; r < vectors.rivers.length; r++) {
-        const river = vectors.rivers[r]
-        if (Math.min(5, Math.max(1, river.order)) !== order) continue
-        const pts = river.points
-        if (pts.length < 4) continue
-        vg.moveTo(tx + pts[0] * tw, ty + pts[1] * th)
-        for (let p = 2; p < pts.length; p += 2) {
-          vg.lineTo(tx + pts[p] * tw, ty + pts[p + 1] * th)
+  const riverBins = new Map<number, { width: number; color: number; alpha: number; paths: Array<{ tx: number; ty: number; tw: number; th: number; pts: Float32Array }> }>()
+  for (let v = 0; v < visuals.length; v++) {
+    const { tile, vectors } = visuals[v]
+    if (!vectors.showRivers || vectors.rivers.length === 0) continue
+    const b = tileBounds(tile)
+    const tx = left + ((b.west + 180) / 360) * size
+    const ty = top + ((90 - b.north) / 180) * halfSize
+    const tw = ((b.east - b.west) / 360) * size
+    const th = ((b.north - b.south) / 180) * halfSize
+    if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
+    const midLatRad = ((b.north + b.south) * 0.5 * Math.PI) / 180
+    const pxPerKm = pxPerKmEq / Math.max(0.28, Math.cos(midLatRad))
+    for (let r = 0; r < vectors.rivers.length; r++) {
+      const river = vectors.rivers[r]
+      const order = Math.min(5, Math.max(1, river.order))
+      if (order < minVisibleOrder || river.points.length < 4) continue
+      const minPx = 0.65 + order * 0.25
+      const physicalPx = river.widthKm * pxPerKm
+      const strokeWidth = Math.max(minPx, Math.min(24, physicalPx))
+      const binWidth = Math.round(strokeWidth * 2) / 2
+      const isMajor = order >= 3
+      const key = binWidth * 10 + (isMajor ? 1 : 0)
+      let bucket = riverBins.get(key)
+      if (!bucket) {
+        bucket = {
+          width: binWidth,
+          color: isMajor ? 0x5dc4e8 : 0x58b2d6,
+          alpha: Math.min(0.95, 0.72 + order * 0.05),
+          paths: [],
         }
-        drewRiver = true
+        riverBins.set(key, bucket)
+      }
+      bucket.paths.push({ tx, ty, tw, th, pts: river.points })
+    }
+  }
+  for (const bucket of riverBins.values()) {
+    for (let i = 0; i < bucket.paths.length; i++) {
+      const { tx, ty, tw, th, pts } = bucket.paths[i]
+      vg.moveTo(tx + pts[0] * tw, ty + pts[1] * th)
+      for (let p = 2; p < pts.length; p += 2) {
+        vg.lineTo(tx + pts[p] * tw, ty + pts[p + 1] * th)
       }
     }
-    if (drewRiver) {
-      const baseWidth = (0.78 + order * 0.44) * zoomScale
-      const alpha = Math.min(0.95, 0.68 + order * 0.06)
-      vg.stroke({ color: order >= 3 ? 0x76d6f8 : 0x5ebce3, alpha, width: baseWidth })
-    }
+    vg.stroke({ color: bucket.color, alpha: bucket.alpha, width: bucket.width, cap: 'round', join: 'round' })
   }
 }
 
@@ -399,7 +417,17 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           if (!visible) continue
           surfaceGraphics.rect(left, top, size, size / 2).fill(0x152d3d)
           if (terrain.visuals.length > 0) {
-            drawTileVectors(vectorGraphics, terrain.visuals, left, top, size, width, height, labelCandidates)
+            drawTileVectors(
+              vectorGraphics,
+              terrain.visuals,
+              left,
+              top,
+              size,
+              width,
+              height,
+              current.current.datum.equatorialRadiusKm,
+              labelCandidates,
+            )
           }
           // Draw north/south pole edges only so east-west wrapping across ±180° is seamless.
           graphics.moveTo(left, top).lineTo(left + size, top).stroke({ color: 0x7195a8, width: 1 })

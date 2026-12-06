@@ -10,6 +10,7 @@ export type TerrainTile = TileAddress & {
   hydrologyClasses?: (string | null)[] | null
   riverLines?: number[][][] | null
   riverOrders?: number[] | null
+  riverWidthsKm?: number[] | null
   geologyUnits?: (string | null)[] | null
   resourceMaterials?: (string | null)[] | null
   biomeIds?: (string | null)[] | null
@@ -41,7 +42,7 @@ export type TerrainImageryTheme = {
 
 export type TerrainVectorLabel = { x: number; y: number; text: string }
 
-export type TerrainRiverVector = { points: Float32Array; order: number }
+export type TerrainRiverVector = { points: Float32Array; order: number; widthKm: number }
 
 export type TerrainVectorData = {
   coastlines: Float32Array
@@ -113,7 +114,39 @@ export function contourStepNearest(value: number) {
 }
 
 export function contourValues(tile: TerrainTile, bathymetry: boolean) {
-  if (!bathymetry) return tile.heightsMetres
+  if (!bathymetry) {
+    const hydro = tile.hydrologyClasses
+    if (!hydro) return tile.heightsMetres
+    const { side, heightsMetres, liquidSurfacesMetres } = tile
+    const masked: (number | null)[] = new Array(heightsMetres.length)
+    for (let row = 0; row < side; row++) {
+      for (let col = 0; col < side; col++) {
+        const i = row * side + col
+        const wc = hydro[i]?.toLowerCase() ?? ''
+        if (!isWaterBodyClass(wc)) {
+          masked[i] = heightsMetres[i]
+          continue
+        }
+        // Keep a water vertex only if it borders land (clamped to the water surface so land contours
+        // reach the shoreline cleanly while open oceans and lakes stay contour-free unless Liquid depth is checked).
+        let touchesLand = false
+        for (let dr = -1; dr <= 1 && !touchesLand; dr++) {
+          const nr = row + dr
+          if (nr < 0 || nr >= side) continue
+          for (let dc = -1; dc <= 1; dc++) {
+            const nc = col + dc
+            if (nc < 0 || nc >= side || (dr === 0 && dc === 0)) continue
+            if (!isWaterBodyClass(hydro[nr * side + nc]?.toLowerCase() ?? '')) {
+              touchesLand = true
+              break
+            }
+          }
+        }
+        masked[i] = touchesLand ? (liquidSurfacesMetres?.[i] ?? 0) : null
+      }
+    }
+    return masked
+  }
   return (tile.bedMetres ?? []).map((bed, i) => {
     const surface = tile.liquidSurfacesMetres?.[i]
     return bed != null && surface != null && surface >= bed ? bed - surface : null
@@ -497,7 +530,8 @@ export function extractTerrainVectors(
         packed[p * 2 + 1] = line[p][1]
       }
       const order = tile.riverOrders?.[idx] ?? 2
-      rivers.push({ points: packed, order })
+      const widthKm = tile.riverWidthsKm?.[idx] ?? (0.35 + order * 0.45)
+      rivers.push({ points: packed, order, widthKm })
     }
   }
 

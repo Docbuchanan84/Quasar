@@ -223,10 +223,10 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
                 ? custom.MappedRiverLines(west, south, east, north)
                 : manifest is { } source ? packs?.Rivers(source)?.Lines(west, south, east, north) : null;
 
-        public (double[][][]? Lines, int[]? Orders) MappedRiverFeatures(double west, double south, double east, double north) =>
+        public (double[][][]? Lines, int[]? Orders, double[]? WidthsKm) MappedRiverFeatures(double west, double south, double east, double north) =>
             Recipe.CustomSurface is { } custom
                 ? custom.MappedRiverFeatures(west, south, east, north)
-                : (manifest is { } source ? packs?.Rivers(source)?.Lines(west, south, east, north) : null, null);
+                : (manifest is { } source ? packs?.Rivers(source)?.Lines(west, south, east, north) : null, null, null);
 
         public string? MappedRiverNear(GeodeticPosition location)
         {
