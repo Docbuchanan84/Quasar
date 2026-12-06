@@ -9,6 +9,8 @@ import {
 } from '../planets/planetGeography.ts'
 import type { Coordinate, MapDatum } from '../planets/planetary.ts'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
+import earthTexture from '../planets/textures/earth.webp'
+import marsTexture from '../planets/textures/mars.webp'
 import {
   buildScopedGeographyEndpoint,
   type ScopedBodyDefinition,
@@ -74,6 +76,15 @@ function SeededBodyGeographyPanel({
     [system, body.localId, mode, observerId],
   )
 
+  const staticTextureUrl =
+    system.systemId === 'authored/sol'
+      ? body.localId === 'planet-earth'
+        ? earthTexture
+        : body.localId === 'planet-mars'
+          ? marsTexture
+          : undefined
+      : undefined
+
   const metadataResult = useGeographyMetadata(body.localId, instanceId, true, endpoint)
   const metadata = metadataResult?.value ?? null
   const terrain = useTerrainDisplay(
@@ -84,6 +95,11 @@ function SeededBodyGeographyPanel({
     style,
     manualInterval,
     endpoint,
+    {
+      environmentClass: body.environmentClass,
+      surfaceTemperatureK: body.estimatedSurfaceTemperatureK ?? body.equilibriumTemperatureK,
+      hasStaticPhoto: Boolean(staticTextureUrl),
+    },
   )
   const pointResult = useGeographyPoint(
     body.localId,
@@ -159,6 +175,7 @@ function SeededBodyGeographyPanel({
             <Suspense fallback={<div className="ms-loading">Loading {view.toUpperCase()} planetary view…</div>}>
               <MapView
                 datum={datum}
+                textureUrl={staticTextureUrl}
                 terrain={terrain.display}
                 entities={[]}
                 selectedId=""

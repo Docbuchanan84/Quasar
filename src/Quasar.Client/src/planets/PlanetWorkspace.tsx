@@ -113,7 +113,16 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
   const metadata = geography?.value
   const pointLocation = picked ?? (paused ? selected : null) ?? null
   const point = useGeographyPoint(definition.bodyId, snapshot.instanceId, metadata?.version, pointLocation, online)
-  const terrain = useTerrainDisplay(definition.bodyId, metadata, online, datum.equatorialRadiusKm, style, interval)
+  const terrain = useTerrainDisplay(
+    definition.bodyId,
+    metadata,
+    online,
+    datum.equatorialRadiusKm,
+    style,
+    interval,
+    undefined,
+    { hasStaticPhoto: Boolean(textureUrl) },
+  )
   const pressureReference = datum.kind === 'pressureLevel'
 
   function select(id: string) {

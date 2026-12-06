@@ -20,6 +20,7 @@ export type PlanetArtInput = {
   readonly obliquityDegrees?: number | null
   readonly tidallyLocked?: boolean | null
   readonly rotationPeriodHours?: number | null
+  readonly atmosphereCompositionSummary?: string | null
   readonly hasSolidSurface?: boolean | null
 }
 
@@ -75,6 +76,8 @@ export type PlanetArtSpec = {
   readonly cloudColor: Rgb
   readonly atmosphereStrength: number
   readonly atmosphereColor: Rgb
+  readonly atmospherePressurePa: number
+  readonly atmosphereComposition: string | null
   readonly surfaceLow: Rgb
   readonly surfaceMid: Rgb
   readonly surfaceHigh: Rgb
@@ -228,6 +231,8 @@ function baseSpec(seed: number, archetype: PlanetArtArchetype): PlanetArtSpec {
     cloudColor: [242, 248, 255],
     atmosphereStrength: 0,
     atmosphereColor: [110, 185, 245],
+    atmospherePressurePa: 0,
+    atmosphereComposition: null,
     surfaceLow: [78, 86, 94],
     surfaceMid: [122, 130, 140],
     surfaceHigh: [164, 170, 178],
@@ -283,6 +288,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       cloudOpacity: 0.56,
       atmosphereStrength: 0.72,
       atmosphereColor: [104, 188, 255],
+      atmospherePressurePa: input.surfacePressurePa ?? 101_325,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'N2 78% · O2 21% · Ar 1%',
       surfaceLow: [48, 112, 66],
       surfaceMid: [88, 134, 78],
       surfaceHigh: [152, 136, 98],
@@ -301,6 +308,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       polarIceLat: 0.87,
       atmosphereStrength: 0.28,
       atmosphereColor: [232, 160, 120],
+      atmospherePressurePa: input.surfacePressurePa ?? 636,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'CO2 95% · N2 3% · Ar 2%',
       surfaceLow: [122, 54, 34],
       surfaceMid: [178, 88, 54],
       surfaceHigh: [212, 128, 88],
@@ -332,6 +341,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       cloudColor: [242, 224, 176],
       atmosphereStrength: 0.88,
       atmosphereColor: [244, 212, 146],
+      atmospherePressurePa: input.surfacePressurePa ?? 9_200_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'CO2 96% · N2 4%',
       surfaceLow: [154, 112, 56],
       surfaceMid: [198, 158, 92],
       surfaceHigh: [228, 198, 134],
@@ -346,6 +357,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       rotationPeriodHours: 9.925,
       atmosphereStrength: 0.35,
       atmosphereColor: [232, 204, 162],
+      atmospherePressurePa: input.surfacePressurePa ?? 100_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'H2 90% · He 10%',
       bandFrequency: 11,
       bandTurbulence: 0.34,
       bandColors: [
@@ -365,6 +378,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       rotationPeriodHours: 10.656,
       atmosphereStrength: 0.32,
       atmosphereColor: [240, 222, 176],
+      atmospherePressurePa: input.surfacePressurePa ?? 100_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'H2 96% · He 3%',
       bandFrequency: 9,
       bandTurbulence: 0.16,
       bandColors: [
@@ -392,6 +407,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       rotationPeriodHours: -17.24,
       atmosphereStrength: 0.52,
       atmosphereColor: [168, 236, 242],
+      atmospherePressurePa: input.surfacePressurePa ?? 100_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'H2 83% · He 15% · CH4 2%',
       bandFrequency: 5,
       bandTurbulence: 0.08,
       bandColors: [
@@ -419,6 +436,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       rotationPeriodHours: 16.11,
       atmosphereStrength: 0.62,
       atmosphereColor: [112, 174, 255],
+      atmospherePressurePa: input.surfacePressurePa ?? 100_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'H2 80% · He 19% · CH4 1%',
       bandFrequency: 7,
       bandTurbulence: 0.22,
       bandColors: [
@@ -428,6 +447,54 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
         [114, 168, 242],
       ],
       storms: [{ lat: -0.28, lon: -0.2, rx: 0.2, ry: 0.1, color: [24, 48, 126] }],
+    }
+  }
+
+  if (id === 'dwarfplanet-pluto') {
+    return {
+      ...baseSpec(seed, 'frozen-world'),
+      obliquityRad: 2.13,
+      rotationPeriodHours: -153.3,
+      atmosphereStrength: 0.12,
+      atmosphereColor: [164, 206, 240],
+      atmospherePressurePa: input.surfacePressurePa ?? 1,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'N2 99% · CH4 1%',
+      surfaceLow: [122, 86, 68],
+      surfaceMid: [178, 152, 134],
+      surfaceHigh: [222, 210, 196],
+      surfacePeak: [244, 238, 232],
+      fissureStrength: 0.28,
+      fissureColor: [118, 72, 54],
+      craters: generateCraters(seed, 8, 0.2),
+    }
+  }
+
+  if (id === 'dwarfplanet-ceres') {
+    return {
+      ...baseSpec(seed, 'airless-rocky'),
+      obliquityRad: 0.07,
+      rotationPeriodHours: 9.07,
+      surfaceLow: [74, 74, 78],
+      surfaceMid: [112, 114, 118],
+      surfaceHigh: [148, 150, 154],
+      surfacePeak: [232, 236, 242],
+      craters: generateCraters(seed, 16, 0.26),
+    }
+  }
+
+  if (id === 'dwarfplanet-eris' || id === 'dwarfplanet-haumea' || id === 'dwarfplanet-makemake') {
+    const reddish = id === 'dwarfplanet-makemake'
+    return {
+      ...baseSpec(seed, 'frozen-world'),
+      obliquityRad: 0.35,
+      rotationPeriodHours: id === 'dwarfplanet-haumea' ? 3.9 : 25.9,
+      surfaceLow: reddish ? [138, 92, 74] : [164, 178, 192],
+      surfaceMid: reddish ? [184, 132, 108] : [206, 218, 228],
+      surfaceHigh: reddish ? [216, 176, 152] : [232, 240, 248],
+      surfacePeak: [248, 248, 252],
+      fissureStrength: 0.24,
+      fissureColor: reddish ? [112, 68, 52] : [116, 146, 172],
+      craters: generateCraters(seed, 10, 0.22),
     }
   }
 
@@ -478,6 +545,8 @@ function buildSolPreset(input: PlanetArtInput, seed: number): PlanetArtSpec | nu
       cloudColor: [218, 164, 82],
       atmosphereStrength: 0.92,
       atmosphereColor: [236, 178, 92],
+      atmospherePressurePa: input.surfacePressurePa ?? 146_700,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'N2 94% · CH4 6%',
       surfaceLow: [138, 92, 42],
       surfaceMid: [188, 134, 62],
       surfaceHigh: [218, 168, 92],
@@ -613,6 +682,8 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       rotationPeriodHours,
       atmosphereStrength: 0.42,
       atmosphereColor: atmo,
+      atmospherePressurePa: pressurePa > 0 ? pressurePa : 100_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'H2 · He envelope',
       bandFrequency: 8 + Math.floor(rand() * 6),
       bandTurbulence: 0.18 + rand() * 0.24,
       bandColors: palette,
@@ -647,6 +718,8 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       rotationPeriodHours,
       atmosphereStrength: isSub ? 0.66 : 0.56,
       atmosphereColor: palette[3],
+      atmospherePressurePa: pressurePa > 0 ? pressurePa : 100_000,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? 'H2 · He · CH4',
       bandFrequency: 5 + Math.floor(rand() * 4),
       bandTurbulence: 0.1 + rand() * 0.16,
       bandColors: palette,
@@ -687,6 +760,8 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       cloudColor: [242, 248, 255],
       atmosphereStrength: 0.38 + atmLog * 0.46,
       atmosphereColor: lerpRgb([92, 178, 252], [126, 214, 242], oceanHue),
+      atmospherePressurePa: pressurePa,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? null,
       surfaceLow: scaleRgb(landBase, 0.85),
       surfaceMid: lerpRgb(landBase, aridTint, 0.35 + rand() * 0.2),
       surfaceHigh: aridTint,
@@ -714,6 +789,8 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       cloudColor: [212, 234, 248],
       atmosphereStrength: atmLog * 0.65,
       atmosphereColor: [148, 214, 246],
+      atmospherePressurePa: pressurePa,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? null,
       surfaceLow: scaleRgb(iceTint, 0.72),
       surfaceMid: iceTint,
       surfaceHigh: lerpRgb(iceTint, [238, 248, 254], 0.55),
@@ -733,6 +810,8 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       rotationPeriodHours,
       atmosphereStrength: pressurePa > 5_000 ? 0.48 : 0.16,
       atmosphereColor: [244, 134, 68],
+      atmospherePressurePa: pressurePa,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? null,
       surfaceLow: [46, 36, 36],
       surfaceMid: [82, 62, 56],
       surfaceHigh: [122, 88, 72],
@@ -765,6 +844,8 @@ export function buildPlanetArtSpec(input: PlanetArtInput): PlanetArtSpec {
       cloudColor: denseOvercast ? atmoHue : [234, 226, 212],
       atmosphereStrength: 0.18 + atmLog * 0.72,
       atmosphereColor: atmoHue,
+      atmospherePressurePa: pressurePa,
+      atmosphereComposition: input.atmosphereCompositionSummary ?? null,
       surfaceLow: scaleRgb(baseHue, 0.64 * albedoScale),
       surfaceMid: scaleRgb(baseHue, 0.98 * albedoScale),
       surfaceHigh: scaleRgb(baseHue, 1.22 * albedoScale),
@@ -923,4 +1004,34 @@ export function computeStarLightScenePosition(
 export function starLightTintRgb(spectralClass?: string | null): Rgb {
   const star = starColorsForSpectral(spectralClass)
   return lerpRgb([255, 255, 255], star.mid, 0.28)
+}
+
+export type AtmosphereBadge = {
+  readonly hasAtmosphere: boolean
+  readonly label: string
+  readonly pressureLabel: string
+  readonly composition: string | null
+}
+
+/** Concise human-readable atmosphere classification derived from authoritative body physics. */
+export function describePlanetAtmosphere(input: PlanetArtInput): AtmosphereBadge {
+  const spec = buildPlanetArtSpec(input)
+  const pa = input.surfacePressurePa ?? spec.atmospherePressurePa
+  const comp = input.atmosphereCompositionSummary ?? spec.atmosphereComposition
+  if (spec.archetype === 'gas-giant' || spec.archetype === 'ice-giant' || spec.archetype === 'sub-neptune') {
+    return {
+      hasAtmosphere: true,
+      label: spec.archetype === 'gas-giant' ? 'Deep gas envelope' : spec.archetype === 'ice-giant' ? 'Ice-giant envelope' : 'Volatile envelope',
+      pressureLabel: '1 bar reference',
+      composition: comp,
+    }
+  }
+  if (!pa || pa < 10) {
+    return { hasAtmosphere: false, label: 'Airless / Exosphere', pressureLabel: '0 atm', composition: null }
+  }
+  const atm = pa / 101_325
+  const pressureLabel = atm >= 10 ? `${atm.toFixed(1)} atm` : atm >= 0.1 ? `${atm.toFixed(2)} atm` : `${atm.toFixed(4)} atm`
+  const label =
+    atm >= 10 ? 'Super-dense' : atm >= 2.5 ? 'Dense' : atm >= 0.35 ? 'Substantial' : atm >= 0.02 ? 'Thin' : 'Trace'
+  return { hasAtmosphere: true, label, pressureLabel, composition: comp }
 }

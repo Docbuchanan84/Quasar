@@ -83,6 +83,14 @@ public sealed class SystemCatalogueBuilder
 
     public UniverseManifest Manifest { get; }
 
+    private static readonly ImmutableArray<AggregateSmallBodyField> SolSmallBodyFields =
+    [
+        new(new(SystemId.Authored("sol"), "belt-main"), 0, "Main Asteroid Belt", SmallBodyFieldKind.RockyBelt,
+            2.10, 3.30, 0.14, 0.0005, 0.04, "Authored Sol Main Asteroid Belt"),
+        new(new(SystemId.Authored("sol"), "belt-kuiper"), 1, "Kuiper Belt", SmallBodyFieldKind.KuiperBelt,
+            30.0, 50.0, 0.22, 0.02, 0.65, "Authored Sol Kuiper Belt"),
+    ];
+
     public GeneratedSystemCatalogue Build(SystemSummary summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
@@ -90,7 +98,7 @@ public sealed class SystemCatalogueBuilder
         {
             var sol = AuthoredSystems.CreateSol();
             return new(summary, StellarGenerator.AuthoredSol, sol,
-                ImmutableDictionary<string, PlanetaryGenerationDescriptor>.Empty, [], 0);
+                ImmutableDictionary<string, PlanetaryGenerationDescriptor>.Empty, SolSmallBodyFields, 0);
         }
 
         var star = stellarGenerator.Generate(summary);

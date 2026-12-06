@@ -58,10 +58,13 @@ import {
   computePlanetSpinRadians,
   computeStarLightScenePosition,
   computeStarScreenAngle2d,
+  describePlanetAtmosphere,
   fbm3d,
   planetArtCacheKey,
   starLightTintRgb,
 } from '../src/planets/planetArtModel.ts'
+import { sampleVisibleBeltRocks } from '../src/map-multiscale/beltField.ts'
+import { referenceImageryCellColor } from '../src/planets/terrainTiles.ts'
 
 test('naive fixed mapScale in float32 collapses meter-separated ships while floating-origin + scale-band preserves sub-millimetre accuracy', () => {
   const scenarios = [
@@ -740,4 +743,41 @@ test('procedural planet art derives deterministic Sol presets and data-driven ge
   const oTint = starLightTintRgb('O5V')
   assert.ok(mTint[0] > mTint[2], 'M-dwarf light should be warmer (R > B)')
   assert.ok(oTint[2] >= oTint[0], 'O-type star light should be cooler (B >= R)')
+
+  // Atmosphere summaries classify Earth, Venus, Mercury, and Pluto accurately
+  const earthAtmo = describePlanetAtmosphere({ id: 'planet-earth', name: 'Earth', kind: 'planet', systemId: 'authored/sol' })
+  assert.equal(earthAtmo.hasAtmosphere, true)
+  assert.ok(earthAtmo.composition?.includes('N2'))
+  const venusAtmo = describePlanetAtmosphere({ id: 'planet-venus', name: 'Venus', kind: 'planet', systemId: 'authored/sol' })
+  assert.equal(venusAtmo.label, 'Super-dense')
+  const mercAtmo = describePlanetAtmosphere({ id: 'planet-mercury', name: 'Mercury', kind: 'planet', systemId: 'authored/sol' })
+  assert.equal(mercAtmo.hasAtmosphere, false)
+  const pluto = buildPlanetArtSpec({ id: 'dwarfplanet-pluto', name: 'Pluto', kind: 'small-body', systemId: 'authored/sol' })
+  assert.equal(pluto.archetype, 'frozen-world')
+
+  // Procedural belt rocks stay deterministically inside [inner, outer] and cull when far away
+  const mainBelt = {
+    id: 'belt-main',
+    kind: 'RockyBelt',
+    innerRadiusKm: 2.1 * KM_PER_AU,
+    outerRadiusKm: 3.3 * KM_PER_AU,
+  }
+  const focusInBelt = { x: 2.7 * KM_PER_AU, y: 0, z: 0 }
+  const rocksA = sampleVisibleBeltRocks(mainBelt, starAtOrigin, focusInBelt, 0.35 * KM_PER_AU, 120)
+  const rocksB = sampleVisibleBeltRocks(mainBelt, starAtOrigin, focusInBelt, 0.35 * KM_PER_AU, 120)
+  assert.ok(rocksA.length > 10 && rocksA.length <= 120)
+  assert.deepEqual(rocksA, rocksB)
+  for (const r of rocksA) {
+    const rad = Math.hypot(r.xKm, r.yKm)
+    assert.ok(rad >= mainBelt.innerRadiusKm && rad <= mainBelt.outerRadiusKm)
+  }
+  assert.equal(sampleVisibleBeltRocks(mainBelt, starAtOrigin, { x: 10 * KM_PER_AU, y: 0, z: 0 }, 0.35 * KM_PER_AU, 120).length, 0)
+
+  // Terrain-aligned Reference map biome colors distinguish ocean, wet land, polar ice, and dry desert
+  const oceanRgb = referenceImageryCellColor(-2500, 10, 0.6, 'ocean', 0, -2500, { environmentClass: 'WetTerrestrial', surfaceTemperatureK: 288 })
+  const landRgb = referenceImageryCellColor(400, 42, 0.6, 'dry', null, null, { environmentClass: 'WetTerrestrial', surfaceTemperatureK: 288 })
+  const iceRgb = referenceImageryCellColor(200, 84, 0.6, 'dry', null, null, { environmentClass: 'WetTerrestrial', surfaceTemperatureK: 288 })
+  assert.ok(oceanRgb[2] > oceanRgb[0], 'Ocean cell should be blue-dominant')
+  assert.ok(landRgb[1] > landRgb[2], 'Temperate land cell should be green-dominant')
+  assert.ok(iceRgb[0] > 180 && iceRgb[2] > 190, 'Polar cap cell should be bright icy white')
 })

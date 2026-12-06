@@ -34,7 +34,7 @@ export type EquirectTextureBundle = {
 }
 
 const portraitCache = new Map<string, CacheEntry>()
-const albedo2dCache = new Map<string, CacheEntry>()
+const polarAlbedo2dCache = new Map<string, CacheEntry>()
 const equirectCache = new Map<string, EquirectTextureBundle>()
 const ringDiscCache = new Map<string, HTMLCanvasElement>()
 const starGlowCache = new Map<string, HTMLCanvasElement>()
@@ -84,7 +84,7 @@ function ensurePhotoLoaded(key: 'earth' | 'mars') {
         const pixels = ctx.getImageData(0, 0, w, h)
         photoData.set(key, { width: w, height: h, data: pixels.data })
         invalidateFallbackEntries(portraitCache)
-        invalidateFallbackEntries(albedo2dCache)
+        invalidateFallbackEntries(polarAlbedo2dCache)
         notifyTextureReady()
       }
     } finally {
@@ -115,8 +115,8 @@ type SurfaceSample = {
 
 /**
  * Shared 3D spherical geophysical surface evaluator used identically by:
- * - Inspector pre-lit portraits
- * - 2D tactical map albedo sprites (lit dynamically by real star direction)
+ * - Inspector pre-lit equatorial portraits
+ * - 2D tactical map North-Polar orthographic sprites (lit dynamically by real star direction)
  * - 3D Babylon equirectangular globe textures (lit dynamically by real star PointLight)
  */
 function sampleSurfaceAtSpherePoint(
@@ -128,6 +128,7 @@ function sampleSurfaceAtSpherePoint(
   ly: number,
   lz: number,
   includeBump: boolean,
+  includeAtmosphere: boolean,
   out: SurfaceSample,
 ) {
   const seed = spec.seed
@@ -253,8 +254,8 @@ function sampleSurfaceAtSpherePoint(
     if (cap > 0.45) out.isOcean = false
   }
 
-  // Dynamic cloud deck layer
-  if (spec.cloudCoverage > 0.02 && spec.cloudOpacity > 0.02) {
+  // Dynamic cloud deck layer (hidden when Atmospheres overlay is toggled OFF for clear surface inspection)
+  if (includeAtmosphere && spec.cloudCoverage > 0.02 && spec.cloudOpacity > 0.02) {
     const cloudNoise = fbm3d(rx * 3.4 + 4.2, ry * 5.2 - 1.9, rz * 3.4 + 0.8, seed + 2203, 3)
     const threshold = 1 - spec.cloudCoverage
     if (cloudNoise > threshold) {
@@ -302,6 +303,41 @@ function drawRingHalf(
     } else {
       ctx.ellipse(0, 0, r, r * yScale, 0, Math.PI, Math.PI * 2, false)
     }
+    ctx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha.toFixed(3)})`
+    ctx.lineWidth = bandWidth
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+/** Top-down North-Polar ring projection for the 2D orbital map (foreshortened by real axial obliquity). */
+function drawRingTopDown(
+  ctx: CanvasRenderingContext2D,
+  ring: PlanetRingSpec,
+  obliquityRad: number,
+  cx: number,
+  cy: number,
+  discR: number,
+) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  const bands = 10
+  const inner = discR * ring.innerRatio
+  const outer = discR * ring.outerRatio
+  const span = outer - inner
+  const yScale = Math.max(0.18, Math.abs(Math.cos(obliquityRad)))
+
+  for (let i = 0; i < bands; i++) {
+    const t = (i + 0.5) / bands
+    if (Math.abs(t - ring.cassiniGap) < 0.065) continue
+    const r = inner + t * span
+    const bandWidth = (span / bands) * 0.92
+    const c = lerpRgb(ring.colorInner, ring.colorOuter, t)
+    const density = (0.55 + 0.45 * Math.sin(t * Math.PI)) * (1 - Math.abs(t - ring.cassiniGap) * 0.25)
+    const alpha = clamp01(ring.opacity * density * 0.82)
+
+    ctx.beginPath()
+    ctx.ellipse(0, 0, r, r * yScale, 0, 0, Math.PI * 2, false)
     ctx.strokeStyle = `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${alpha.toFixed(3)})`
     ctx.lineWidth = bandWidth
     ctx.stroke()
@@ -357,7 +393,9 @@ function renderPlanetPixels(
   size: number,
   discR: number,
   photo: DecodedPhoto | null,
+  projection: 'equatorial' | 'north-polar',
   bakedDirectionalLighting: boolean,
+  includeAtmosphere: boolean,
 ) {
   const cx = size / 2
   const cy = size / 2
@@ -377,9 +415,10 @@ function renderPlanetPixels(
   const cosObliq = Math.cos(spec.obliquityRad)
   const sinObliq = Math.sin(spec.obliquityRad)
   const isIrregular = spec.archetype === 'irregular-body'
+  const effectiveAtmoStrength = includeAtmosphere ? spec.atmosphereStrength : 0
 
-  if (spec.atmosphereStrength > 0.14) {
-    const glowR = discR * (1.07 + spec.atmosphereStrength * 0.14)
+  if (effectiveAtmoStrength > 0.1) {
+    const glowR = discR * (1.08 + effectiveAtmoStrength * 0.16)
     const halo = ctx.createRadialGradient(
       cx - (bakedDirectionalLighting ? discR * 0.12 : 0),
       cy - (bakedDirectionalLighting ? discR * 0.1 : 0),
@@ -389,9 +428,9 @@ function renderPlanetPixels(
       glowR,
     )
     const ac = spec.atmosphereColor
-    const glowScale = bakedDirectionalLighting ? 1 : 0.75
-    halo.addColorStop(0, `rgba(${ac[0]}, ${ac[1]}, ${ac[2]}, ${(0.34 * spec.atmosphereStrength * glowScale).toFixed(3)})`)
-    halo.addColorStop(0.65, `rgba(${ac[0]}, ${ac[1]}, ${ac[2]}, ${(0.12 * spec.atmosphereStrength * glowScale).toFixed(3)})`)
+    const glowScale = bakedDirectionalLighting ? 1 : 0.82
+    halo.addColorStop(0, `rgba(${ac[0]}, ${ac[1]}, ${ac[2]}, ${(0.38 * effectiveAtmoStrength * glowScale).toFixed(3)})`)
+    halo.addColorStop(0.65, `rgba(${ac[0]}, ${ac[1]}, ${ac[2]}, ${(0.14 * effectiveAtmoStrength * glowScale).toFixed(3)})`)
     halo.addColorStop(1, `rgba(${ac[0]}, ${ac[1]}, ${ac[2]}, 0)`)
     ctx.fillStyle = halo
     ctx.beginPath()
@@ -431,15 +470,30 @@ function renderPlanetPixels(
       const n2 = nx * nx + ny * ny
       const nz = Math.sqrt(Math.max(0, 1 - Math.min(1, n2)))
 
-      const rx = nx * cosObliq - ny * sinObliq
-      const ry = nx * sinObliq + ny * cosObliq
-      const rz = nz
+      // Map screen hemisphere into planet-body coordinates (where ry is North +1, rx/rz span equator):
+      // - 'equatorial' (Inspector): viewing equator from side, tilted by obliquity
+      // - 'north-polar' (2D top-down orbital map): viewing straight down at North Pole (+Z),
+      //   so r = 0 is +90° N (Arctic) and r = 1 limb is 0° Equator!
+      let rx: number
+      let ry: number
+      let rz: number
+      if (projection === 'north-polar') {
+        rx = nx
+        ry = nz
+        rz = -ny
+      } else {
+        rx = nx * cosObliq - ny * sinObliq
+        ry = -(nx * sinObliq + ny * cosObliq)
+        rz = nz
+      }
 
       if (photo) {
-        const lon = Math.atan2(rx, rz)
+        // Equirectangular texture UV: row 0 (v=0) is North Pole (+90°), row H (v=1) is South Pole (-90°)
         const lat = Math.asin(Math.max(-1, Math.min(1, ry)))
-        const u = ((lon / (Math.PI * 2) + 0.62) % 1 + 1) % 1
-        const v = clamp01(0.5 + lat / Math.PI)
+        const lon = Math.atan2(rx, rz)
+        const lonOffset = projection === 'north-polar' ? 0.5 : 0.62
+        const u = ((lon / (Math.PI * 2) + lonOffset) % 1 + 1) % 1
+        const v = clamp01(0.5 - lat / Math.PI)
         const tx = Math.min(photo.width - 1, Math.floor(u * photo.width))
         const ty = Math.min(photo.height - 1, Math.floor(v * photo.height))
         const pIdx = (ty * photo.width + tx) * 4
@@ -449,8 +503,20 @@ function renderPlanetPixels(
         sample.isOcean = spec.photoTextureKey === 'earth' && sample.b > sample.r + 14 && sample.b > sample.g
         sample.emissiveBoost = 0
         sample.bumpShade = 0
+
+        // Overlay subtle procedural clouds on Earth photo when atmosphere overlay is ON
+        if (includeAtmosphere && spec.photoTextureKey === 'earth') {
+          const cloudNoise = fbm3d(rx * 3.8 + 4.2, ry * 4.8 - 1.9, rz * 3.8 + 0.8, spec.seed + 2203, 3)
+          if (cloudNoise > 0.58) {
+            const cAmt = clamp01(((cloudNoise - 0.58) / 0.34) * 1.15) * 0.54
+            sample.r = Math.round(sample.r + (244 - sample.r) * cAmt)
+            sample.g = Math.round(sample.g + (250 - sample.g) * cAmt)
+            sample.b = Math.round(sample.b + (255 - sample.b) * cAmt)
+            if (cAmt > 0.32) sample.isOcean = false
+          }
+        }
       } else {
-        sampleSurfaceAtSpherePoint(spec, rx, ry, rz, lx, ly, lz, bakedDirectionalLighting, sample)
+        sampleSurfaceAtSpherePoint(spec, rx, ry, rz, lx, ly, lz, bakedDirectionalLighting, includeAtmosphere, sample)
       }
 
       let outR: number
@@ -473,27 +539,27 @@ function renderPlanetPixels(
           outB += 255 * specGlint
         }
 
-        if (spec.atmosphereStrength > 0.04) {
-          const fresnel = Math.pow(1 - nz, 2.7) * spec.atmosphereStrength * clamp01(ndotl + 0.52)
+        if (effectiveAtmoStrength > 0.04) {
+          const fresnel = Math.pow(1 - nz, 2.7) * effectiveAtmoStrength * clamp01(ndotl + 0.52)
           const ac = spec.atmosphereColor
           outR = outR * (1 - fresnel * 0.55) + ac[0] * fresnel * 0.85
           outG = outG * (1 - fresnel * 0.55) + ac[1] * fresnel * 0.85
           outB = outB * (1 - fresnel * 0.55) + ac[2] * fresnel * 0.85
         }
       } else {
-        // 2D map albedo mode: subtle spherical limb darkening without directional shadow
+        // 2D map albedo mode: subtle spherical limb shading without directional shadow
         // so the real-time rotated star terminator drives exact day/night shading!
         const limb = 0.78 + 0.28 * Math.pow(nz, 0.45)
         outR = sample.r * limb
         outG = sample.g * limb
         outB = sample.b * limb
 
-        if (spec.atmosphereStrength > 0.04) {
-          const fresnel = Math.pow(1 - nz, 2.9) * spec.atmosphereStrength * 0.75
+        if (effectiveAtmoStrength > 0.04) {
+          const fresnel = Math.pow(1 - nz, 2.8) * effectiveAtmoStrength * 0.82
           const ac = spec.atmosphereColor
-          outR = outR * (1 - fresnel * 0.45) + ac[0] * fresnel * 0.75
-          outG = outG * (1 - fresnel * 0.45) + ac[1] * fresnel * 0.75
-          outB = outB * (1 - fresnel * 0.45) + ac[2] * fresnel * 0.75
+          outR = outR * (1 - fresnel * 0.48) + ac[0] * fresnel * 0.82
+          outG = outG * (1 - fresnel * 0.48) + ac[1] * fresnel * 0.82
+          outB = outB * (1 - fresnel * 0.48) + ac[2] * fresnel * 0.82
         }
       }
 
@@ -522,7 +588,9 @@ function renderPlanetPixels(
 
 function renderSpecToCanvas(
   spec: PlanetArtSpec,
+  projection: 'equatorial' | 'north-polar',
   bakedDirectionalLighting: boolean,
+  includeAtmosphere: boolean,
 ): { canvas: HTMLCanvasElement; hasPhoto: boolean } {
   const size = PLANET_ART_CANVAS_SIZE
   const discR = PLANET_DISC_RADIUS_PX
@@ -546,14 +614,19 @@ function renderSpecToCanvas(
   const cx = size / 2
   const cy = size / 2
 
-  if (spec.ring) {
-    drawRingHalf(ctx, spec.ring, cx, cy, discR, false)
-  }
-
-  renderPlanetPixels(ctx, spec, size, discR, photo, bakedDirectionalLighting)
-
-  if (spec.ring) {
-    drawRingHalf(ctx, spec.ring, cx, cy, discR, true)
+  if (projection === 'north-polar') {
+    if (spec.ring) {
+      drawRingTopDown(ctx, spec.ring, spec.obliquityRad, cx, cy, discR)
+    }
+    renderPlanetPixels(ctx, spec, size, discR, photo, 'north-polar', bakedDirectionalLighting, includeAtmosphere)
+  } else {
+    if (spec.ring) {
+      drawRingHalf(ctx, spec.ring, cx, cy, discR, false)
+    }
+    renderPlanetPixels(ctx, spec, size, discR, photo, 'equatorial', bakedDirectionalLighting, includeAtmosphere)
+    if (spec.ring) {
+      drawRingHalf(ctx, spec.ring, cx, cy, discR, true)
+    }
   }
 
   return { canvas, hasPhoto: photo !== null }
@@ -562,10 +635,12 @@ function renderSpecToCanvas(
 function getOrCreateCacheEntry(
   cache: Map<string, CacheEntry>,
   input: PlanetArtInput,
+  projection: 'equatorial' | 'north-polar',
   bakedDirectionalLighting: boolean,
+  includeAtmosphere: boolean,
 ): CacheEntry | null {
   if (typeof document === 'undefined') return null
-  const key = planetArtCacheKey(input)
+  const key = `${planetArtCacheKey(input)}|${includeAtmosphere ? 1 : 0}`
   const existing = cache.get(key)
   if (existing) {
     cache.delete(key)
@@ -574,7 +649,7 @@ function getOrCreateCacheEntry(
   }
 
   const spec = buildPlanetArtSpec(input)
-  const { canvas, hasPhoto } = renderSpecToCanvas(spec, bakedDirectionalLighting)
+  const { canvas, hasPhoto } = renderSpecToCanvas(spec, projection, bakedDirectionalLighting, includeAtmosphere)
   const entry: CacheEntry = { canvas, hasPhoto, dataUrl: null }
 
   if (cache.size >= MAX_CACHE_ENTRIES) {
@@ -585,14 +660,14 @@ function getOrCreateCacheEntry(
   return entry
 }
 
-/** Pre-lit astronomical portrait canvas for the Inspector preview card. */
-export function getPlanetArtCanvas(input: PlanetArtInput): HTMLCanvasElement | null {
-  return getOrCreateCacheEntry(portraitCache, input, true)?.canvas ?? null
+/** Pre-lit equatorial portrait canvas for the Inspector preview card. */
+export function getPlanetArtCanvas(input: PlanetArtInput, includeAtmosphere = true): HTMLCanvasElement | null {
+  return getOrCreateCacheEntry(portraitCache, input, 'equatorial', true, includeAtmosphere)?.canvas ?? null
 }
 
-/** Pre-lit astronomical portrait PNG data URL for the Inspector preview card. */
-export function getPlanetArtDataUrl(input: PlanetArtInput): string | null {
-  const entry = getOrCreateCacheEntry(portraitCache, input, true)
+/** Pre-lit equatorial portrait PNG data URL for the Inspector preview card. */
+export function getPlanetArtDataUrl(input: PlanetArtInput, includeAtmosphere = true): string | null {
+  const entry = getOrCreateCacheEntry(portraitCache, input, 'equatorial', true, includeAtmosphere)
   if (!entry) return null
   if (!entry.dataUrl) {
     entry.dataUrl = entry.canvas.toDataURL('image/png')
@@ -600,9 +675,9 @@ export function getPlanetArtDataUrl(input: PlanetArtInput): string | null {
   return entry.dataUrl
 }
 
-/** Evenly lit 2D albedo sprite canvas paired with the rotated real-time star terminator on the 2D map. */
-export function getPlanetArt2dAlbedoCanvas(input: PlanetArtInput): HTMLCanvasElement | null {
-  return getOrCreateCacheEntry(albedo2dCache, input, false)?.canvas ?? null
+/** North-Polar top-down 2D albedo sprite canvas paired with the rotated real-time star terminator on the 2D map. */
+export function getPlanetArt2dAlbedoCanvas(input: PlanetArtInput, includeAtmosphere = true): HTMLCanvasElement | null {
+  return getOrCreateCacheEntry(polarAlbedo2dCache, input, 'north-polar', false, includeAtmosphere)?.canvas ?? null
 }
 
 /**
@@ -633,7 +708,6 @@ export function getPlanetTerminatorCanvas(atmospheric: boolean): HTMLCanvasEleme
   const minY = Math.max(0, Math.floor(cy - pad))
   const maxY = Math.min(size - 1, Math.ceil(cy + pad))
   const edgeAA = 1.4 / discR
-  // Soft atmospheric twilight band vs sharper lunar terminator
   const twilightWidth = atmospheric ? 0.34 : 0.16
 
   for (let py = minY; py <= maxY; py++) {
@@ -645,18 +719,15 @@ export function getPlanetTerminatorCanvas(atmospheric: boolean): HTMLCanvasEleme
       const circleAlpha = clamp01((1.0 + edgeAA - rDist) / (edgeAA * 1.4))
       if (circleAlpha <= 0) continue
 
-      // Light ray coming from +X (slight top-down Z component = 0.22 so crescent reads nicely in 2D)
       const nz = Math.sqrt(Math.max(0, 1 - Math.min(1, rDist * rDist)))
       const ndotl = sx * 0.975 + nz * 0.22
 
-      // Smooth shadow intensity: 0 on sunlit side, ramping smoothly to ~0.86 on night side
       const shadowT = clamp01((twilightWidth * 0.35 - ndotl) / twilightWidth)
       const smoothShadow = shadowT * shadowT * (3 - 2 * shadowT)
       const shadowAlpha = smoothShadow * 0.85 * circleAlpha
       if (shadowAlpha <= 0.004) continue
 
       const idx = (py * size + px) * 4
-      // Subtle cool deep-space blue-black night shadow
       buf[idx] = 3
       buf[idx + 1] = 8
       buf[idx + 2] = 16
@@ -674,9 +745,12 @@ export function getPlanetTerminatorCanvas(atmospheric: boolean): HTMLCanvasEleme
  * Generates a seamless 256x128 equirectangular diffuse texture (and optional molten emissive map
  * for scorched volcanic worlds) for the 3D Babylon.js map using the exact same geophysical model.
  */
-export function getPlanetEquirectTextures(input: PlanetArtInput): EquirectTextureBundle | null {
+export function getPlanetEquirectTextures(
+  input: PlanetArtInput,
+  includeAtmosphere = true,
+): EquirectTextureBundle | null {
   if (typeof document === 'undefined') return null
-  const key = planetArtCacheKey(input)
+  const key = `${planetArtCacheKey(input)}|${includeAtmosphere ? 1 : 0}`
   const existing = equirectCache.get(key)
   if (existing) {
     equirectCache.delete(key)
@@ -723,7 +797,6 @@ export function getPlanetEquirectTextures(input: PlanetArtInput): EquirectTextur
 
   const sample: SurfaceSample = { r: 128, g: 128, b: 128, isOcean: false, emissiveBoost: 0, bumpShade: 0 }
   for (let py = 0; py < h; py++) {
-    // Row 0 = north pole (+Y in body space), row h-1 = south pole (-Y)
     const v = (py + 0.5) / h
     const lat = (0.5 - v) * Math.PI
     const cosLat = Math.cos(lat)
@@ -736,7 +809,7 @@ export function getPlanetEquirectTextures(input: PlanetArtInput): EquirectTextur
       const ry = sinLat
       const rz = cosLat * Math.cos(lon)
 
-      sampleSurfaceAtSpherePoint(spec, rx, ry, rz, 0, 0, 1, false, sample)
+      sampleSurfaceAtSpherePoint(spec, rx, ry, rz, 0, 0, 1, false, includeAtmosphere, sample)
 
       const idx = (py * w + px) * 4
       dBuf[idx] = sample.r
@@ -831,6 +904,61 @@ export function getPlanetRingDiscCanvas(ring: PlanetRingSpec): HTMLCanvasElement
   return canvas
 }
 
+/** Alpha-blended orbital belt annulus canvas for 3D abstract asteroid/Kuiper belt bands. */
+export function getBeltBandDiscCanvas(innerRatio: number, icy: boolean): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const clampedInner = Math.max(0.15, Math.min(0.92, innerRatio))
+  const key = `belt|${clampedInner.toFixed(2)}|${icy ? 1 : 0}`
+  const cached = ringDiscCache.get(key)
+  if (cached) return cached
+
+  const size = 256
+  const cx = size / 2
+  const cy = size / 2
+  const maxR = size / 2 - 2
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return canvas
+
+  const imgData = ctx.createImageData(size, size)
+  const buf = imgData.data
+  const baseCol: Rgb = icy ? [116, 168, 206] : [132, 146, 162]
+  const dustCol: Rgb = icy ? [168, 212, 238] : [168, 152, 134]
+
+  for (let py = 0; py < size; py++) {
+    const dy = (py + 0.5 - cy) / maxR
+    for (let px = 0; px < size; px++) {
+      const dx = (px + 0.5 - cx) / maxR
+      const r = Math.hypot(dx, dy)
+      if (r < clampedInner || r > 1.0) continue
+
+      const t = (r - clampedInner) / (1.0 - clampedInner)
+      const radialBell = Math.sin(t * Math.PI)
+      const angle = Math.atan2(dy, dx)
+      const grain = 0.72 + 0.28 * Math.sin(t * 24 + Math.cos(angle * 7) * 1.4)
+      const alpha = clamp01(radialBell * grain * 0.26)
+      if (alpha <= 0.004) continue
+
+      const col = lerpRgb(baseCol, dustCol, t * 0.65 + (grain - 0.72))
+      const idx = (py * size + px) * 4
+      buf[idx] = col[0]
+      buf[idx + 1] = col[1]
+      buf[idx + 2] = col[2]
+      buf[idx + 3] = Math.round(alpha * 255)
+    }
+  }
+  ctx.putImageData(imgData, 0, 0)
+
+  if (ringDiscCache.size >= 32) {
+    const oldest = ringDiscCache.keys().next().value
+    if (oldest !== undefined) ringDiscCache.delete(oldest)
+  }
+  ringDiscCache.set(key, canvas)
+  return canvas
+}
+
 /** Soft radial star corona canvas for a lightweight additive 3D star halo billboard. */
 export function getStarGlowDiscCanvas(spec: PlanetArtSpec): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null
@@ -854,6 +982,69 @@ export function getStarGlowDiscCanvas(spec: PlanetArtSpec): HTMLCanvasElement | 
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, size, size)
 
+  starGlowCache.set(key, canvas)
+  return canvas
+}
+
+/** Subtle procedural equirectangular cloud-haze overlay canvas for 3D atmospheric shells (Earth + cloudy worlds). */
+export function getAtmosphereCloudShellCanvas(spec: PlanetArtSpec): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const key = `atmo-shell|${spec.seed}|${spec.cloudCoverage.toFixed(2)}|${spec.atmosphereStrength.toFixed(2)}`
+  const cached = starGlowCache.get(key)
+  if (cached) return cached
+
+  const w = 128
+  const h = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return canvas
+
+  const imgData = ctx.createImageData(w, h)
+  const buf = imgData.data
+  const cc = spec.cloudColor
+  const ac = spec.atmosphereColor
+  const coverage = Math.max(spec.cloudCoverage, spec.photoTextureKey === 'earth' ? 0.45 : 0)
+  const hazeAlpha = clamp01(spec.atmosphereStrength * 0.22)
+
+  for (let py = 0; py < h; py++) {
+    const v = (py + 0.5) / h
+    const lat = (0.5 - v) * Math.PI
+    const cosLat = Math.cos(lat)
+    const sinLat = Math.sin(lat)
+    for (let px = 0; px < w; px++) {
+      const u = (px + 0.5) / w
+      const lon = (u - 0.5) * Math.PI * 2
+      const rx = cosLat * Math.sin(lon)
+      const ry = sinLat
+      const rz = cosLat * Math.cos(lon)
+
+      let a = hazeAlpha
+      let col: Rgb = ac
+      if (coverage > 0.06) {
+        const n = fbm3d(rx * 3.5 + 2.7, ry * 5.0 - 1.3, rz * 3.5 + 1.1, spec.seed + 5113, 3)
+        const thr = 1 - coverage
+        if (n > thr) {
+          const wisp = clamp01(((n - thr) / Math.max(0.1, 1 - thr)) * 1.35) * Math.max(0.35, spec.cloudOpacity * 0.72)
+          a = clamp01(hazeAlpha + wisp * 0.55)
+          col = lerpRgb(ac, cc, clamp01(wisp * 1.3))
+        }
+      }
+
+      const idx = (py * w + px) * 4
+      buf[idx] = col[0]
+      buf[idx + 1] = col[1]
+      buf[idx + 2] = col[2]
+      buf[idx + 3] = Math.round(a * 255)
+    }
+  }
+  ctx.putImageData(imgData, 0, 0)
+
+  if (starGlowCache.size >= 36) {
+    const oldest = starGlowCache.keys().next().value
+    if (oldest !== undefined) starGlowCache.delete(oldest)
+  }
   starGlowCache.set(key, canvas)
   return canvas
 }

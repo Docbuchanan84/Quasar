@@ -1,5 +1,39 @@
 # Development log
 
+## 2026-12-05 — Terrain-aligned Reference map imagery, North-Polar 2D alignment, 3D asteroid belts with zoom-in floaty rocks, and toggleable atmospheres
+
+- **Planetary Details `Reference map` imagery (`terrainTiles.ts`, `planetGeography.ts`, `ContextualWorkspaces.tsx`, `PlanetWorkspace.tsx`):**
+  - Implemented scalable, tile-based terrain-aligned natural-color biome imagery
+    for the `Reference map` (`imagery`) layer on worlds without static
+    photographic maps, rasterized directly from authoritative tile elevation,
+    hydrology, ocean depth, latitude, slope hillshading, and planet climate so
+    coastlines and mountain ranges match `Contours` 1:1 and refine cleanly at
+    every tile zoom level.
+- **True North-Polar 2D alignment (`planetArtCanvas.ts`, `MultiscaleMap2d.tsx`):**
+  - Switched 2D top-down orbital map planet/moon sprites from equatorial side
+    projections to true North-Polar orthographic projections (North Pole/Arctic
+    centered, equator at the limb, rings foreshortened by real obliquity, and
+    live axial spin synced to simulation time while star-lit day/night
+    terminators stay locked to the primary star), keeping equatorial side
+    portraits in the Inspector.
+- **Asteroid/Kuiper belts in 2D & 3D + zoom-in floaty rocks (`SystemCatalogueBuilder.cs`, `beltField.ts`, `MultiscaleMap2d.tsx`, `MultiscaleMap3d.tsx`, `UnifiedGameApp.tsx`):**
+  - Added authored Sol **Main Asteroid Belt** (2.1–3.3 AU) and **Kuiper Belt**
+    (30–50 AU) to `AuthoredSol` (complementing Sol's existing Pluto, Ceres,
+    Eris, Haumea, Makemake, Vesta, Pallas, Hygiea, Eros, and Bennu bodies) and
+    added dedicated dwarf planet visual presets in `planetArtModel.ts`.
+  - Added translucent 3D orbital belt annulus bands (`getBeltBandDiscCanvas`)
+    mirroring the 2D bands plus deterministic, viewport-culled procedural
+    "floaty rocks" when zooming near or inside any belt (craggy 2D polygons in
+    PixiJS; single-draw-call `ThinInstance` star-lit tumbling icospheres in
+    Babylon 3D via `sampleVisibleBeltRocks`).
+- **Low-cost procedural atmospheres + toggle + Inspector hook-in (`UniverseSession.cs`, `types.ts`, `UnifiedSpaceMap.tsx`, `UniversalInspector.tsx`, `ObjectPreviewCard.tsx`):**
+  - Exposed authoritative `AtmosphereCompositionSummary` and Sol surface
+    pressures on `ScopedBodyDefinitionView`.
+  - Added `Overlays -> Atmospheres` toggle (synced with an **Atmo: On/Off**
+    button and Atmosphere/Gases facts in `UniversalInspector.tsx`) controlling
+    both outer atmospheric scattering shells/halos AND cloud decks across 2D,
+    3D, and Inspector previews for clear surface inspection when toggled off.
+
 ## 2026-12-05 — 3D procedural equirectangular planet textures, real star lighting, and 2D/3D planetary day/night
 
 - Extended `ScopedBodyDefinitionView` (`src/Quasar.Server/UniverseSession.cs`)

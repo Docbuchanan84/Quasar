@@ -177,6 +177,7 @@ export type ScopedBodyDefinition = {
   obliquityDegrees?: number | null
   tidallyLocked?: boolean | null
   rotationPeriodHours?: number | null
+  atmosphereCompositionSummary?: string | null
 }
 
 export type ScopedBelt = {

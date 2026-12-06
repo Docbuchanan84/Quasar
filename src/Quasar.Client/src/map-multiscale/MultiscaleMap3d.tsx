@@ -15,10 +15,13 @@ import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTextur
 import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh'
 import '@babylonjs/core/Culling/ray'
+import '@babylonjs/core/Meshes/thinInstanceMesh'
 import { courseColor, type CourseLayer } from '../lab.ts'
 import { MapGesture } from '../mapGestures.ts'
 import { MapMotion } from '../mapMotion.ts'
 import {
+  getAtmosphereCloudShellCanvas,
+  getBeltBandDiscCanvas,
   getPlanetEquirectTextures,
   getPlanetRingDiscCanvas,
   getStarGlowDiscCanvas,
@@ -31,6 +34,7 @@ import {
   type PlanetArtInput,
   type PlanetArtSpec,
 } from '../planets/planetArtModel.ts'
+import { sampleVisibleBeltRocks } from './beltField.ts'
 import { shipPlumeBlue } from '../shipMapMarker.ts'
 import { createSpaceCamera, scaleCameraPan, stopCamera } from '../spaceCamera.ts'
 import {
@@ -123,9 +127,29 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           spec: PlanetArtSpec
           ringMesh: Mesh | null
           glowMesh: Mesh | null
+          atmoMesh: Mesh | null
           textures: Texture[]
         }
       >()
+      const beltMeshes = new Map<string, { mesh: Mesh; key: string }>()
+      const MAX_3D_BELT_ROCKS = 220
+      const rockMatrixBuffer = new Float32Array(MAX_3D_BELT_ROCKS * 16)
+      const rockTemplate = MeshBuilder.CreateIcoSphere(
+        'ms-belt-rock-template',
+        { radius: 0.5, subdivisions: 1, flat: true },
+        scene,
+      )
+      const rockMat = new StandardMaterial('ms-belt-rock-mat', scene)
+      rockMat.diffuseColor = new Color3(0.68, 0.66, 0.63)
+      rockMat.specularColor = new Color3(0.06, 0.06, 0.06)
+      rockMat.emissiveColor = new Color3(0.06, 0.07, 0.08)
+      rockTemplate.material = rockMat
+      rockTemplate.isPickable = false
+      rockTemplate.setEnabled(false)
+      const rockScaleVec = new Vector3()
+      const rockPosVec = new Vector3()
+      const rockQuat = Quaternion.Identity()
+      const rockMatTmp = Matrix.Identity()
       const shipExtras = new Map<string, { plume: Mesh; dot: Mesh }>()
       const orbitMeshes = new Map<string, { line: LinesMesh; key: string }>()
       const labels = new Map<string, HTMLSpanElement>()
@@ -167,6 +191,10 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           visual.glowMesh.material?.dispose()
           visual.glowMesh.dispose()
         }
+        if (visual.atmoMesh) {
+          visual.atmoMesh.material?.dispose()
+          visual.atmoMesh.dispose()
+        }
         for (const tex of visual.textures) tex.dispose()
         celestialVisuals.delete(key)
       }
@@ -176,13 +204,14 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
         mesh: Mesh,
         mat: StandardMaterial,
         art: PlanetArtInput,
+        includeAtmosphere: boolean,
       ) {
-        const artKey = planetArtCacheKey(art)
+        const artKey = `${planetArtCacheKey(art)}|${includeAtmosphere ? 1 : 0}`
         const existing = celestialVisuals.get(key)
         if (existing && existing.artKey === artKey) return existing
 
         disposeCelestialVisual(key)
-        const bundle = getPlanetEquirectTextures(art)
+        const bundle = getPlanetEquirectTextures(art, includeAtmosphere)
         if (!bundle) return null
         const { spec, diffuseCanvas, emissiveCanvas, photoUrl } = bundle
         const textures: Texture[] = []
@@ -211,6 +240,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
 
         let ringMesh: Mesh | null = null
         let glowMesh: Mesh | null = null
+        let atmoMesh: Mesh | null = null
 
         if (spec.archetype === 'star') {
           mat.disableLighting = true
@@ -262,7 +292,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           if (emissiveTex) {
             mat.emissiveColor = Color3.White()
             if (mat.emissiveFresnelParameters) mat.emissiveFresnelParameters.isEnabled = false
-          } else if (spec.atmosphereStrength > 0.08) {
+          } else if (includeAtmosphere && spec.atmosphereStrength > 0.08) {
             const ac = spec.atmosphereColor
             mat.emissiveColor = Color3.FromInts(ac[0], ac[1], ac[2]).scale(spec.atmosphereStrength * 0.46)
             const fresnel = new FresnelParameters()
@@ -275,6 +305,32 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           } else {
             mat.emissiveColor = Color3.Black()
             if (mat.emissiveFresnelParameters) mat.emissiveFresnelParameters.isEnabled = false
+          }
+
+          // Low-cost translucent procedural atmosphere & cloud shell (toggled by Overlays -> Atmospheres)
+          const isGasEnvelope =
+            spec.archetype === 'gas-giant' || spec.archetype === 'ice-giant' || spec.archetype === 'sub-neptune'
+          if (includeAtmosphere && !isGasEnvelope && spec.atmosphereStrength > 0.14) {
+            const shellCanvas = getAtmosphereCloudShellCanvas(spec)
+            if (shellCanvas) {
+              const shellTex = new DynamicTexture(`${key}-atmo`, shellCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
+              shellTex.hasAlpha = true
+              shellTex.wrapV = Texture.CLAMP_ADDRESSMODE
+              shellTex.update(true)
+              textures.push(shellTex)
+              const shellMat = new StandardMaterial(`${key}-atmo-mat`, scene)
+              shellMat.diffuseTexture = shellTex
+              shellMat.useAlphaFromDiffuseTexture = true
+              shellMat.specularColor = Color3.Black()
+              const ac = spec.atmosphereColor
+              shellMat.emissiveColor = Color3.FromInts(ac[0], ac[1], ac[2]).scale(spec.atmosphereStrength * 0.16)
+              shellMat.disableDepthWrite = true
+              atmoMesh = MeshBuilder.CreateSphere(`${key}-atmo-shell`, { diameter: 1.245, segments: 24 }, scene)
+              atmoMesh.bakeTransformIntoVertices(Matrix.RotationX(Math.PI / 2))
+              atmoMesh.parent = mesh
+              atmoMesh.material = shellMat
+              atmoMesh.isPickable = false
+            }
           }
 
           if (spec.ring) {
@@ -302,7 +358,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           }
         }
 
-        const created = { artKey, spec, ringMesh, glowMesh, textures }
+        const created = { artKey, spec, ringMesh, glowMesh, atmoMesh, textures }
         celestialVisuals.set(key, created)
         return created
       }
@@ -451,6 +507,8 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
         }
         for (const mesh of objectMeshes.values()) mesh.setEnabled(false)
         for (const entry of orbitMeshes.values()) entry.line.setEnabled(false)
+        for (const entry of beltMeshes.values()) entry.mesh.setEnabled(false)
+        rockTemplate.setEnabled(false)
         routeRoot.setEnabled(!inGalactic && camState.overlays.courses)
 
         const projectedCandidates: {
@@ -667,7 +725,7 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
                 systemId: activeSystem.systemId,
                 radiusKm: obj.radiusKm,
               }
-              visual = applyCelestialMaterialAndExtras(key, mesh, mesh.material, artInput)
+              visual = applyCelestialMaterialAndExtras(key, mesh, mesh.material, artInput, camState.overlays.atmospheres)
             }
 
             mesh.setEnabled(true)
@@ -688,6 +746,9 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               Quaternion.RotationAxisToRef(X_AXIS, visual.spec.obliquityRad, qTiltTmp)
               Quaternion.RotationAxisToRef(Z_AXIS, spinRad, qSpinTmp)
               qTiltTmp.multiplyToRef(qSpinTmp, mesh.rotationQuaternion)
+              if (visual.atmoMesh) {
+                visual.atmoMesh.rotation.z = spinRad * 0.18
+              }
             }
 
             if (obj.kind === 'spacecraft') {
@@ -763,6 +824,113 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
                 orb.line.position.set(parentScene.x, parentScene.y, parentScene.z)
                 orb.line.setEnabled(true)
               }
+            }
+          }
+
+          // 3D Abstract Asteroid / Kuiper Belt bands + zoomed-in ThinInstance floaty rocks (1 GPU draw call!)
+          const activeBeltIds = new Set<string>()
+          if (camState.overlays.belts && activeSystem.belts.length > 0) {
+            const starScene = toFloatingOriginSceneFloat32(subtractVec3(starPosKm, originKm), unitsPerKm)
+            const windowHalfKm = (camera.radius / unitsPerKm) * 0.85
+            let rockInstanceCount = 0
+            let icyMix = false
+
+            for (const belt of activeSystem.belts) {
+              const beltKey = `${activeSystem.systemId}:${belt.id}`
+              activeBeltIds.add(beltKey)
+              const outerScene = belt.outerRadiusKm * unitsPerKm
+              const icy = belt.kind.toLowerCase().includes('kuiper') || belt.kind.toLowerCase().includes('icy')
+
+              if (outerScene >= 1.5 && outerScene <= SCENE_CAMERA_MAX_Z * 0.85) {
+                const ratio = belt.innerRadiusKm / Math.max(1, belt.outerRadiusKm)
+                const sig = `${ratio.toFixed(2)}:${icy ? 1 : 0}`
+                let entry = beltMeshes.get(beltKey)
+                if (!entry || entry.key !== sig) {
+                  if (entry) {
+                    entry.mesh.material?.dispose()
+                    entry.mesh.dispose()
+                  }
+                  const bandCanvas = getBeltBandDiscCanvas(ratio, icy)
+                  const plane = MeshBuilder.CreatePlane(
+                    `belt-band-${beltKey}`,
+                    { size: 2, sideOrientation: Mesh.DOUBLESIDE },
+                    scene,
+                  )
+                  const bMat = new StandardMaterial(`belt-mat-${beltKey}`, scene)
+                  bMat.disableLighting = true
+                  bMat.diffuseColor = Color3.Black()
+                  bMat.specularColor = Color3.Black()
+                  bMat.backFaceCulling = false
+                  bMat.disableDepthWrite = true
+                  if (bandCanvas) {
+                    const bTex = new DynamicTexture(`belt-tex-${beltKey}`, bandCanvas, scene, true, Texture.BILINEAR_SAMPLINGMODE)
+                    bTex.hasAlpha = true
+                    bTex.update(true)
+                    bMat.emissiveTexture = bTex
+                    bMat.opacityTexture = bTex
+                  } else {
+                    bMat.emissiveColor = icy ? new Color3(0.42, 0.62, 0.78) : new Color3(0.5, 0.54, 0.58)
+                    bMat.alpha = 0.16
+                  }
+                  plane.material = bMat
+                  plane.isPickable = false
+                  entry = { mesh: plane, key: sig }
+                  beltMeshes.set(beltKey, entry)
+                }
+                entry.mesh.position.set(starScene.x, starScene.y, starScene.z)
+                entry.mesh.scaling.set(outerScene, outerScene, 1)
+                entry.mesh.setEnabled(true)
+              }
+
+              // Procedural floaty rocks appear cleanly when camera zooms within ~2.2x belt width
+              const beltWidthKm = belt.outerRadiusKm - belt.innerRadiusKm
+              if (windowHalfKm < beltWidthKm * 1.35 && rockInstanceCount < MAX_3D_BELT_ROCKS) {
+                const rocks = sampleVisibleBeltRocks(
+                  belt,
+                  starPosKm,
+                  originKm,
+                  windowHalfKm * 1.35,
+                  MAX_3D_BELT_ROCKS - rockInstanceCount,
+                )
+                const baseRockScene = Math.max(0.06, Math.min(2.6, (camera.radius / 115) * (600 / height)))
+                const tumble = reducedMotion.matches ? 0 : now * 0.00022
+                for (const rock of rocks) {
+                  if (rockInstanceCount >= MAX_3D_BELT_ROCKS) break
+                  const rF32 = toFloatingOriginSceneFloat32(
+                    { x: rock.xKm - originKm.x, y: rock.yKm - originKm.y, z: rock.zKm - originKm.z },
+                    unitsPerKm,
+                  )
+                  if (Math.hypot(rF32.x, rF32.y, rF32.z) > SCENE_CAMERA_MAX_Z * 0.7) continue
+                  const sz = baseRockScene * rock.sizeFactor
+                  rockScaleVec.set(sz * rock.aspectX, sz * rock.aspectY, sz * rock.aspectZ)
+                  rockPosVec.set(rF32.x, rF32.y, rF32.z)
+                  Quaternion.RotationYawPitchRollToRef(
+                    rock.spinRad + tumble * (0.4 + (rock.id & 7) * 0.12),
+                    rock.spinRad * 0.6,
+                    rock.spinRad * 0.3,
+                    rockQuat,
+                  )
+                  Matrix.ComposeToRef(rockScaleVec, rockQuat, rockPosVec, rockMatTmp)
+                  rockMatTmp.copyToArray(rockMatrixBuffer, rockInstanceCount * 16)
+                  rockInstanceCount++
+                  if (rock.icy) icyMix = true
+                }
+              }
+            }
+
+            if (rockInstanceCount > 0) {
+              rockMat.diffuseColor = icyMix ? new Color3(0.72, 0.82, 0.9) : new Color3(0.68, 0.65, 0.62)
+              rockTemplate.thinInstanceSetBuffer('matrix', rockMatrixBuffer, 16, false)
+              rockTemplate.thinInstanceCount = rockInstanceCount
+              rockTemplate.setEnabled(true)
+            }
+          }
+
+          for (const [beltKey, entry] of beltMeshes) {
+            if (!activeBeltIds.has(beltKey)) {
+              entry.mesh.material?.dispose()
+              entry.mesh.dispose()
+              beltMeshes.delete(beltKey)
             }
           }
 

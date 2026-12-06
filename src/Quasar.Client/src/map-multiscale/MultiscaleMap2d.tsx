@@ -11,10 +11,12 @@ import {
 } from '../planets/planetArtCanvas.ts'
 import {
   buildPlanetArtSpec,
+  computePlanetSpinRadians,
   computeStarScreenAngle2d,
   planetArtCacheKey,
   type PlanetArtInput,
 } from '../planets/planetArtModel.ts'
+import { sampleVisibleBeltRocks } from './beltField.ts'
 import { shipPlumeBlue, tacticalHeadingAngle } from '../shipMapMarker.ts'
 import {
   committedHighlight,
@@ -108,7 +110,18 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
       const labelPool = new Map<string, Text>()
       const bodySpritePool = new Map<
         string,
-        { container: Container; sprite: Sprite; shadow: Sprite | null; texture: Texture; artKey: string; emissive: boolean }
+        {
+          container: Container
+          sprite: Sprite
+          shadow: Sprite | null
+          texture: Texture
+          artKey: string
+          emissive: boolean
+          rotationPeriodHours: number
+          tidallyLocked: boolean
+          seed: number
+          hasRings: boolean
+        }
       >()
       let cachedBodySystemId: string | null = null
       let terminatorAtmoTexture: Texture | null = null
@@ -143,14 +156,14 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         bodySpritePool.clear()
       }
 
-      function getBodyVisual(objectKey: string, art: PlanetArtInput) {
-        const artKey = planetArtCacheKey(art)
+      function getBodyVisual(objectKey: string, art: PlanetArtInput, includeAtmosphere: boolean) {
+        const artKey = `${planetArtCacheKey(art)}|${includeAtmosphere ? 1 : 0}`
         const existing = bodySpritePool.get(objectKey)
         if (existing && existing.artKey === artKey) {
           existing.container.visible = true
           return existing
         }
-        const canvas = getPlanetArt2dAlbedoCanvas(art)
+        const canvas = getPlanetArt2dAlbedoCanvas(art, includeAtmosphere)
         if (!canvas) return null
         if (existing) {
           bodySpriteLayer.removeChild(existing.container)
@@ -167,7 +180,7 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
 
         let shadow: Sprite | null = null
         if (art.kind !== 'star') {
-          const termTex = getTerminatorTexture(spec.atmosphereStrength > 0.14)
+          const termTex = getTerminatorTexture(includeAtmosphere && spec.atmosphereStrength > 0.14)
           if (termTex) {
             shadow = new Sprite(termTex)
             shadow.anchor.set(0.5)
@@ -177,7 +190,18 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         }
 
         bodySpriteLayer.addChild(container)
-        const created = { container, sprite, shadow, texture, artKey, emissive: spec.fissureEmissive }
+        const created = {
+          container,
+          sprite,
+          shadow,
+          texture,
+          artKey,
+          emissive: spec.fissureEmissive,
+          rotationPeriodHours: spec.rotationPeriodHours,
+          tidallyLocked: spec.tidallyLocked,
+          seed: spec.seed,
+          hasRings: spec.ring !== null,
+        }
         bodySpritePool.set(objectKey, created)
         return created
       }
@@ -392,20 +416,54 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             }
           }
 
-          // Asteroid / Kuiper belts
+          // Asteroid / Kuiper belts (abstract orbital bands + zoomed-in procedural floaty rocks)
           if (camera.overlays.belts && activeSystem.belts.length > 0) {
             const starPos = activeSystem.primaryBodyId
               ? positionByLocalId.get(activeSystem.primaryBodyId) ?? ZERO_VEC3
               : ZERO_VEC3
             const starPt = projectRelativeKmTo2dCss(subtractVec3(starPos, originKm), kmPerPx, width, height)
+            const halfWindowKm = (Math.max(width, height) * 0.65) * kmPerPx
             for (const belt of activeSystem.belts) {
               const rIn = belt.innerRadiusKm / kmPerPx
               const rOut = belt.outerRadiusKm / kmPerPx
-              if (rOut < 8 || rIn > Math.max(width, height) * 4) continue
-              const midR = (rIn + rOut) / 2
-              const bandW = Math.max(1.5, Math.min(28, rOut - rIn))
-              if (starPt.x + rOut >= -64 && starPt.x - rOut <= width + 64 && starPt.y + rOut >= -64 && starPt.y - rOut <= height + 64) {
-                beltLayer.circle(starPt.x, starPt.y, midR).stroke({ color: '#4f6475', alpha: 0.22, width: bandW })
+              const icy = belt.kind.toLowerCase().includes('kuiper') || belt.kind.toLowerCase().includes('icy')
+              const bandColor = icy ? '#6ba3c7' : '#6c7c8c'
+              if (rOut >= 8 && rIn <= Math.max(width, height) * 6) {
+                const midR = (rIn + rOut) / 2
+                const bandW = Math.max(1.5, Math.min(48, rOut - rIn))
+                if (starPt.x + rOut >= -64 && starPt.x - rOut <= width + 64 && starPt.y + rOut >= -64 && starPt.y - rOut <= height + 64) {
+                  beltLayer.circle(starPt.x, starPt.y, midR).stroke({ color: bandColor, alpha: 0.2, width: bandW })
+                }
+              }
+
+              // Procedural floaty rocks fade in cleanly when zoomed in near or inside the belt
+              const bandWidthPx = rOut - rIn
+              if (bandWidthPx >= 24) {
+                const rockFade = Math.min(1, (bandWidthPx - 24) / 70)
+                const rocks = sampleVisibleBeltRocks(belt, starPos, originKm, halfWindowKm, 160)
+                for (const rock of rocks) {
+                  const rPt = projectRelativeKmTo2dCss(
+                    { x: rock.xKm - originKm.x, y: rock.yKm - originKm.y, z: 0 },
+                    kmPerPx,
+                    width,
+                    height,
+                  )
+                  if (rPt.x < -12 || rPt.x > width + 12 || rPt.y < -12 || rPt.y > height + 12) continue
+                  const rr = Math.max(1.1, Math.min(4.8, (1.2 + rock.sizeFactor * 1.9) * (0.65 + rockFade * 0.45)))
+                  const fillCol = rock.icy ? '#b8d7ea' : '#a8a299'
+                  if (rr < 1.8) {
+                    beltLayer.circle(rPt.x, rPt.y, rr).fill({ color: fillCol, alpha: 0.65 * rockFade })
+                  } else {
+                    const c0 = rock.spinRad
+                    const pts: number[] = []
+                    for (let v = 0; v < 5; v++) {
+                      const a = c0 + (v * Math.PI * 2) / 5
+                      const lobe = v % 2 === 0 ? rock.aspectX : rock.aspectY
+                      pts.push(rPt.x + Math.cos(a) * rr * lobe, rPt.y + Math.sin(a) * rr * lobe)
+                    }
+                    beltLayer.poly(pts).fill({ color: fillCol, alpha: 0.78 * rockFade })
+                  }
+                }
               }
             }
           }
@@ -557,11 +615,19 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
                     systemId: activeSystem.systemId,
                     radiusKm: obj.radiusKm,
                   }
-                  const visual = getBodyVisual(key, artInput)
+                  const visual = getBodyVisual(key, artInput, camera.overlays.atmospheres)
                   if (visual) {
                     const scale = visualDiscR / PLANET_DISC_RADIUS_PX
                     visual.container.position.set(pt.x, pt.y)
                     visual.container.scale.set(scale)
+                    if (obj.kind !== 'star' && !visual.hasRings) {
+                      const spinRad = visual.tidallyLocked
+                        ? (computeStarScreenAngle2d(pos, obj.parentId ? (positionByLocalId.get(obj.parentId) ?? starPosKm) : starPosKm) ?? 0)
+                        : -computePlanetSpinRadians(activeSystem.elapsedTicks, visual.rotationPeriodHours, visual.seed)
+                      visual.sprite.rotation = spinRad
+                    } else {
+                      visual.sprite.rotation = 0
+                    }
                     if (visual.shadow) {
                       const sunAngle = computeStarScreenAngle2d(pos, starPosKm)
                       if (sunAngle !== null) {

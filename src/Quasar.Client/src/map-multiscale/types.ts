@@ -139,6 +139,7 @@ export type MapOverlayFlags = {
   readonly courses: boolean
   readonly grid: boolean
   readonly belts: boolean
+  readonly atmospheres: boolean
   readonly soi: boolean
 }
 
