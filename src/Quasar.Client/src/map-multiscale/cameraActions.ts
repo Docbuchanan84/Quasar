@@ -28,6 +28,7 @@ export const DEFAULT_OVERLAYS: MapOverlayFlags = Object.freeze({
   courses: true,
   grid: true,
   belts: true,
+  atmospheres: true,
   soi: false,
 })
 

@@ -19,6 +19,7 @@ export type ObjectPreviewProps = {
   readonly environmentClass?: string | null
   readonly spectralClass?: string | null
   readonly planetArt?: PlanetArtInput
+  readonly includeAtmosphere?: boolean
   readonly spacecraftDrive?: 'torch' | 'sail' | 'electric' | 'generic'
   readonly thrusting?: boolean
   readonly subtitle?: string | null
@@ -50,6 +51,7 @@ export default function ObjectPreviewCard({
   environmentClass,
   spectralClass,
   planetArt,
+  includeAtmosphere = true,
   spacecraftDrive = 'generic',
   thrusting = false,
   subtitle,
@@ -76,7 +78,7 @@ export default function ObjectPreviewCard({
       })
     : null
   // Reference textureRevision so React re-reads the cached PNG once async Earth/Mars webp decodes
-  const artDataUrl = effectiveArt && textureRevision >= 0 ? getPlanetArtDataUrl(effectiveArt) : null
+  const artDataUrl = effectiveArt && textureRevision >= 0 ? getPlanetArtDataUrl(effectiveArt, includeAtmosphere) : null
 
   return (
     <div className="inspector-preview-card" aria-label={`Visual preview of ${name}`}>

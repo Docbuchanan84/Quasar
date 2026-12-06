@@ -734,13 +734,34 @@ export default function UnifiedGameApp() {
             : undefined,
         }
       })
+      const legacyBelts: MapBeltItem[] =
+        meta.systemId === 'authored/sol'
+          ? [
+              {
+                ref: { kind: 'belt', systemId: 'authored/sol', beltId: 'belt-main' },
+                id: 'belt-main',
+                name: 'Main Asteroid Belt',
+                kind: 'RockyBelt',
+                innerRadiusKm: 2.1 * KM_PER_AU,
+                outerRadiusKm: 3.3 * KM_PER_AU,
+              },
+              {
+                ref: { kind: 'belt', systemId: 'authored/sol', beltId: 'belt-kuiper' },
+                id: 'belt-kuiper',
+                name: 'Kuiper Belt',
+                kind: 'KuiperBelt',
+                innerRadiusKm: 30.0 * KM_PER_AU,
+                outerRadiusKm: 50.0 * KM_PER_AU,
+              },
+            ]
+          : []
       return {
         systemId: meta.systemId,
         displayName: meta.displayName,
         primaryBodyId: meta.primaryBodyId,
         frame: meta.systemId === 'authored/sol' ? createSolFrameBasis() : IDENTITY_FRAME_BASIS,
         objects,
-        belts: [],
+        belts: legacyBelts,
         courses: activeCourses,
         elapsedTicks: legacySnapshot.world.elapsedTicks,
         advancing: legacyOnline && legacySnapshot.running && legacySnapshot.mode === 'continuous',
@@ -794,6 +815,7 @@ export default function UnifiedGameApp() {
             obliquityDegrees: def?.obliquityDegrees ?? null,
             tidallyLocked: def?.tidallyLocked ?? null,
             rotationPeriodHours: def?.rotationPeriodHours ?? null,
+            atmosphereCompositionSummary: def?.atmosphereCompositionSummary ?? null,
             hasSolidSurface: def?.hasSolidSurface ?? null,
           },
         }
@@ -1656,6 +1678,13 @@ export default function UnifiedGameApp() {
               activeSystem={activeSystemData}
               seededDefinition={seededDefinition}
               legacy={controlsBundle}
+              showAtmospheres={camera.overlays.atmospheres}
+              onToggleAtmospheres={() =>
+                setCamera((prev) => ({
+                  ...prev,
+                  overlays: { ...prev.overlays, atmospheres: !prev.overlays.atmospheres },
+                }))
+              }
               onFocus={handleFocusObject}
               onToggleTrack={handleToggleTrack}
               onOpenDetails={openDetails}

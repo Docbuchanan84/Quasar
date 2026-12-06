@@ -173,6 +173,7 @@ export default function UnifiedSpaceMap({
                     ['labels', 'Labels'],
                     ['courses', 'Trajectories'],
                     ['belts', 'Belts'],
+                    ['atmospheres', 'Atmospheres'],
                     ['grid', 'Reference Grid'],
                   ] as const
                 ).map(([key, label]) => (

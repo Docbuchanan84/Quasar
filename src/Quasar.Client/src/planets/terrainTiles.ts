@@ -31,6 +31,12 @@ export type TerrainStyle = {
   intervalMetres: number
 }
 
+export type TerrainImageryTheme = {
+  readonly environmentClass?: string | null
+  readonly surfaceTemperatureK?: number | null
+  readonly hasStaticPhoto?: boolean
+}
+
 export type TerrainVisual = { tile: TerrainTile; canvas: HTMLCanvasElement }
 
 export type TerrainPlan = { level: number; tiles: TileAddress[]; key: string }
@@ -183,18 +189,117 @@ function elevationColor(metres: number) {
   return a.rgb.map((color, i) => color + fraction * (b.rgb[i] - color))
 }
 
+function clampByte(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(v)))
+}
+
+function mixRgb3(a: readonly [number, number, number], b: readonly [number, number, number], t: number): [number, number, number] {
+  const k = Math.max(0, Math.min(1, t))
+  return [
+    a[0] + (b[0] - a[0]) * k,
+    a[1] + (b[1] - a[1]) * k,
+    a[2] + (b[2] - a[2]) * k,
+  ]
+}
+
+/**
+ * Scalable terrain-aligned natural-color biome imagery renderer for the Reference map layer.
+ * Uses authoritative tile heights, hydrology, slope hillshading, latitude, and planet climate
+ * so coastlines and mountain ranges align 1:1 with Contours and refine automatically at every tile LOD.
+ */
+export function referenceImageryCellColor(
+  meanHeightMetres: number,
+  latitudeDegrees: number,
+  hillshade: number,
+  waterClass: string,
+  liquidMetres: number | null | undefined,
+  bedMetres: number | null | undefined,
+  theme?: TerrainImageryTheme,
+): [number, number, number] {
+  const env = (theme?.environmentClass ?? '').toLowerCase()
+  const temp = theme?.surfaceTemperatureK ?? (env.includes('frozen') ? 130 : env.includes('wet') ? 288 : 240)
+  const absLat = Math.abs(latitudeDegrees)
+  const shade = 0.72 + 0.44 * hillshade
+
+  if (waterClass.includes('ice')) {
+    const ice = mixRgb3([186, 214, 232], [236, 246, 252], Math.min(1, Math.max(0, (meanHeightMetres + 500) / 3000)))
+    return [clampByte(ice[0] * shade), clampByte(ice[1] * shade), clampByte(ice[2] * shade)]
+  }
+
+  if (waterClass === 'ocean' || waterClass === 'inlandliquid' || waterClass === 'river' || liquidMetres != null) {
+    const depth = bedMetres == null || liquidMetres == null ? Math.max(0, -meanHeightMetres) : Math.max(0, liquidMetres - bedMetres)
+    const shelfT = Math.min(1, depth / 600)
+    const abyssT = Math.min(1, Math.max(0, (depth - 600) / 3600))
+    const col = depth <= 600
+      ? mixRgb3([56, 148, 174], [24, 92, 142], shelfT)
+      : mixRgb3([24, 92, 142], [12, 38, 78], abyssT)
+    const waterShade = 0.88 + 0.16 * hillshade
+    return [clampByte(col[0] * waterShade), clampByte(col[1] * waterShade), clampByte(col[2] * waterShade)]
+  }
+
+  let base: [number, number, number]
+  if (env.includes('frozen')) {
+    const t = Math.min(1, Math.max(0, (meanHeightMetres + 2500) / 6000))
+    base = t < 0.5
+      ? mixRgb3([128, 162, 188], [186, 212, 228], t * 2)
+      : mixRgb3([186, 212, 228], [234, 245, 252], (t - 0.5) * 2)
+  } else if (temp >= 740) {
+    // Scorched volcanic basalt with warm glowing low rift basins
+    const t = Math.min(1, Math.max(0, (meanHeightMetres + 2000) / 5500))
+    base = meanHeightMetres < -1200
+      ? mixRgb3([198, 86, 36], [76, 52, 46], Math.min(1, (meanHeightMetres + 3000) / 1800))
+      : mixRgb3([58, 48, 46], [132, 98, 80], t)
+  } else if (env.includes('wet')) {
+    const polarCapLat = Math.max(52, Math.min(82, 58 + (temp - 265) * 0.48))
+    const snowLine = Math.max(1800, 5200 - absLat * 48)
+    if (absLat > polarCapLat || meanHeightMetres > snowLine) {
+      base = [226, 234, 240]
+    } else if (meanHeightMetres > snowLine * 0.62) {
+      const rockT = (meanHeightMetres - snowLine * 0.62) / (snowLine * 0.38)
+      base = mixRgb3([118, 114, 98], [164, 158, 148], rockT)
+    } else {
+      const aridBand = Math.max(0, 1 - Math.abs(absLat - 24) / 20)
+      const lowland = mixRgb3([46, 108, 66], [168, 148, 98], aridBand * 0.72)
+      const upland = mixRgb3([82, 124, 72], [148, 126, 86], aridBand * 0.6)
+      base = mixRgb3(lowland, upland, Math.min(1, Math.max(0, meanHeightMetres / 1800)))
+    }
+  } else if (env.includes('dry')) {
+    const t = Math.min(1, Math.max(0, (meanHeightMetres + 3000) / 9000))
+    const polarFrost = temp < 255 && absLat > 74
+    base = polarFrost
+      ? [226, 224, 218]
+      : t < 0.45
+        ? mixRgb3([124, 68, 46], [178, 106, 68], t / 0.45)
+        : mixRgb3([178, 106, 68], [218, 166, 122], (t - 0.45) / 0.55)
+  } else {
+    // Airless rocky / lunar highlands & mare basins
+    const t = Math.min(1, Math.max(0, (meanHeightMetres + 3500) / 9000))
+    base = t < 0.45
+      ? mixRgb3([76, 80, 86], [134, 138, 144], t / 0.45)
+      : mixRgb3([134, 138, 144], [192, 196, 200], (t - 0.45) / 0.55)
+  }
+
+  return [clampByte(base[0] * shade), clampByte(base[1] * shade), clampByte(base[2] * shade)]
+}
+
 const textureSize = 256
 const labelSize = 11
 const maxLabels = 3
 
-export function makeTerrainVisual(tile: TerrainTile, style: TerrainStyle, equatorialRadiusKm: number): TerrainVisual {
+export function makeTerrainVisual(
+  tile: TerrainTile,
+  style: TerrainStyle,
+  equatorialRadiusKm: number,
+  imageryTheme?: TerrainImageryTheme,
+): TerrainVisual {
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = textureSize
   const context = canvas.getContext('2d')!
   const { side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres, resourceMaterials } = tile
   const cells = side - 1
   const bounds = tileBounds(tile)
-  if (style.layer !== 'imagery' && cells > 0) {
+  const renderProceduralImagery = style.layer === 'imagery' && !imageryTheme?.hasStaticPhoto
+  if ((style.layer !== 'imagery' || renderProceduralImagery) && cells > 0) {
     const pixelCanvas = document.createElement('canvas')
     pixelCanvas.width = pixelCanvas.height = cells
     const pixelContext = pixelCanvas.getContext('2d')!
@@ -208,7 +313,22 @@ export function makeTerrainVisual(tile: TerrainTile, style: TerrainStyle, equato
         const a = heightsMetres[i], b = heightsMetres[i + 1], c = heightsMetres[i + side + 1], d = heightsMetres[i + side]
         let rgb: number[] | undefined
         let alpha = 225
-        if (style.layer === 'water') {
+        if (renderProceduralImagery && a != null && b != null && c != null && d != null) {
+          const eastGradient = (b + c - a - d) / (2 * eastWestDistance)
+          const northGradient = (a + b - c - d) / (2 * northSouthDistance)
+          const incidence = Math.min(1, Math.max(0, ((eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)) * 0.72))
+          const waterClass = hydrologyClasses?.[i]?.toLowerCase() ?? ''
+          rgb = referenceImageryCellColor(
+            (a + b + c + d) / 4,
+            latitude,
+            incidence,
+            waterClass,
+            liquidSurfacesMetres?.[i],
+            bedMetres?.[i],
+            imageryTheme,
+          )
+          alpha = 248
+        } else if (style.layer === 'water') {
           const waterClass = hydrologyClasses?.[i]?.toLowerCase() ?? ''
           const liquid = liquidSurfacesMetres?.[i]
           if (waterClass.includes('ice')) rgb = [205, 234, 244]
@@ -239,17 +359,17 @@ export function makeTerrainVisual(tile: TerrainTile, style: TerrainStyle, equato
       }
     }
     pixelContext.putImageData(image, 0, 0)
-    context.imageSmoothingEnabled = style.layer === 'elevation' || style.layer === 'relief'
+    context.imageSmoothingEnabled = style.layer === 'elevation' || style.layer === 'relief' || renderProceduralImagery
     context.drawImage(pixelCanvas, 0, 0, textureSize, textureSize)
   }
-  if (style.layer === 'water' && tile.riverLines?.length) {
+  if ((style.layer === 'water' || renderProceduralImagery) && tile.riverLines?.length) {
     context.beginPath()
     for (const line of tile.riverLines) {
       if (line.length < 2) continue
       context.moveTo(line[0][0] * textureSize, line[0][1] * textureSize)
       for (const [x, y] of line.slice(1)) context.lineTo(x * textureSize, y * textureSize)
     }
-    context.strokeStyle = '#91cdeb'
+    context.strokeStyle = renderProceduralImagery ? 'rgba(96, 178, 214, 0.72)' : '#91cdeb'
     context.lineWidth = 1.25
     context.stroke()
   }

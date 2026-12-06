@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import CoursePanel from '../CoursePanel.tsx'
 import SpacecraftInspector from '../SpacecraftInspector.tsx'
 import CelestialInspector from '../planets/CelestialInspector.tsx'
+import { describePlanetAtmosphere } from '../planets/planetArtModel.ts'
 import ObjectPreviewCard, { type ObjectPreviewKind } from './ObjectPreviewCard.tsx'
 
 function formatEnvironmentClass(value?: string | null): string {
@@ -59,6 +60,8 @@ export type UniversalInspectorProps = {
   readonly activeSystem: MapSystemData | null
   readonly seededDefinition: ScopedSystemDefinitionWithFrame | null
   readonly legacy?: LegacyControlsBundle
+  readonly showAtmospheres?: boolean
+  readonly onToggleAtmospheres?: () => void
   readonly onFocus: (ref: GlobalObjectRef) => void
   readonly onToggleTrack: (ref: GlobalObjectRef) => void
   readonly onOpenDetails: (ref: GlobalObjectRef) => void
@@ -73,6 +76,8 @@ export default function UniversalInspector({
   activeSystem,
   seededDefinition,
   legacy,
+  showAtmospheres = true,
+  onToggleAtmospheres,
   onFocus,
   onToggleTrack,
   onOpenDetails,
@@ -268,6 +273,11 @@ export default function UniversalInspector({
             ? `Radius ${obj.radiusKm.toLocaleString(undefined, { maximumFractionDigits: 0 })} km`
             : undefined
 
+  const atmosphereInfo =
+    obj?.art && (obj.kind === 'planet' || obj.kind === 'moon' || obj.kind === 'small-body')
+      ? describePlanetAtmosphere(obj.art)
+      : null
+
   return (
     <div ref={scrollRef} className="workbench-pane-scroll" aria-label="Selected object inspector">
       <div className="inspector-header">
@@ -294,6 +304,16 @@ export default function UniversalInspector({
           <button type="button" className="shell-btn primary" onClick={() => onOpenDetails(selectedRef)}>
             Open Details
           </button>
+          {atmosphereInfo?.hasAtmosphere && onToggleAtmospheres && (
+            <button
+              type="button"
+              className={`shell-btn ${showAtmospheres ? 'primary' : ''}`}
+              onClick={onToggleAtmospheres}
+              title="Toggle procedural atmosphere clouds and haze across 2D, 3D, and preview"
+            >
+              Atmo: {showAtmospheres ? 'On' : 'Off'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -304,6 +324,7 @@ export default function UniversalInspector({
         environmentClass={scopedBodyDef?.environmentClass}
         spectralClass={seededDefinition?.spectralClass}
         planetArt={obj?.art}
+        includeAtmosphere={showAtmospheres}
         spacecraftDrive={spacecraftDrive}
         thrusting={Boolean(obj?.mapThrusting)}
         subtitle={previewSubtitle}
@@ -443,6 +464,41 @@ export default function UniversalInspector({
                 <div>
                   <dt>Surface Temp</dt>
                   <dd>{scopedBodyDef.estimatedSurfaceTemperatureK.toFixed(0)} K</dd>
+                </div>
+              )}
+              {atmosphereInfo && (
+                <div>
+                  <dt>Atmosphere</dt>
+                  <dd>
+                    {atmosphereInfo.hasAtmosphere
+                      ? `${atmosphereInfo.label} (${atmosphereInfo.pressureLabel})`
+                      : atmosphereInfo.label}
+                  </dd>
+                </div>
+              )}
+              {atmosphereInfo?.composition && (
+                <div>
+                  <dt>Gases</dt>
+                  <dd>{atmosphereInfo.composition}</dd>
+                </div>
+              )}
+            </dl>
+          )}
+
+          {!scopedBodyDef && atmosphereInfo && (
+            <dl className="inspector-facts">
+              <div>
+                <dt>Atmosphere</dt>
+                <dd>
+                  {atmosphereInfo.hasAtmosphere
+                    ? `${atmosphereInfo.label} (${atmosphereInfo.pressureLabel})`
+                    : atmosphereInfo.label}
+                </dd>
+              </div>
+              {atmosphereInfo.composition && (
+                <div>
+                  <dt>Gases</dt>
+                  <dd>{atmosphereInfo.composition}</dd>
                 </div>
               )}
             </dl>

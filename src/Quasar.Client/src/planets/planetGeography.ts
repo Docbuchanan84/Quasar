@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { planetPath, type Coordinate } from './planetary'
 import {
   automaticContourStep, contourStepAtLeast, contourValues, makeTerrainVisual, tileKey, visibleTerrainPlan,
-  type TerrainPlan, type TerrainStyle, type TerrainTile, type TerrainView, type TerrainVisual, type TileAddress,
+  type TerrainImageryTheme, type TerrainPlan, type TerrainStyle, type TerrainTile, type TerrainView, type TerrainVisual, type TileAddress,
 } from './terrainTiles'
 
 export type GeographyMetadata = {
@@ -180,7 +180,7 @@ export type TerrainDisplay = {
 
 export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | null | undefined, online: boolean,
   equatorialRadiusKm: number, selection: Omit<TerrainStyle, 'intervalMetres'>, manualInterval: number | null,
-  endpoint?: GeographyEndpoint) {
+  endpoint?: GeographyEndpoint, imageryTheme?: TerrainImageryTheme) {
   const visible = useVisibleDocument()
   const [results, setResults] = useState<TileResult>()
   const [plan, setPlan] = useState(initialPlan)
@@ -191,7 +191,8 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
   const version = metadata?.version
   const sourceFloor = metadata?.verticalUncertaintyMetres ?? null
   const maximumLevel = metadata?.maxTileLevel ?? 0
-  const enabled = (selection.layer !== 'imagery' || selection.contours) && !!metadata?.hasTerrain
+  const wantsProceduralImagery = selection.layer === 'imagery' && !imageryTheme?.hasStaticPhoto
+  const enabled = (selection.layer !== 'imagery' || selection.contours || wantsProceduralImagery) && !!metadata?.hasTerrain
   const requested = `${scope}:${version}:${plan.key}`
   const reportView = useCallback((view: TerrainView) => {
     if (!enabled) return
@@ -260,9 +261,18 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
   const intervalMetres = Math.max(minContour, manualInterval ?? results?.autoInterval ?? 100)
   const { layer, contours, bathymetry } = selection
   const sameVersion = results?.key.startsWith(`${scope}:${version}:`)
+  const envClass = imageryTheme?.environmentClass
+  const surfTemp = imageryTheme?.surfaceTemperatureK
+  const hasPhoto = imageryTheme?.hasStaticPhoto
   const visuals = useMemo(() => enabled && sameVersion && results?.tiles
-    ? results.tiles.map((tile) => makeTerrainVisual(tile, { layer, contours, bathymetry, intervalMetres }, equatorialRadiusKm))
-    : [], [bathymetry, contours, enabled, equatorialRadiusKm, intervalMetres, layer, results, sameVersion])
+    ? results.tiles.map((tile) =>
+        makeTerrainVisual(
+          tile,
+          { layer, contours, bathymetry, intervalMetres },
+          equatorialRadiusKm,
+          { environmentClass: envClass, surfaceTemperatureK: surfTemp, hasStaticPhoto: hasPhoto },
+        ))
+    : [], [bathymetry, contours, enabled, envClass, equatorialRadiusKm, hasPhoto, intervalMetres, layer, results, sameVersion, surfTemp])
   return {
     display: { enabled, visuals, reportView } satisfies TerrainDisplay, intervalMetres, minContour,
     loading: enabled && results?.key !== requested,

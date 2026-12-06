@@ -134,7 +134,8 @@ public sealed record ScopedBodyDefinitionView(
     double? CoreMassFraction = null,
     double? ObliquityDegrees = null,
     bool? TidallyLocked = null,
-    double? RotationPeriodHours = null);
+    double? RotationPeriodHours = null,
+    string? AtmosphereCompositionSummary = null);
 
 public sealed record ScopedBeltView(
     string Id,
@@ -766,6 +767,9 @@ public sealed partial class UniverseSession
                 || knowledge.IsBodySurveyed(scopedId);
 
             var shape = body.Physical?.Shape?.Observation?.Value;
+            var envRef = body.Physical?.Environment;
+            var surfacePressurePa = desc?.SurfacePressurePa ?? envRef?.ReferencePressurePa?.Observation?.Value;
+            var atmoSummary = bodySurveyed ? FormatAtmosphereComposition(envRef?.AtmosphereComposition?.Observation?.Value) : null;
             bodies.Add(new(
                 body.Id,
                 $"{summary.Id.Value}/{body.Id}",
@@ -783,7 +787,7 @@ public sealed partial class UniverseSession
                 desc?.MassEarth,
                 desc?.EquilibriumTemperatureK,
                 bodySurveyed ? desc?.EstimatedSurfaceTemperatureK : null,
-                bodySurveyed ? desc?.SurfacePressurePa : null,
+                bodySurveyed ? surfacePressurePa : null,
                 shape?.Kind == ReferenceSurfaceKind.SolidSurface,
                 bodySurveyed,
                 desc?.BondAlbedo,
@@ -791,7 +795,8 @@ public sealed partial class UniverseSession
                 bodySurveyed ? desc?.CoreMassFraction : null,
                 bodySurveyed ? desc?.ObliquityDegrees : null,
                 bodySurveyed ? desc?.TidallyLocked : null,
-                bodySurveyed ? desc?.RotationPeriodHours : null));
+                bodySurveyed ? desc?.RotationPeriodHours : null,
+                atmoSummary));
         }
 
         var belts = observer.Mode == UniverseViewMode.Civilization && level == SystemKnowledgeLevel.Detected
@@ -1117,4 +1122,17 @@ public sealed partial class UniverseSession
         SystemKnowledgeLevel.Surveyed => "surveyed",
         _ => "unknown"
     };
+
+    private static string? FormatAtmosphereComposition(BodyComposition? composition)
+    {
+        if (composition is null || composition.Constituents.IsDefaultOrEmpty)
+            return null;
+        var top = composition.Constituents
+            .Where(c => c.Fraction >= 0.005)
+            .OrderByDescending(c => c.Fraction)
+            .Take(3)
+            .Select(c => $"{c.Species} {Math.Round(c.Fraction * 100):0}%")
+            .ToArray();
+        return top.Length > 0 ? string.Join(" · ", top) : null;
+    }
 }
