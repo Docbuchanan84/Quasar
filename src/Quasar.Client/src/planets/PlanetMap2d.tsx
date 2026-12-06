@@ -2,7 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Application, Container, Graphics, ImageSource, Sprite, Texture } from 'pixi.js'
 import { MapGesture, wheelPixels } from '../mapGestures'
 import { PlanetMapControls, type MapAction } from './PlanetMapControls'
-import { projectCoordinate, unprojectCoordinate, wrapLongitude } from './planetProjection'
+import {
+  clampMap2dPanY,
+  computeMap2dFrame,
+  MAP_2D_MAX_ZOOM,
+  projectCoordinate,
+  unprojectCoordinate,
+  wrapLongitude,
+} from './planetProjection'
 import { fixtureKinds, type FixtureKind, type PlanetaryEntity, type PlanetMapProps } from './planetary'
 import { tileBounds, type TerrainVisual } from './terrainTiles'
 
@@ -113,27 +120,48 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       element.appendChild(canvas)
       const tiles: Sprite[] = []
       const surfaceGraphics = new Graphics()
+      const staticLayer = new Container()
+      const terrainLayer = new Container()
       const graphics = new Graphics()
-      const terrainGroups = Array.from({ length: 5 }, () => new Container())
-      app.stage.addChild(surfaceGraphics, ...terrainGroups, graphics)
+      const terrainGroups: Container[] = []
+      app.stage.addChild(surfaceGraphics, staticLayer, terrainLayer, graphics)
       let activeVisuals: TerrainVisual[] | undefined
       let terrainTextures: Texture[] = []
+      const populateTerrainGroup = (group: Container, visuals: TerrainVisual[], textures: Texture[]) => {
+        for (const child of group.removeChildren()) child.destroy()
+        visuals.forEach(({ tile }, index) => {
+          const bounds = tileBounds(tile)
+          const sprite = new Sprite(textures[index])
+          sprite.position.set((bounds.west + 180) / 360, (90 - bounds.north) / 360)
+          sprite.width = (bounds.east - bounds.west) / 360
+          sprite.height = (bounds.north - bounds.south) / 360
+          group.addChild(sprite)
+        })
+      }
+      const ensureCopyPool = (count: number) => {
+        while (terrainGroups.length < count) {
+          const group = new Container()
+          if (activeVisuals && terrainTextures.length === activeVisuals.length) {
+            populateTerrainGroup(group, activeVisuals, terrainTextures)
+          }
+          terrainGroups.push(group)
+          terrainLayer.addChild(group)
+        }
+        if (texture) {
+          while (tiles.length < count) {
+            const sprite = new Sprite(texture)
+            tiles.push(sprite)
+            staticLayer.addChild(sprite)
+          }
+        }
+      }
       const syncTerrain = (visuals: TerrainVisual[]) => {
         if (visuals === activeVisuals) return
         activeVisuals = visuals
         for (const group of terrainGroups) for (const child of group.removeChildren()) child.destroy()
         for (const item of terrainTextures) item.destroy(true)
         terrainTextures = visuals.map(({ canvas }) => Texture.from(canvas, true))
-        for (const group of terrainGroups) {
-          visuals.forEach(({ tile }, index) => {
-            const bounds = tileBounds(tile)
-            const sprite = new Sprite(terrainTextures[index])
-            sprite.position.set((bounds.west + 180) / 360, (90 - bounds.north) / 360)
-            sprite.width = (bounds.east - bounds.west) / 360
-            sprite.height = (bounds.north - bounds.south) / 360
-            group.addChild(sprite)
-          })
-        }
+        for (const group of terrainGroups) populateTerrainGroup(group, visuals, terrainTextures)
       }
       const gesture = new MapGesture()
       const listeners = new AbortController()
@@ -145,8 +173,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       let markers: { id: string; x: number; y: number }[] = []
       const frame = () => {
         const { width, height } = app.screen
-        const size = Math.max(1, Math.min(width - 28, (height - 60) * 2)) * zoom
-        return { width, height, size, x: width / 2 + panX * size, y: height / 2 + panY * size }
+        return computeMap2dFrame(width, height, zoom, panX, panY)
       }
 
       // A dark outline keeps the grid readable on ice and desert as well as ocean.
@@ -161,7 +188,8 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         if (document.hidden) return
         surfaceGraphics.clear()
         graphics.clear()
-        const { width, height, size, x, y } = frame()
+        const view = frame()
+        const { width, height, size, x, y, minCopy, maxCopy } = view
         const { entities, selectedId, target, terrain } = current.current
         const viewKey = terrain.enabled ? `${width}:${height}:${size}:${x}:${y}` : ''
         if (viewKey !== lastTerrainView) {
@@ -173,14 +201,20 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           })
         }
         syncTerrain(terrain.visuals)
+        const copyCount = maxCopy - minCopy + 1
+        ensureCopyPool(copyCount)
+        for (let i = copyCount; i < terrainGroups.length; i++) terrainGroups[i].visible = false
+        for (let i = copyCount; i < tiles.length; i++) tiles[i].visible = false
         markers = []
-        for (let tile = -2; tile <= 2; tile++) {
-          const cx = x + tile * size
+        for (let idx = 0; idx < copyCount; idx++) {
+          const copy = minCopy + idx
+          const cx = x + copy * size
           const left = cx - size / 2
           const top = y - size / 4
+          const bottom = top + size / 2
           const visible = left <= width && left + size >= 0
-          const surface = tiles[tile + 2]
-          const overlay = terrainGroups[tile + 2]
+          const surface = tiles[idx]
+          const overlay = terrainGroups[idx]
           overlay.visible = visible
           if (visible) {
             overlay.position.set(left, top)
@@ -194,19 +228,21 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           }
           if (!visible) continue
           surfaceGraphics.rect(left, top, size, size / 2).fill(0x152d3d)
-          graphics.rect(left, top, size, size / 2).stroke({ color: 0x7195a8 })
-          for (let column = -5; column <= 5; column++) {
+          // Draw north/south pole edges only so east-west wrapping across ±180° is seamless.
+          graphics.moveTo(left, top).lineTo(left + size, top).stroke({ color: 0x7195a8, width: 1 })
+          graphics.moveTo(left, bottom).lineTo(left + size, bottom).stroke({ color: 0x7195a8, width: 1 })
+          for (let column = -6; column <= 5; column++) {
             const gx = cx + column * size / 12
-            gridLine(gx, top, gx, top + size / 2, column === 0)
+            gridLine(gx, top, gx, bottom, column === 0)
           }
           for (let row = -2; row <= 2; row++) {
             const gy = y + row * size / 12
             gridLine(left, gy, left + size, gy, row === 0)
           }
         }
-        // Render symbols after all neighbouring tiles so seam markers remain selectable on both sides.
-        for (let tile = -2; tile <= 2; tile++) {
-          const cx = x + tile * size
+        // Render symbols after all neighbouring copies so seam markers remain selectable on both sides.
+        for (let copy = minCopy; copy <= maxCopy; copy++) {
+          const cx = x + copy * size
           for (const entity of entities) {
             const point = projectCoordinate(entity)
             const sx = cx + point.x * size
@@ -220,8 +256,10 @@ export default function PlanetMap2d(props: PlanetMapProps) {
             const point = projectCoordinate(target)
             const sx = cx + point.x * size
             const sy = y + point.y * size
-            graphics.moveTo(sx - 8, sy).lineTo(sx + 8, sy).moveTo(sx, sy - 8)
-              .lineTo(sx, sy + 8).stroke({ color: 0xf0f6fa, width: 2 })
+            if (sx >= -20 && sx <= width + 20) {
+              graphics.moveTo(sx - 8, sy).lineTo(sx + 8, sy).moveTo(sx, sy - 8)
+                .lineTo(sx, sy + 8).stroke({ color: 0xf0f6fa, width: 2 })
+            }
           }
         }
         app.render()
@@ -233,21 +271,26 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         void image.decode().then(() => {
           if (disposed) return
           texture = new Texture({ source: new ImageSource({ resource: image, autoGenerateMipmaps: true }) })
-          for (let i = 0; i < 5; i++) {
-            const sprite = new Sprite(texture)
-            tiles.push(sprite)
-            app.stage.addChildAt(sprite, i + 1)
-          }
           render()
         }, () => { /* The reference grid remains usable if imagery is unavailable. */ })
       }
 
       const pan = (dx: number, dy: number) => {
-        const { size } = frame()
-        panX = wrapLongitude((panX + dx / size) * 360) / 360
-        panY = Math.max(-0.25, Math.min(0.25, panY + dy / size))
+        const view = frame()
+        panX = wrapLongitude((panX + dx / view.size) * 360) / 360
+        panY = clampMap2dPanY(panY + dy / view.size, view.height, view.size)
       }
-      const changeZoom = (factor: number) => { zoom = Math.max(1, Math.min(2048, zoom * factor)) }
+      const changeZoom = (factor: number, anchorX?: number, anchorY?: number) => {
+        const before = frame()
+        const mx = anchorX ?? before.width / 2
+        const my = anchorY ?? before.height / 2
+        const u = (mx - before.x) / before.size
+        const v = (my - before.y) / before.size
+        zoom = Math.max(before.minZoom, Math.min(MAP_2D_MAX_ZOOM, zoom * factor))
+        const nextSize = before.fillSize * zoom
+        panX = wrapLongitude(((mx - before.width / 2) / nextSize - u) * 360) / 360
+        panY = clampMap2dPanY((my - before.height / 2) / nextSize - v, before.height, nextSize)
+      }
       action.current = (control) => {
         if (control === 'reset') {
           zoom = 1
@@ -266,11 +309,15 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         if (!previous || !gesture.dragging) return
         const after = [...gesture.pointers.values()]
         if (before.length === 2 && after.length === 2) {
+          const rect = canvas.getBoundingClientRect()
+          const beforeMidX = (before[0].x + before[1].x) / 2
+          const beforeMidY = (before[0].y + before[1].y) / 2
+          const afterMidX = (after[0].x + after[1].x) / 2
+          const afterMidY = (after[0].y + after[1].y) / 2
+          pan(afterMidX - beforeMidX, afterMidY - beforeMidY)
           const distance = (points: typeof before) => Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
           const prior = distance(before)
-          if (prior > 0) changeZoom(distance(after) / prior)
-          pan((after[0].x + after[1].x - before[0].x - before[1].x) / 2,
-            (after[0].y + after[1].y - before[0].y - before[1].y) / 2)
+          if (prior > 0) changeZoom(distance(after) / prior, afterMidX - rect.left, afterMidY - rect.top)
         } else if (!gesture.multiTouch) pan(event.clientX - previous.x, event.clientY - previous.y)
         render()
       }, { signal })
@@ -302,7 +349,12 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       }, { signal })
       canvas.addEventListener('wheel', (event) => {
         event.preventDefault()
-        changeZoom(Math.exp(-wheelPixels(event, canvas.clientHeight) * 0.001))
+        const rect = canvas.getBoundingClientRect()
+        changeZoom(
+          Math.exp(-wheelPixels(event, canvas.clientHeight) * 0.001),
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+        )
         render()
       }, { passive: false, signal })
       canvas.addEventListener('webglcontextlost', (event) => {
@@ -313,6 +365,9 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       window.addEventListener('blur', () => gesture.cancel(), { signal })
       const resize = () => {
         app.renderer.resize(Math.max(1, element.clientWidth), Math.max(1, element.clientHeight))
+        const view = frame()
+        zoom = Math.max(view.minZoom, Math.min(MAP_2D_MAX_ZOOM, zoom))
+        panY = clampMap2dPanY(panY, view.height, view.size)
         render()
       }
       const observer = new ResizeObserver(resize)

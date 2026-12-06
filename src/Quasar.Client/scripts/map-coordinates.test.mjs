@@ -5,8 +5,30 @@ import { mapRuler } from '../src/mapRuler.ts'
 import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
 import { MapMotion } from '../src/mapMotion.ts'
 import { tacticalHeadingAngle } from '../src/shipMapMarker.ts'
-import { globeCoordinate, globePoint, globeRayHit, projectCoordinate, unprojectCoordinate, wrapLongitude } from '../src/planets/planetProjection.ts'
-import { automaticContourStep, contourSegments, contourValues, tileBounds, visibleTerrainPlan } from '../src/planets/terrainTiles.ts'
+import {
+  clampMap2dPanY,
+  computeMap2dFrame,
+  computeMap2dMinZoom,
+  globeCoordinate,
+  globePoint,
+  globeRayHit,
+  projectCoordinate,
+  unprojectCoordinate,
+  wrapLongitude,
+} from '../src/planets/planetProjection.ts'
+import {
+  automaticContourStep,
+  contourSegments,
+  contourStepNearest,
+  contourValues,
+  minimumContourStep,
+  tileBounds,
+  visibleTerrainPlan,
+} from '../src/planets/terrainTiles.ts'
+import {
+  buildSubsurfaceChartLayout,
+  inspectSubsurfaceAtDepth,
+} from '../src/planets/subsurfaceChartModel.ts'
 
 test('planetary reference map wraps the seam and keeps the poles canonical', () => {
   assert.equal(wrapLongitude(180), -180)
@@ -65,6 +87,149 @@ test('bathymetric lines use water depth and auto spacing respects uncertainty', 
   assert.deepEqual(contourValues(tile, true), [-50, null, null, -1000])
   assert.equal(automaticContourStep([tile], 130, 100, false), 200)
   assert.equal(automaticContourStep([tile], 130, 200, true), 200)
+})
+
+test('2D planetary map fills viewport at default zoom, allows letterbox zoom-out, and wraps horizontally infinitely', () => {
+  // Portrait iPhone viewport (360x420): default zoom=1 fills 100% of height (map height = 420, size = 840)
+  const portraitDefault = computeMap2dFrame(360, 420, 1, 0, 0)
+  assert.equal(portraitDefault.size, 840)
+  assert.equal(portraitDefault.size / 2, 420)
+  assert.equal(portraitDefault.maxPanY, 0)
+  assert.ok(portraitDefault.minZoom < 0.5 && Math.abs(portraitDefault.minZoom - 360 / 840) < 1e-12)
+
+  // Zooming out to minZoom fits full 360° horizontally with top/bottom letterbox bars
+  const portraitLetterbox = computeMap2dFrame(360, 420, portraitDefault.minZoom, 0, 0)
+  assert.ok(Math.abs(portraitLetterbox.size - 360) < 1e-9)
+  assert.equal(portraitLetterbox.size / 2, 180)
+  assert.equal(portraitLetterbox.maxPanY, 0)
+
+  // Panning horizontally across ±180° seam wraps smoothly and covers the entire viewport width
+  for (const panX of [-0.49, 0, 0.49, 1.25, -2.3]) {
+    const frame = computeMap2dFrame(1200, 420, 0.72, panX, 0)
+    const leftMost = frame.x + (frame.minCopy - 0.5) * frame.size
+    const rightMost = frame.x + (frame.maxCopy + 0.5) * frame.size
+    assert.ok(leftMost <= 0, `expected leftMost <= 0 for panX=${panX}, got ${leftMost}`)
+    assert.ok(rightMost >= 1200, `expected rightMost >= 1200 for panX=${panX}, got ${rightMost}`)
+  }
+
+  // Zoomed in vertically: vertical pan stays bounded so poles never detach into black bars
+  const zoomed = computeMap2dFrame(360, 420, 2, 0, 1)
+  assert.equal(zoomed.y - zoomed.size / 4, 0)
+  assert.equal(clampMap2dPanY(-1, 420, zoomed.size), -zoomed.maxPanY)
+  assert.ok(computeMap2dMinZoom(1200, 420) <= 0.72)
+})
+
+test('zoom-responsive contour intervals step smoothly into finer detail by default', () => {
+  assert.equal(contourStepNearest(14), 10)
+  assert.equal(contourStepNearest(15), 20)
+  assert.equal(contourStepNearest(31), 20)
+  assert.equal(contourStepNearest(32), 50)
+
+  const makeTile = (level, low, high) => ({
+    level,
+    x: 0,
+    y: 0,
+    side: 2,
+    heightsMetres: [low, (low + high) / 2, (low + high) / 2, high],
+  })
+
+  // Simulate progressive zooming in on a terrestrial planet with decreasing visible tile relief
+  const stages = [
+    [makeTile(0, -4000, 4000), 360],
+    [makeTile(0, -3500, 3500), 840],
+    [makeTile(1, -2500, 3000), 1680],
+    [makeTile(2, -1500, 2500), 3360],
+    [makeTile(3, -800, 1800), 6720],
+    [makeTile(4, -400, 1200), 13440],
+    [makeTile(5, -200, 700), 26880],
+  ]
+  const intervals = []
+  let prev = 0
+  for (const [tile, px] of stages) {
+    prev = automaticContourStep([tile], null, prev, false, px)
+    intervals.push(prev)
+  }
+  // Should strictly refine as the user zooms in and reach fine intervals (<= 10 m) by deep zoom
+  for (let i = 1; i < intervals.length; i++) {
+    assert.ok(intervals[i] <= intervals[i - 1], `expected non-increasing contours: ${intervals.join(', ')}`)
+  }
+  assert.ok(intervals[1] <= 200, `expected default viewport fill contour <= 200 m, got ${intervals[1]}`)
+  assert.ok(intervals[intervals.length - 1] <= 10, `expected deep zoom contour <= 10 m, got ${intervals[intervals.length - 1]}`)
+
+  // Minimum contour step unlocks fine manual options when zoomed into moderate local relief
+  assert.ok(minimumContourStep([makeTile(4, -400, 1200)], null, false, 13440) <= 5)
+  // Uncertainty floor is always respected
+  assert.equal(automaticContourStep([makeTile(5, 0, 100)], 50, 0, false, 26880), 50)
+})
+
+test('subsurface geology chart auto-fits active zones, resolves callout collisions, and inspects depth accurately', () => {
+  const geology = {
+    surfaceUnit: { name: 'Silicate crust', materialId: 'silicate-rock', evidence: 'Synthetic' },
+    maximumDepthKm: 5,
+    depthReference: 'Local ground',
+    strata: [
+      { materialId: 'regolith', topDepthKm: 0, bottomDepthKm: 0.08, bulkDensityKgPerCubicMetre: 1650 },
+      { materialId: 'silicate-rock', topDepthKm: 0.08, bottomDepthKm: 5, bulkDensityKgPerCubicMetre: 2750 },
+    ],
+    occurrences: [
+      {
+        name: 'Refractory highland enrichment',
+        materialId: 'rare-earth-elements',
+        topDepthKm: 0.04,
+        bottomDepthKm: 1.8,
+        gradeMassFraction: 0.032,
+        inPlaceMassKg: null,
+        evidence: 'Synthetic',
+      },
+    ],
+  }
+
+  const fitted = buildSubsurfaceChartLayout(geology, false)
+  assert.equal(fitted.displayMaxDepthM, 2000)
+  assert.equal(fitted.profileMaxDepthM, 5000)
+  assert.equal(fitted.canToggleFullDepth, true)
+  assert.equal(fitted.evidenceLabel, 'Simulated data')
+  assert.equal(fitted.strataBands.length, 2)
+  assert.equal(fitted.enrichmentBands.length, 1)
+  assert.equal(fitted.enrichmentBands[0].terminatesInView, true)
+  // Callouts must be strictly ordered vertically without overlapping
+  for (let i = 1; i < fitted.callouts.length; i++) {
+    assert.ok(
+      fitted.callouts[i].labelY - fitted.callouts[i - 1].labelY >= 30,
+      `callouts overlapped: ${fitted.callouts.map((c) => `${c.title}@${c.labelY}`).join(', ')}`,
+    )
+  }
+
+  const at650 = inspectSubsurfaceAtDepth(fitted, 650)
+  assert.equal(at650.stratum?.materialId, 'silicate-rock')
+  assert.equal(at650.enrichments.length, 1)
+  assert.equal(at650.enrichments[0].name, 'Refractory highland enrichment')
+
+  const at1900 = inspectSubsurfaceAtDepth(fitted, 1900)
+  assert.equal(at1900.stratum?.materialId, 'silicate-rock')
+  assert.equal(at1900.enrichments.length, 0)
+
+  const full = buildSubsurfaceChartLayout(geology, true)
+  assert.equal(full.displayMaxDepthM, 5000)
+  assert.equal(full.canToggleFullDepth, false)
+
+  // Unresolved-depth occurrences stay separate and do not invent fake enrichment bands
+  const unresolvedLayout = buildSubsurfaceChartLayout({
+    ...geology,
+    occurrences: [
+      {
+        name: 'Shallow ice potential',
+        materialId: 'water-ice',
+        topDepthKm: null,
+        bottomDepthKm: null,
+        gradeMassFraction: null,
+        inPlaceMassKg: null,
+        evidence: 'Modelled',
+      },
+    ],
+  })
+  assert.equal(unresolvedLayout.enrichmentBands.length, 0)
+  assert.equal(unresolvedLayout.unresolvedOccurrences.length, 1)
 })
 
 test('2D and 3D renderers agree on canonical tile vertex coordinates and provenance', () => {

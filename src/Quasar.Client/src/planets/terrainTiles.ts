@@ -82,6 +82,15 @@ export function contourStepAtLeast(value: number) {
   return (value <= magnitude ? 1 : value <= 2 * magnitude ? 2 : value <= 5 * magnitude ? 5 : 10) * magnitude
 }
 
+// Geometrically nearest 1-2-5 step so zoom-driven contour changes step smoothly without jumping 2.5x early.
+export function contourStepNearest(value: number) {
+  const clamped = Math.max(1, value)
+  const magnitude = 10 ** Math.floor(Math.log10(clamped))
+  const normalized = clamped / magnitude
+  const factor = normalized < Math.SQRT2 ? 1 : normalized < Math.sqrt(10) ? 2 : normalized < Math.sqrt(50) ? 5 : 10
+  return factor * magnitude
+}
+
 export function contourValues(tile: TerrainTile, bathymetry: boolean) {
   if (!bathymetry) return tile.heightsMetres
   return (tile.bedMetres ?? []).map((bed, i) => {
@@ -90,18 +99,67 @@ export function contourValues(tile: TerrainTile, bathymetry: boolean) {
   })
 }
 
-export function automaticContourStep(tiles: TerrainTile[], uncertaintyMetres: number | null, previous: number, bathymetry: boolean) {
+function tileElevationStats(tiles: TerrainTile[], bathymetry: boolean) {
   let low = Infinity
   let high = -Infinity
+  let maxTileSpan = 0
   for (const tile of tiles) {
+    let tileLow = Infinity
+    let tileHigh = -Infinity
     for (const value of contourValues(tile, bathymetry)) {
       if (value == null) continue
-      low = Math.min(low, value)
-      high = Math.max(high, value)
+      if (value < tileLow) tileLow = value
+      if (value > tileHigh) tileHigh = value
+    }
+    if (tileHigh >= tileLow) {
+      if (tileLow < low) low = tileLow
+      if (tileHigh > high) high = tileHigh
+      const tileSpan = tileHigh - tileLow
+      if (tileSpan > maxTileSpan) maxTileSpan = tileSpan
     }
   }
+  return { span: high >= low ? high - low : 0, maxTileSpan }
+}
+
+export function minimumContourStep(
+  tiles: TerrainTile[],
+  uncertaintyMetres: number | null,
+  bathymetry: boolean,
+  fullMapPixels?: number,
+) {
+  const sourceMinimum = contourStepAtLeast(uncertaintyMetres ?? 1)
+  const { maxTileSpan } = tileElevationStats(tiles, bathymetry)
+  if (maxTileSpan <= 0) return sourceMinimum
+  const level = tiles[0]?.level ?? 0
+  const tilePixels = fullMapPixels && fullMapPixels > 0 ? fullMapPixels / (2 * 2 ** level) : 256
+  const capacity = 350 * Math.max(1, Math.min(4, tilePixels / 256))
+  return contourStepAtLeast(Math.max(sourceMinimum, maxTileSpan / capacity))
+}
+
+export function automaticContourStep(
+  tiles: TerrainTile[],
+  uncertaintyMetres: number | null,
+  previous: number,
+  bathymetry: boolean,
+  fullMapPixels?: number,
+) {
+  const { span, maxTileSpan } = tileElevationStats(tiles, bathymetry)
   const minimum = contourStepAtLeast(uncertaintyMetres ?? 1)
-  const desired = Math.max(minimum, (high - low) / 16)
+  if (span <= 0) return minimum
+
+  if (fullMapPixels != null && Number.isFinite(fullMapPixels) && fullMapPixels > 0) {
+    const zoomScale = Math.max(0.75, fullMapPixels / 480)
+    const targetLines = 20 * zoomScale ** 0.78
+    const level = tiles[0]?.level ?? 0
+    const tilePixels = fullMapPixels / (2 * 2 ** level)
+    // Keep steep regions crisp without flooding a 256px tile texture.
+    const densityFloor = maxTileSpan / Math.max(60, tilePixels * 0.35)
+    const desired = Math.max(minimum, densityFloor, span / targetLines)
+    if (previous >= minimum && desired >= previous * 0.72 && desired <= previous * 1.38) return previous
+    return Math.max(minimum, contourStepNearest(desired))
+  }
+
+  const desired = Math.max(minimum, span / 16)
   if (previous >= minimum && desired >= previous * 0.52 && desired <= previous * 1.3) return previous
   return contourStepAtLeast(desired)
 }

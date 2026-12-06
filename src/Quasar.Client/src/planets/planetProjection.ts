@@ -14,6 +14,73 @@ export function projectCoordinate(point: Coordinate) {
   return { x: wrapLongitude(point.longitudeDegrees) / 360, y: -point.latitudeDegrees / 360 }
 }
 
+export const MAP_2D_MAX_ZOOM = 2048
+
+export type Map2dFrame = {
+  width: number
+  height: number
+  fillSize: number
+  minZoom: number
+  size: number
+  x: number
+  y: number
+  maxPanY: number
+  minCopy: number
+  maxCopy: number
+}
+
+// Default zoom = 1 fills the viewport height (size = height * 2); horizontal copies wrap seamlessly.
+// Zooming below 1 shrinks down to minZoom so the user can view the full 360° width with letterbox bars.
+export function computeMap2dMinZoom(width: number, height: number): number {
+  const safeWidth = Math.max(1, width)
+  const fillSize = Math.max(1, height * 2)
+  const fitWidthZoom = safeWidth / fillSize
+  return Math.max(0.1, Math.min(0.72, fitWidthZoom))
+}
+
+export function clampMap2dPanY(panY: number, height: number, size: number): number {
+  const mapHeight = size / 2
+  if (mapHeight <= height) return 0
+  const maxPanY = (mapHeight - height) / (2 * size)
+  return Math.max(-maxPanY, Math.min(maxPanY, panY))
+}
+
+export function computeMap2dFrame(
+  width: number,
+  height: number,
+  zoom: number,
+  panX: number,
+  panY: number,
+): Map2dFrame {
+  const safeWidth = Math.max(1, width)
+  const safeHeight = Math.max(1, height)
+  const fillSize = Math.max(1, safeHeight * 2)
+  const minZoom = computeMap2dMinZoom(safeWidth, safeHeight)
+  const clampedZoom = Math.max(minZoom, Math.min(MAP_2D_MAX_ZOOM, zoom))
+  const size = fillSize * clampedZoom
+  const wrappedPanX = wrapLongitude(panX * 360) / 360
+  const clampedPanY = clampMap2dPanY(panY, safeHeight, size)
+  const x = safeWidth / 2 + wrappedPanX * size
+  const y = safeHeight / 2 + clampedPanY * size
+  const mapHeight = size / 2
+  const maxPanY = mapHeight > safeHeight ? (mapHeight - safeHeight) / (2 * size) : 0
+  // Horizontal wrap copies whose [left, right] = [x + (k - 0.5) * size, x + (k + 0.5) * size] intersect [0, safeWidth].
+  const minCopy = Math.floor(-x / size - 0.5)
+  const maxCopy = Math.ceil((safeWidth - x) / size + 0.5)
+  return {
+    width: safeWidth,
+    height: safeHeight,
+    fillSize,
+    minZoom,
+    size,
+    x,
+    y,
+    maxPanY,
+    minCopy,
+    maxCopy,
+  }
+}
+
 export function unprojectCoordinate(x: number, y: number): Coordinate | null {
   if (Math.abs(y) > 0.25) return null
   const latitudeDegrees = zero(-y * 360)

@@ -1,5 +1,19 @@
 # Development log
 
+## 2026-12-06 — Celestial Body Workspace map-first layout, 2D full-viewport infinite wrap, smooth zoom contours, and subsurface geology chart
+
+- **Map-first Celestial Body Workspace (`ContextualWorkspaces.tsx`):**
+  - Moved the 2D/3D planetary surface map panel (`SeededBodyGeographyPanel`) directly underneath the Celestial Body Workspace title and navigation bar (`Back to Map`, `Focus on Map`, `Open in New Window`) above the body summary facts card, and streamlined its heading so the interactive map appears immediately on phone and desktop viewports.
+- **Full-viewport 2D planetary map with letterbox zoom-out & seamless horizontal wrap (`PlanetMap2d.tsx`, `planetProjection.ts`):**
+  - Added `computeMap2dFrame`, `computeMap2dMinZoom`, and `clampMap2dPanY` so the default 2D view (`zoom = 1` / `Reset view`) fills 100% of the viewport height with zero black bars while horizontal world copies wrap continuously across the entire viewport width.
+  - Lowered `minZoom` below `1` so pinching or zooming out smoothly reveals the full 360° map with top/bottom letterbox bars, anchored pinch/wheel zooming around the gesture midpoint/cursor, clamped vertical panning to prevent pole detachment, removed the artificial vertical ±180° border seam, and dynamically pooled horizontal copies for Civilization-style infinite east-west scrolling at any aspect ratio.
+- **Smooth zoom-responsive contour intervals (`terrainTiles.ts`, `planetGeography.ts`, `PlanetGeographyInspector.tsx`):**
+  - Added `contourStepNearest` and `minimumContourStep` and updated `automaticContourStep` to scale smoothly with screen resolution (`fullMapPixels`) and local single-tile relief, stepping naturally into finer contour intervals (`200 m -> 100 m -> 50 m -> 20 m -> 10 m -> 5 m`) with hysteresis and a steep-slope clutter guard.
+  - Wired debounced zoom-settle contour updates in `useTerrainDisplay` (zero mid-gesture canvas rebuilds, zero extra tile fetches) and expanded manual interval options to include `1 m` and `2 m` when local relief permits.
+- **Performant subsurface geology inspector chart (`subsurfaceChartModel.ts`, `SubsurfaceGeologyChart.tsx`, `PlanetGeographyInspector.tsx`, `planets.css`):**
+  - Replaced the text-only strata and resource list with a vector SVG stratigraphic column and mineral enrichment inspector featuring patterned geology fills (`regolith`, `sediment`, `silicate-rock`, `basalt`, `water-ice`), mineral enrichment tracks, auto-fitted depth scale with `Fit zones` / `Full` depth toggle, collision-resolved survey interpretation callouts, and an interactive inspection-depth cursor/slider (memoized static layers so depth scrubbing only transforms the cursor and updates the live readout).
+- **Verification:** Added Node regression tests in `map-coordinates.test.mjs` covering 2D viewport fill/letterbox/wrap geometry, zoom-responsive contour progression, and subsurface chart layout/inspection; verified with `Setup.ps1` and `Verify.ps1` (458 xUnit tests, 0 lint warnings/errors, all client test suites, renderer check, and production build).
+
 ## 2026-12-06 — Hierarchical Planetary Spatial Indexing & Shared Cubed-Sphere Grid Topology
 
 - **Hierarchical planetary spatial index (`PlanetarySpatialHierarchy.cs`, `PlanetarySurfacePlacement.cs`):**

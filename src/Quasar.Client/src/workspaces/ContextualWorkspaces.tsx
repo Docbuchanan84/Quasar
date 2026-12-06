@@ -365,7 +365,7 @@ function SeededBodyGeographyPanel({
       <div className="shell-row">
         <div>
           <h3 style={{ margin: 0 }}>
-            {body.name} · {body.environmentClass ?? body.kind}
+            Surface Map · {body.environmentClass ?? body.kind}
           </h3>
           <span className="muted" style={{ fontSize: '0.8rem' }}>
             {system.displayName} · Radius {body.radiusKm.toFixed(1)} km ·{' '}
@@ -885,6 +885,18 @@ export default function ContextualWorkspaces({
         {headerBar(scopedBody?.name ?? target.bodyId, 'Celestial Body Workspace')}
         {scopedBody ? (
           <>
+            {scopedBody.kind.toLowerCase() !== 'star' && (
+              <SeededBodyGeographyPanel
+                system={sys}
+                body={scopedBody}
+                instanceId={seededInstanceId}
+                revision={seededRevision}
+                running={seededRunning}
+                mode={observerMode}
+                observerId={observerId}
+                onRevisionBump={onSeededRevisionBump}
+              />
+            )}
             <div className="shell-card">
               <dl className="inspector-facts">
                 <div>
@@ -919,18 +931,6 @@ export default function ContextualWorkspaces({
                 )}
               </dl>
             </div>
-            {scopedBody.kind.toLowerCase() !== 'star' && (
-              <SeededBodyGeographyPanel
-                system={sys}
-                body={scopedBody}
-                instanceId={seededInstanceId}
-                revision={seededRevision}
-                running={seededRunning}
-                mode={observerMode}
-                observerId={observerId}
-                onRevisionBump={onSeededRevisionBump}
-              />
-            )}
           </>
         ) : (
           <div className="shell-card">
