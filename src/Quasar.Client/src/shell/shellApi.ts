@@ -1,8 +1,19 @@
 import type { Campaign, CheckpointList } from '../campaigns.ts'
 import type {
   FixtureKind,
+  PlanetaryActiveRoute,
+  PlanetaryDirectOrder,
+  PlanetaryMobilityEvaluation,
+  PlanetaryMobilityProfile,
+  PlanetaryNotificationPreferences,
+  PlanetaryOperationalState,
   PlanetaryPlacementEvaluation,
+  PlanetaryRouteMode,
+  PlanetaryRoutePlan,
   PlanetarySpatialRegion,
+  PlanetaryVerticalTransition,
+  PlanetaryWaypoint,
+  SystemTerrestrialSummary,
 } from '../planets/planetary.ts'
 import {
   observerHeaders,
@@ -113,6 +124,23 @@ export type ScopedPlanetaryEntityView = {
   readonly overlapping2dEntityIds: readonly string[]
   readonly overlapping3dEntityIds: readonly string[]
   readonly placedAtTicks: string
+  readonly ownerId: string
+  readonly parentOrganizationId?: string | null
+  readonly quantity: number
+  readonly currentSpeedMps: number
+  readonly orderedSpeedMps: number
+  readonly orderedHeadingDegrees?: number | null
+  readonly targetDepthMetres?: number | null
+  readonly targetAltitudeKm?: number | null
+  readonly aglMetres?: number | null
+  readonly operationalState: PlanetaryOperationalState
+  readonly statusReason?: string | null
+  readonly mobilityProfile?: PlanetaryMobilityProfile | null
+  readonly activeRoute?: PlanetaryActiveRoute | null
+  readonly directOrder?: PlanetaryDirectOrder | null
+  readonly verticalTransition?: PlanetaryVerticalTransition | null
+  readonly notifications?: PlanetaryNotificationPreferences | null
+  readonly mobilitySnapshot?: PlanetaryMobilityEvaluation | null
 }
 
 export type ScopedPlanetaryEntitiesResponse = {
@@ -124,6 +152,17 @@ export type ScopedPlanetaryEntitiesResponse = {
   readonly entities: readonly ScopedPlanetaryEntityView[]
   readonly editedEntityId?: string | null
   readonly evaluation?: PlanetaryPlacementEvaluation | null
+  readonly atTicks?: string
+  readonly routePlan?: PlanetaryRoutePlan | null
+  readonly mobilityPresets?: readonly PlanetaryMobilityProfile[]
+}
+
+export type ScopedSystemTerrestrialSummaryResponse = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly mode: string
+  readonly observerId: string
+  readonly summary: SystemTerrestrialSummary
 }
 
 async function readError(response: Response): Promise<string> {
@@ -212,6 +251,25 @@ export const shellApi = {
     const qs = new URLSearchParams({ mode, observerId, limit: String(limit) })
     return getJson<ScopedEventsPageView>(`/api/universe/events?${qs}`, signal, observerHeaders(mode))
   },
+  getSystemTerrestrialSummary: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    sector?: { readonly x: number; readonly y: number; readonly z: number },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({ systemId, mode, observerId })
+    if (sector) {
+      qs.set('sectorX', String(sector.x))
+      qs.set('sectorY', String(sector.y))
+      qs.set('sectorZ', String(sector.z))
+    }
+    return getJson<ScopedSystemTerrestrialSummaryResponse>(
+      `/api/universe/system/planetary/summary?${qs}`,
+      signal,
+      observerHeaders(mode),
+    )
+  },
   getPlanetaryEntities: (
     mode: UniverseMode,
     observerId: string,
@@ -243,6 +301,8 @@ export const shellApi = {
       readonly longitudeDegrees: number
       readonly headingDegrees?: number
       readonly depthMetres?: number
+      readonly altitudeKm?: number
+      readonly mobilityProfile?: PlanetaryMobilityProfile
       readonly excludeEntityId?: string
       readonly sectorX?: number
       readonly sectorY?: number
@@ -267,7 +327,12 @@ export const shellApi = {
       readonly longitudeDegrees: number
       readonly headingDegrees?: number
       readonly depthMetres?: number
+      readonly altitudeKm?: number
+      readonly quantity?: number
       readonly label?: string
+      readonly mobilityProfile?: PlanetaryMobilityProfile
+      readonly parentOrganizationId?: string | null
+      readonly notifications?: PlanetaryNotificationPreferences
       readonly sectorX?: number
       readonly sectorY?: number
       readonly sectorZ?: number
@@ -275,6 +340,102 @@ export const shellApi = {
   ) =>
     postJson<ScopedPlanetaryEntitiesResponse>(
       '/api/universe/system/planetary/place',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  configurePlanetaryEntity: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId: string
+      readonly label?: string | null
+      readonly quantity?: number
+      readonly mobilityProfile?: PlanetaryMobilityProfile
+      readonly parentOrganizationId?: string | null
+      readonly notifications?: PlanetaryNotificationPreferences
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<ScopedPlanetaryEntitiesResponse>(
+      '/api/universe/system/planetary/configure',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  previewPlanetaryRoute: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId: string
+      readonly waypoints: readonly PlanetaryWaypoint[]
+      readonly routeMode?: PlanetaryRouteMode
+      readonly orderedSpeedMps?: number | null
+      readonly targetDepthMetres?: number | null
+      readonly targetAltitudeKm?: number | null
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<PlanetaryRoutePlan>(
+      '/api/universe/system/planetary/route/preview',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  executePlanetaryOrder: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId: string
+      readonly operation: 'direct' | 'route' | 'controls' | 'stop' | 'hold' | 'loiter' | 'cancel'
+      readonly headingDegrees?: number | null
+      readonly orderedSpeedMps?: number | null
+      readonly targetDepthMetres?: number | null
+      readonly targetAltitudeKm?: number | null
+      readonly waypoints?: readonly PlanetaryWaypoint[]
+      readonly routeMode?: PlanetaryRouteMode
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<ScopedPlanetaryEntitiesResponse>(
+      '/api/universe/system/planetary/order',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  repositionPlanetaryEntity: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId: string
+      readonly latitudeDegrees: number
+      readonly longitudeDegrees: number
+      readonly headingDegrees?: number
+      readonly depthMetres?: number
+      readonly altitudeKm?: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<ScopedPlanetaryEntitiesResponse>(
+      '/api/universe/system/planetary/reposition',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),

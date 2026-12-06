@@ -29,7 +29,13 @@ public sealed record PlanetaryEntityArchetype(
     double MinDraftMetres,
     bool CanMove,
     double DefaultSpeedMetresPerSecond,
-    string Description);
+    string Description,
+    int DefaultQuantity = 1,
+    double DefaultAltitudeKm = 0,
+    PlanetaryMobilityProfile? DefaultMobility = null)
+{
+    public PlanetaryMobilityProfile Mobility => DefaultMobility ?? PlanetaryMobilityProfile.DefaultFor(Kind);
+}
 
 /// <summary>
 /// Authoritative 2D footprint and 3D bounding volume of a placed planetary entity.
@@ -78,6 +84,7 @@ public readonly record struct PlanetarySpatialEntry(string EntityId, PlanetaryEn
 
 /// <summary>
 /// Sparse durable planetary entity record for seeded multi-system campaigns (persisted only for bodies with placed entities).
+/// All operational movement, mobility profile, and organizational hook properties carry safe defaults for backward-compatible restore.
 /// </summary>
 public sealed record ScopedPlanetaryEntityRecord(
     string Id,
@@ -90,7 +97,39 @@ public sealed record ScopedPlanetaryEntityRecord(
     GeodeticPosition Location,
     double HeadingRadians,
     double DepthMetres,
-    long PlacedAtTicks);
+    long PlacedAtTicks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OwnerId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ParentOrganizationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Quantity = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryMobilityProfile? MobilityProfile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double CurrentSpeedMps = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double OrderedSpeedMps = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? OrderedHeadingRadians = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? TargetDepthMetres = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? TargetAltitudeKm = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PlanetaryOperationalState OperationalState = PlanetaryOperationalState.Stationary,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StatusReason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryActiveRoute? ActiveRoute = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryDirectOrder? DirectOrder = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryVerticalTransition? VerticalTransition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryNotificationPreferences? Notifications = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long LastUpdatedTicks = 0)
+{
+    [JsonIgnore]
+    public PlanetaryMobilityProfile EffectiveMobility => MobilityProfile ?? PlanetaryMobilityProfile.DefaultFor(Kind);
+
+    [JsonIgnore]
+    public int EffectiveQuantity => Quantity > 0 ? Quantity : PlanetaryEntityArchetypes.Get(Kind).DefaultQuantity;
+
+    [JsonIgnore]
+    public string EffectiveOwnerId => string.IsNullOrWhiteSpace(OwnerId) ? "civ-sol" : OwnerId;
+
+    [JsonIgnore]
+    public long EffectiveUpdatedTicks => LastUpdatedTicks > 0 ? LastUpdatedTicks : PlacedAtTicks;
+
+    [JsonIgnore]
+    public PlanetaryNotificationPreferences EffectiveNotifications => Notifications ?? PlanetaryNotificationPreferences.Default;
+}
 
 /// <summary>
 /// Authoritative archetype catalog for planetary placement MVP and legacy fixtures.
@@ -120,7 +159,10 @@ public static class PlanetaryEntityArchetypes
             MinDraftMetres: 0,
             CanMove: true,
             DefaultSpeedMetresPerSecond: 14,
-            "Armored ground unit occupying a surface tactical sector. Requires solid land."),
+            "Armored ground unit occupying a surface tactical sector. Requires solid land.",
+            DefaultQuantity: 14,
+            DefaultAltitudeKm: 0,
+            DefaultMobility: PlanetaryMobilityProfile.TankCompanyDefault),
         new(
             PlanetaryEntityKind.NavalShip,
             "navalShip",
@@ -135,7 +177,10 @@ public static class PlanetaryEntityArchetypes
             MinDraftMetres: 8,
             CanMove: true,
             DefaultSpeedMetresPerSecond: 16,
-            "Surface warship or marine vessel. Requires an ocean of eligible fluid (Water, Brine, Methane, or Ethane)."),
+            "Surface warship or marine vessel. Requires an ocean of eligible fluid (Water, Brine, Methane, or Ethane).",
+            DefaultQuantity: 1,
+            DefaultAltitudeKm: 0,
+            DefaultMobility: PlanetaryMobilityProfile.NavalShipDefault),
         new(
             PlanetaryEntityKind.Submarine,
             "submarine",
@@ -150,7 +195,28 @@ public static class PlanetaryEntityArchetypes
             MinDraftMetres: 20,
             CanMove: true,
             DefaultSpeedMetresPerSecond: 12,
-            "Submersible naval vessel. Must be submerged in liquid Water or Brine above the seabed."),
+            "Submersible naval vessel. Must be submerged in liquid Water or Brine above the seabed.",
+            DefaultQuantity: 1,
+            DefaultAltitudeKm: 0,
+            DefaultMobility: PlanetaryMobilityProfile.SubmarineDefault),
+        new(
+            PlanetaryEntityKind.AtmosphericCraft,
+            "atmosphericCraft",
+            "Atmospheric Craft",
+            PlanetaryPlacementDomain.Atmospheric,
+            new(18, 14, 5),
+            [],
+            AllowDepthControl: false,
+            DefaultDepthMetres: 0,
+            MinDepthMetres: 0,
+            MaxDepthMetres: 0,
+            MinDraftMetres: 0,
+            CanMove: true,
+            DefaultSpeedMetresPerSecond: 195,
+            "Generic atmospheric aircraft (Fixed-Wing, VTOL/Rotary, or Thin-Atmosphere profile). Requires sufficient atmospheric density and terrain clearance.",
+            DefaultQuantity: 1,
+            DefaultAltitudeKm: 3.0,
+            DefaultMobility: PlanetaryMobilityProfile.FixedWingAircraftDefault),
         new(
             PlanetaryEntityKind.SurfaceFacility,
             "surfaceFacility",
@@ -165,7 +231,10 @@ public static class PlanetaryEntityArchetypes
             MinDraftMetres: 0,
             CanMove: false,
             DefaultSpeedMetresPerSecond: 0,
-            "Fixed industrial, logistics, or command complex on solid land."),
+            "Fixed industrial, logistics, or command complex on solid land.",
+            DefaultQuantity: 1,
+            DefaultAltitudeKm: 0,
+            DefaultMobility: PlanetaryMobilityProfile.StationaryLandDefault),
         new(
             PlanetaryEntityKind.SubterraneanFacility,
             "subterraneanFacility",
@@ -180,7 +249,10 @@ public static class PlanetaryEntityArchetypes
             MinDraftMetres: 0,
             CanMove: false,
             DefaultSpeedMetresPerSecond: 0,
-            "Hardened underground complex built beneath solid land at a player-specified overburden depth."),
+            "Hardened underground complex built beneath solid land at a player-specified overburden depth.",
+            DefaultQuantity: 1,
+            DefaultAltitudeKm: 0,
+            DefaultMobility: PlanetaryMobilityProfile.StationarySubterraneanDefault),
     ];
 
     public static readonly ImmutableArray<PlanetaryEntityArchetype> LegacyArchetypes =
@@ -320,6 +392,10 @@ public static class PlanetarySpatialIndex
                 break;
             case PlanetaryPlacementDomain.SubterraneanLand:
                 // location.HeightKm is the center of the subterranean complex (surface - depth - h/2)
+                bottomKm = location.HeightKm - heightKm * 0.5;
+                topKm = location.HeightKm + heightKm * 0.5;
+                break;
+            case PlanetaryPlacementDomain.Atmospheric:
                 bottomKm = location.HeightKm - heightKm * 0.5;
                 topKm = location.HeightKm + heightKm * 0.5;
                 break;
@@ -558,8 +634,10 @@ public static class PlanetaryPlacementValidator
         double headingRadians,
         double? requestedDepthMetres,
         IEnumerable<PlanetarySpatialEntry>? existingEntities = null,
-        string? excludeEntityId = null) =>
-        EvaluateCore(world, kind, location, headingRadians, requestedDepthMetres, existingEntities, spatialIndex: null, excludeEntityId);
+        string? excludeEntityId = null,
+        PlanetaryMobilityProfile? profileOverride = null,
+        double? requestedAltitudeKm = null) =>
+        EvaluateCore(world, kind, location, headingRadians, requestedDepthMetres, existingEntities, spatialIndex: null, excludeEntityId, profileOverride, requestedAltitudeKm);
 
     public static PlanetaryPlacementEvaluation Evaluate(
         PlanetaryGeography.PlanetaryWorld world,
@@ -568,8 +646,10 @@ public static class PlanetaryPlacementValidator
         double headingRadians,
         double? requestedDepthMetres,
         PlanetarySpatialTree? spatialIndex,
-        string? excludeEntityId = null) =>
-        EvaluateCore(world, kind, location, headingRadians, requestedDepthMetres, existingEntities: null, spatialIndex, excludeEntityId);
+        string? excludeEntityId = null,
+        PlanetaryMobilityProfile? profileOverride = null,
+        double? requestedAltitudeKm = null) =>
+        EvaluateCore(world, kind, location, headingRadians, requestedDepthMetres, existingEntities: null, spatialIndex, excludeEntityId, profileOverride, requestedAltitudeKm);
 
     private static PlanetaryPlacementEvaluation EvaluateCore(
         PlanetaryGeography.PlanetaryWorld world,
@@ -579,20 +659,25 @@ public static class PlanetaryPlacementValidator
         double? requestedDepthMetres,
         IEnumerable<PlanetarySpatialEntry>? existingEntities,
         PlanetarySpatialTree? spatialIndex,
-        string? excludeEntityId)
+        string? excludeEntityId,
+        PlanetaryMobilityProfile? profileOverride,
+        double? requestedAltitudeKm)
     {
         ArgumentNullException.ThrowIfNull(world);
         var archetype = PlanetaryEntityArchetypes.Get(kind);
+        var profile = profileOverride ?? archetype.Mobility;
         var normalized = PlanetaryCoordinates.Normalize(location);
         if (!double.IsFinite(headingRadians))
             return Invalid("Heading must be finite.");
 
-        if (world.Shape is not { } shape || !shape.SupportsGeodeticCoordinates() || shape.Kind != ReferenceSurfaceKind.SolidSurface)
-            return Invalid("This world has no mapped solid surface or datum for surface placement.");
+        if (world.Shape is not { } shape || !shape.SupportsGeodeticCoordinates())
+            return Invalid("This world has no mapped geodetic reference datum.");
 
         var description = world.Describe();
-        if (!description.HasTerrain)
-            return Invalid(description.Status ?? "Surface geography is unavailable for placement validation on this body.");
+        var isPressureLevelAtmo = shape.Kind == ReferenceSurfaceKind.AtmosphericPressureLevel
+            && archetype.Domain == PlanetaryPlacementDomain.Atmospheric;
+        if (!isPressureLevelAtmo && (shape.Kind != ReferenceSurfaceKind.SolidSurface || !description.HasTerrain))
+            return Invalid(description.Status ?? "This world has no mapped solid surface or terrain for surface placement.");
 
         var env = PlanetaryEnvironment.At(world, normalized with { HeightKm = 0 });
         var surface = env.Surface;
@@ -603,16 +688,18 @@ public static class PlanetaryPlacementValidator
         var liquidDepthM = water.LiquidDepthKm is { } ld ? ld * 1000.0 : (double?)null;
 
         var isSolidLand = water.Coverage is PlanetaryWaterCoverage.Dry or PlanetaryWaterCoverage.GroundedIce;
+        var minDepth = archetype.Kind == PlanetaryEntityKind.Submarine ? profile.MinDepthMetres : archetype.MinDepthMetres;
+        var maxDepth = archetype.Kind == PlanetaryEntityKind.Submarine ? Math.Max(archetype.MaxDepthMetres, profile.MaxDepthMetres) : archetype.MaxDepthMetres;
         var depthMetres = archetype.AllowDepthControl
             ? (requestedDepthMetres ?? archetype.DefaultDepthMetres)
             : 0.0;
 
         if (archetype.AllowDepthControl)
         {
-            if (!double.IsFinite(depthMetres) || depthMetres < archetype.MinDepthMetres || depthMetres > archetype.MaxDepthMetres)
+            if (!double.IsFinite(depthMetres) || depthMetres < minDepth || depthMetres > maxDepth)
             {
                 return InvalidWithContext(
-                    $"{archetype.Label} depth must be between {archetype.MinDepthMetres:0} m and {archetype.MaxDepthMetres:0} m.");
+                    $"{archetype.Label} depth must be between {minDepth:0} m and {maxDepth:0} m.");
             }
         }
 
@@ -627,10 +714,20 @@ public static class PlanetaryPlacementValidator
                     var found = water.Liquid is { } liq ? $"{water.Coverage} ({liq})" : water.Coverage.ToString();
                     return InvalidWithContext($"{archetype.Label} requires solid land (selected point is {found}).");
                 }
+                if (archetype.CanMove)
+                {
+                    var groundEval = PlanetaryEnvironmentalMobility.EvaluateAt(world, profile, archetype.DefaultDimensions, normalized, 0, null);
+                    if (!groundEval.IsTraversable)
+                        return InvalidWithContext(groundEval.Reason);
+                    okReason = groundEval.Reason;
+                }
+                else
+                {
+                    okReason = biome is not null
+                        ? $"Valid land site · {biome.Name} ({(surfaceElevM ?? 0):0} m)."
+                        : $"Valid land site ({(surfaceElevM ?? 0):0} m).";
+                }
                 resolvedLocation = normalized with { HeightKm = groundKm };
-                okReason = biome is not null
-                    ? $"Valid land site · {biome.Name} ({(surfaceElevM ?? 0):0} m)."
-                    : $"Valid land site ({(surfaceElevM ?? 0):0} m).";
                 break;
 
             case PlanetaryPlacementDomain.SubterraneanLand:
@@ -647,61 +744,73 @@ public static class PlanetaryPlacementValidator
                 break;
 
             case PlanetaryPlacementDomain.OceanSurface:
-                if (water.Coverage != PlanetaryWaterCoverage.Ocean)
                 {
-                    return InvalidWithContext(
-                        $"{archetype.Label} requires an open ocean of eligible fluid (selected point is {water.Coverage}).");
+                    var eligible = profile.EligibleLiquids.IsDefaultOrEmpty ? archetype.EligibleLiquids : profile.EligibleLiquids;
+                    if (water.Coverage is not (PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid))
+                    {
+                        return InvalidWithContext(
+                            $"{archetype.Label} requires an open ocean or navigable basin of eligible fluid (selected point is {water.Coverage}).");
+                    }
+                    if (water.Liquid is not { } oceanLiquid || !eligible.Contains(oceanLiquid))
+                    {
+                        var allowed = string.Join(", ", eligible);
+                        return InvalidWithContext(
+                            $"{archetype.Label} cannot operate in {water.Liquid?.ToString() ?? "unknown fluid"} (eligible: {allowed}).");
+                    }
+                    var fluidProps = PlanetaryEnvironmentalMobility.GetFluidProperties(oceanLiquid);
+                    var effectiveDraftM = profile.MinDraftMetres * Math.Clamp(1000.0 / fluidProps.DensityKgPerM3, 0.85, 2.4);
+                    if (liquidDepthM is { } oDepthM && oDepthM < effectiveDraftM)
+                    {
+                        return InvalidWithContext(
+                            $"Liquid depth ({oDepthM:0} m) is shallower than {archetype.Label}'s {effectiveDraftM:0.1} m draft in {oceanLiquid}.");
+                    }
+                    var seaHeightKm = water.LiquidSurfaceHeightKm ?? 0.0;
+                    resolvedLocation = normalized with { HeightKm = seaHeightKm };
+                    okReason = liquidDepthM is { } dM
+                        ? $"Valid {oceanLiquid} surface site · seabed depth {dM:0} m ({fluidProps.SpeedDragFactor * 100:0}% drag speed)."
+                        : $"Valid {oceanLiquid} surface site.";
+                    break;
                 }
-                if (water.Liquid is not { } oceanLiquid || !archetype.EligibleLiquids.Contains(oceanLiquid))
-                {
-                    var allowed = string.Join(", ", archetype.EligibleLiquids);
-                    return InvalidWithContext(
-                        $"{archetype.Label} cannot operate in {water.Liquid?.ToString() ?? "unknown fluid"} (eligible: {allowed}).");
-                }
-                if (liquidDepthM is { } oDepthM && oDepthM < archetype.MinDraftMetres)
-                {
-                    return InvalidWithContext(
-                        $"Ocean depth ({oDepthM:0} m) is shallower than {archetype.Label}'s {archetype.MinDraftMetres:0} m draft.");
-                }
-                var seaHeightKm = water.LiquidSurfaceHeightKm ?? 0.0;
-                resolvedLocation = normalized with { HeightKm = seaHeightKm };
-                okReason = liquidDepthM is { } dM
-                    ? $"Valid {oceanLiquid} ocean site · seabed depth {dM:0} m."
-                    : $"Valid {oceanLiquid} ocean site.";
-                break;
 
             case PlanetaryPlacementDomain.SubmergedLiquid:
-                if (water.Coverage is not (PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid))
                 {
-                    return InvalidWithContext(
-                        $"{archetype.Label} must be submerged in liquid water (selected point is {water.Coverage}).");
+                    var eligible = profile.EligibleLiquids.IsDefaultOrEmpty ? archetype.EligibleLiquids : profile.EligibleLiquids;
+                    if (water.Coverage is not (PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid))
+                    {
+                        return InvalidWithContext(
+                            $"{archetype.Label} must be submerged in liquid water (selected point is {water.Coverage}).");
+                    }
+                    if (water.Liquid is not { } subLiquid || !eligible.Contains(subLiquid))
+                    {
+                        var allowed = string.Join(", ", eligible);
+                        return InvalidWithContext(
+                            $"{archetype.Label} requires submerged {allowed} (found {water.Liquid?.ToString() ?? "unknown fluid"}).");
+                    }
+                    var subEval = PlanetaryEnvironmentalMobility.EvaluateAt(world, profile, archetype.DefaultDimensions, normalized, depthMetres, null);
+                    if (!subEval.IsTraversable)
+                        return InvalidWithContext(subEval.Reason);
+                    var subSurfaceKm = water.LiquidSurfaceHeightKm ?? 0.0;
+                    resolvedLocation = normalized with { HeightKm = subSurfaceKm - depthMetres / 1000.0 };
+                    okReason = subEval.Reason;
+                    break;
                 }
-                if (water.Liquid is not { } subLiquid || !archetype.EligibleLiquids.Contains(subLiquid))
-                {
-                    var allowed = string.Join(", ", archetype.EligibleLiquids);
-                    return InvalidWithContext(
-                        $"{archetype.Label} requires submerged {allowed} (found {water.Liquid?.ToString() ?? "unknown fluid"}).");
-                }
-                var minRequiredDepthM = depthMetres + archetype.DefaultDimensions.HeightMetres * 0.5;
-                if (liquidDepthM is { } colDepthM && colDepthM < minRequiredDepthM)
-                {
-                    return InvalidWithContext(
-                        $"Water depth here is {colDepthM:0} m — {archetype.Label} at {depthMetres:0} m depth needs at least {minRequiredDepthM:0} m of water.");
-                }
-                var subSurfaceKm = water.LiquidSurfaceHeightKm ?? 0.0;
-                resolvedLocation = normalized with { HeightKm = subSurfaceKm - depthMetres / 1000.0 };
-                okReason = liquidDepthM is { } waterDepthM
-                    ? $"Valid submerged {subLiquid} site · {depthMetres:0} m depth (seabed at {waterDepthM:0} m)."
-                    : $"Valid submerged {subLiquid} site · {depthMetres:0} m depth.";
-                break;
 
             case PlanetaryPlacementDomain.Atmospheric:
-                if (env.Atmosphere.Evidence is GeographyEvidence.NotApplicable or GeographyEvidence.Unavailable)
-                    return InvalidWithContext($"{archetype.Label} requires a collisional atmosphere.");
-                var atmoHeight = Math.Max((surface.EllipsoidHeightKm ?? 0) + 0.5, location.HeightKm);
-                resolvedLocation = normalized with { HeightKm = atmoHeight };
-                okReason = $"Valid atmospheric flight point ({atmoHeight:0.0} km).";
-                break;
+                {
+                    var surfaceTopKm = surface.EllipsoidHeightKm is { } gKm
+                        ? (water.LiquidSurfaceHeightKm is { } lKm ? Math.Max(gKm, lKm) : gKm)
+                        : 0.0;
+                    var desiredAltKm = requestedAltitudeKm
+                        ?? (location.HeightKm > 0 ? location.HeightKm : surfaceTopKm + Math.Max(archetype.DefaultAltitudeKm, (profile.MinAglMetres + 300.0) / 1000.0));
+                    if (!double.IsFinite(desiredAltKm))
+                        return InvalidWithContext("Requested altitude must be finite.");
+                    var atmoEval = PlanetaryEnvironmentalMobility.EvaluateAt(world, profile, archetype.DefaultDimensions, normalized, 0, desiredAltKm);
+                    if (!atmoEval.IsTraversable)
+                        return InvalidWithContext(atmoEval.Reason);
+                    resolvedLocation = normalized with { HeightKm = desiredAltKm };
+                    okReason = atmoEval.Reason;
+                    break;
+                }
 
             default:
                 return InvalidWithContext("Unsupported placement domain.");

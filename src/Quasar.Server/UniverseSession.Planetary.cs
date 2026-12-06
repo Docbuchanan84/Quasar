@@ -17,7 +17,24 @@ public sealed record ScopedPlanetaryEntityView(
     PlanetarySpatialRegion SpatialRegion,
     ImmutableArray<string> Overlapping2dEntityIds,
     ImmutableArray<string> Overlapping3dEntityIds,
-    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long PlacedAtTicks);
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long PlacedAtTicks,
+    string OwnerId = "civ-sol",
+    string? ParentOrganizationId = null,
+    int Quantity = 1,
+    double CurrentSpeedMps = 0,
+    double OrderedSpeedMps = 0,
+    double? OrderedHeadingDegrees = null,
+    double? TargetDepthMetres = null,
+    double? TargetAltitudeKm = null,
+    double? AglMetres = null,
+    string OperationalState = "Stationary",
+    string? StatusReason = null,
+    PlanetaryMobilityProfile? MobilityProfile = null,
+    PlanetaryActiveRoute? ActiveRoute = null,
+    PlanetaryDirectOrder? DirectOrder = null,
+    PlanetaryVerticalTransition? VerticalTransition = null,
+    PlanetaryNotificationPreferences? Notifications = null,
+    PlanetaryMobilityEvaluation? MobilitySnapshot = null);
 
 public sealed record ScopedPlanetaryEntitiesResponse(
     string InstanceId,
@@ -28,10 +45,57 @@ public sealed record ScopedPlanetaryEntitiesResponse(
     ImmutableArray<ScopedPlanetaryEntityView> Entities,
     ImmutableArray<PlanetaryEntityArchetype> Archetypes,
     string? EditedEntityId = null,
-    PlanetaryPlacementEvaluation? Evaluation = null);
+    PlanetaryPlacementEvaluation? Evaluation = null,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks = 0,
+    PlanetaryRoutePlan? RoutePlan = null,
+    ImmutableArray<PlanetaryMobilityProfile> MobilityPresets = default);
+
+public sealed record ScopedSystemTerrestrialSummaryResponse(
+    string InstanceId,
+    long Revision,
+    string Mode,
+    string ObserverId,
+    SystemTerrestrialSummary Summary);
 
 public sealed partial class UniverseSession
 {
+    public static readonly ImmutableArray<PlanetaryMobilityProfile> DeveloperMobilityPresets =
+    [
+        PlanetaryMobilityProfile.TankCompanyDefault,
+        PlanetaryMobilityProfile.NavalShipDefault,
+        PlanetaryMobilityProfile.SubmarineDefault,
+        PlanetaryMobilityProfile.FixedWingAircraftDefault,
+        PlanetaryMobilityProfile.HoverRotaryAircraftPreset,
+        PlanetaryMobilityProfile.LowDensityAtmosphericPreset,
+        PlanetaryMobilityProfile.StationaryLandDefault,
+        PlanetaryMobilityProfile.StationarySubterraneanDefault,
+    ];
+
+    public ScopedSystemTerrestrialSummaryResponse GetSystemTerrestrialSummary(
+        UniverseObserver observer,
+        string systemIdText,
+        SectorAddress? sectorHint = null)
+    {
+        var (current, currentInstance, summary, level, knowledge) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        long rev;
+        lock (gate) rev = revision;
+
+        var canSeeAny = observer.Mode == UniverseViewMode.Omniscient || level >= SystemKnowledgeLevel.Visited;
+        var result = canSeeAny
+            ? current.GetSystemTerrestrialSummary(summary.Id, bodyId =>
+                observer.Mode == UniverseViewMode.Omniscient
+                || level == SystemKnowledgeLevel.Surveyed
+                || knowledge.IsBodySurveyed(new(summary.Id, bodyId)))
+            : new SystemTerrestrialSummary(summary.Id.Value, 0, 0, 0, 0, 0, 0, 0, [], []);
+
+        return new(
+            currentInstance,
+            rev,
+            observer.Mode == UniverseViewMode.Omniscient ? "omniscient" : "civilization",
+            observer.ObserverId,
+            result);
+    }
+
     public ScopedPlanetaryEntitiesResponse GetPlanetaryEntities(
         UniverseObserver observer,
         string systemIdText,
@@ -56,16 +120,19 @@ public sealed partial class UniverseSession
         double longitudeDegrees,
         double headingDegrees,
         double? depthMetres,
-        string? excludeEntityId = null)
+        string? excludeEntityId = null,
+        PlanetaryMobilityProfile? mobilityProfile = null,
+        double? altitudeKm = null)
     {
         var (current, _, summary, level, knowledge) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
         RequireBodyGeographyReadable(observer, summary.Id, localBodyId, level, knowledge);
         if (!PlanetaryEntityArchetypes.TryParseKey(kindKey, out var kind))
             throw new ArgumentException($"Unsupported planetary entity kind '{kindKey}'.");
-        var location = ParseGeodeticDegrees(latitudeDegrees, longitudeDegrees);
+        mobilityProfile?.Validate();
+        var location = ParseGeodeticDegrees(latitudeDegrees, longitudeDegrees, altitudeKm ?? 0);
         var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
         return current.ValidatePlanetaryPlacement(summary.Id, localBodyId, world, kind, location,
-            double.DegreesToRadians(headingDegrees % 360.0), depthMetres, excludeEntityId);
+            double.DegreesToRadians(headingDegrees % 360.0), depthMetres, excludeEntityId, mobilityProfile, altitudeKm);
     }
 
     public ScopedPlanetaryEntitiesResponse PlacePlanetaryEntity(
@@ -79,11 +146,17 @@ public sealed partial class UniverseSession
         double longitudeDegrees,
         double headingDegrees,
         double? depthMetres,
-        string? label)
+        string? label,
+        int? quantity = null,
+        double? altitudeKm = null,
+        PlanetaryMobilityProfile? mobilityProfile = null,
+        string? parentOrganizationId = null,
+        PlanetaryNotificationPreferences? notifications = null)
     {
         if (!PlanetaryEntityArchetypes.TryParseKey(kindKey, out var kind))
             throw new ArgumentException($"Unsupported planetary entity kind '{kindKey}'.");
-        var location = ParseGeodeticDegrees(latitudeDegrees, longitudeDegrees);
+        mobilityProfile?.Validate();
+        var location = ParseGeodeticDegrees(latitudeDegrees, longitudeDegrees, altitudeKm ?? 0);
         var headingRad = double.DegreesToRadians(headingDegrees % 360.0);
 
         lock (gate)
@@ -99,15 +172,155 @@ public sealed partial class UniverseSession
             RequireBodyGeographyReadable(observer, summary.Id, localBodyId, level, knowledge);
 
             var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
-            var evaluation = current.ValidatePlanetaryPlacement(summary.Id, localBodyId, world, kind, location, headingRad, depthMetres);
+            var evaluation = current.ValidatePlanetaryPlacement(summary.Id, localBodyId, world, kind, location,
+                headingRad, depthMetres, excludeEntityId: null, mobilityProfile, altitudeKm);
             if (!evaluation.IsValid)
                 throw new ArgumentException(evaluation.Reason);
 
-            var placed = current.PlacePlanetaryEntity(summary.Id, localBodyId, world, kind, location, headingRad, depthMetres, label);
+            var placed = current.PlacePlanetaryEntity(summary.Id, localBodyId, world, kind, location, headingRad,
+                depthMetres, label, quantity, altitudeKm, mobilityProfile, observer.ObserverId, parentOrganizationId, notifications);
             AdvanceRevisionLocked();
             dirty = true;
             return BuildPlanetaryEntitiesResponse(current, instanceId, revision, summary.Id, localBodyId, world,
                 placed.Id, evaluation);
+        }
+    }
+
+    public ScopedPlanetaryEntitiesResponse ConfigurePlanetaryEntity(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string entityId,
+        string? label,
+        int? quantity,
+        PlanetaryMobilityProfile? mobilityProfile,
+        string? parentOrganizationId,
+        PlanetaryNotificationPreferences? notifications)
+    {
+        if (string.IsNullOrWhiteSpace(entityId))
+            throw new ArgumentException("entityId is required.");
+        mobilityProfile?.Validate();
+
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before configuring planetary entities.");
+            var current = RequireCampaignLocked();
+            var id = ParseSystemId(systemIdText);
+            var summary = current.ResolveSummary(id, sectorHint);
+            var knowledge = current.GetKnowledge(observer.ObserverId);
+            var level = knowledge.SystemLevel(summary.Id);
+            RequireBodyGeographyReadable(observer, summary.Id, localBodyId, level, knowledge);
+
+            var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
+            var updated = current.ConfigurePlanetaryEntity(summary.Id, localBodyId, entityId, world,
+                label, quantity, mobilityProfile, parentOrganizationId, notifications);
+            AdvanceRevisionLocked();
+            dirty = true;
+            return BuildPlanetaryEntitiesResponse(current, instanceId, revision, summary.Id, localBodyId, world, updated.Id);
+        }
+    }
+
+    public PlanetaryRoutePlan PreviewPlanetaryRoute(
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string entityId,
+        IReadOnlyList<PlanetaryWaypoint> waypoints,
+        string? modeText,
+        double? orderedSpeedMps,
+        double? targetDepthMetres,
+        double? targetAltitudeKm,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(entityId))
+            throw new ArgumentException("entityId is required.");
+        var routeMode = ParseRouteMode(modeText);
+        var (current, _, summary, level, knowledge) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        RequireBodyGeographyReadable(observer, summary.Id, localBodyId, level, knowledge);
+        var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
+        return current.PreviewPlanetaryRoute(summary.Id, localBodyId, entityId, world, waypoints, routeMode,
+            orderedSpeedMps, targetDepthMetres, targetAltitudeKm, cancellationToken);
+    }
+
+    public ScopedPlanetaryEntitiesResponse ExecutePlanetaryOrder(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string entityId,
+        string operation,
+        double? headingDegrees,
+        double? orderedSpeedMps,
+        double? targetDepthMetres,
+        double? targetAltitudeKm,
+        IReadOnlyList<PlanetaryWaypoint>? waypoints,
+        string? routeModeText,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(entityId))
+            throw new ArgumentException("entityId is required.");
+        if (string.IsNullOrWhiteSpace(operation))
+            throw new ArgumentException("operation is required.");
+
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before issuing planetary orders.");
+            var current = RequireCampaignLocked();
+            var id = ParseSystemId(systemIdText);
+            var summary = current.ResolveSummary(id, sectorHint);
+            var knowledge = current.GetKnowledge(observer.ObserverId);
+            var level = knowledge.SystemLevel(summary.Id);
+            RequireBodyGeographyReadable(observer, summary.Id, localBodyId, level, knowledge);
+
+            var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
+            ScopedPlanetaryEntityRecord updated;
+            PlanetaryRoutePlan? routePlan = null;
+
+            switch (operation.Trim().ToLowerInvariant())
+            {
+                case "direct":
+                    if (headingDegrees is null || orderedSpeedMps is null)
+                        throw new ArgumentException("Direct order requires headingDegrees and orderedSpeedMps.");
+                    updated = current.IssuePlanetaryDirectOrder(summary.Id, localBodyId, entityId, world,
+                        headingDegrees.Value, orderedSpeedMps.Value, targetDepthMetres, targetAltitudeKm);
+                    break;
+
+                case "route":
+                    if (waypoints is null || waypoints.Count == 0)
+                        throw new ArgumentException("Route order requires at least one waypoint.");
+                    (updated, routePlan) = current.IssuePlanetaryRouteOrder(summary.Id, localBodyId, entityId, world,
+                        waypoints, ParseRouteMode(routeModeText), orderedSpeedMps, targetDepthMetres, targetAltitudeKm, cancellationToken);
+                    break;
+
+                case "update":
+                case "updatecontrols":
+                    updated = current.UpdatePlanetaryEntityControls(summary.Id, localBodyId, entityId, world,
+                        orderedSpeedMps, headingDegrees, targetDepthMetres, targetAltitudeKm);
+                    break;
+
+                case "stop":
+                case "hold":
+                case "loiter":
+                case "cancel":
+                    updated = current.StopPlanetaryEntity(summary.Id, localBodyId, entityId, world, operation);
+                    break;
+
+                default:
+                    throw new ArgumentException($"Unsupported planetary order operation '{operation}'.");
+            }
+
+            AdvanceRevisionLocked();
+            dirty = true;
+            return BuildPlanetaryEntitiesResponse(current, instanceId, revision, summary.Id, localBodyId, world,
+                updated.Id, evaluation: null, routePlan: routePlan);
         }
     }
 
@@ -121,11 +334,12 @@ public sealed partial class UniverseSession
         double latitudeDegrees,
         double longitudeDegrees,
         double headingDegrees,
-        double? depthMetres)
+        double? depthMetres,
+        double? altitudeKm = null)
     {
         if (string.IsNullOrWhiteSpace(entityId))
             throw new ArgumentException("entityId is required.");
-        var location = ParseGeodeticDegrees(latitudeDegrees, longitudeDegrees);
+        var location = ParseGeodeticDegrees(latitudeDegrees, longitudeDegrees, altitudeKm ?? 0);
         var headingRad = double.DegreesToRadians(headingDegrees % 360.0);
 
         lock (gate)
@@ -141,9 +355,10 @@ public sealed partial class UniverseSession
             RequireBodyGeographyReadable(observer, summary.Id, localBodyId, level, knowledge);
 
             var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
-            var updated = current.RepositionPlanetaryEntity(summary.Id, localBodyId, entityId, world, location, headingRad, depthMetres);
+            var updated = current.RepositionPlanetaryEntity(summary.Id, localBodyId, entityId, world,
+                location, headingRad, depthMetres, altitudeKm);
             var evaluation = current.ValidatePlanetaryPlacement(summary.Id, localBodyId, world, updated.Kind, location, headingRad,
-                updated.DepthMetres, excludeEntityId: updated.Id);
+                updated.DepthMetres, excludeEntityId: updated.Id, updated.MobilityProfile, altitudeKm);
             AdvanceRevisionLocked();
             dirty = true;
             return BuildPlanetaryEntitiesResponse(current, instanceId, revision, summary.Id, localBodyId, world,
@@ -183,6 +398,11 @@ public sealed partial class UniverseSession
         }
     }
 
+    private static PlanetaryRouteMode ParseRouteMode(string? text) =>
+        string.Equals(text?.Trim(), "manual", StringComparison.OrdinalIgnoreCase)
+            ? PlanetaryRouteMode.Manual
+            : PlanetaryRouteMode.Auto;
+
     private static void RequireBodyGeographyReadable(
         UniverseObserver observer,
         SystemId systemId,
@@ -201,14 +421,15 @@ public sealed partial class UniverseSession
         }
     }
 
-    private static GeodeticPosition ParseGeodeticDegrees(double latitudeDegrees, double longitudeDegrees)
+    private static GeodeticPosition ParseGeodeticDegrees(double latitudeDegrees, double longitudeDegrees, double heightKm = 0)
     {
-        if (!double.IsFinite(latitudeDegrees) || latitudeDegrees is < -90 or > 90 || !double.IsFinite(longitudeDegrees))
-            throw new ArgumentException("Provide finite latitude [-90, 90] and longitude.");
+        if (!double.IsFinite(latitudeDegrees) || latitudeDegrees is < -90 or > 90
+            || !double.IsFinite(longitudeDegrees) || !double.IsFinite(heightKm))
+            throw new ArgumentException("Provide finite latitude [-90, 90], longitude, and height.");
         return PlanetaryCoordinates.Normalize(new(
             double.DegreesToRadians(latitudeDegrees),
             double.DegreesToRadians(longitudeDegrees % 360.0),
-            0));
+            heightKm));
     }
 
     private static ScopedPlanetaryEntitiesResponse BuildPlanetaryEntitiesResponse(
@@ -219,39 +440,56 @@ public sealed partial class UniverseSession
         string localBodyId,
         PlanetaryGeography.PlanetaryWorld world,
         string? editedEntityId = null,
-        PlanetaryPlacementEvaluation? evaluation = null)
+        PlanetaryPlacementEvaluation? evaluation = null,
+        PlanetaryRoutePlan? routePlan = null)
     {
         var shape = world.Shape;
-        var supportsPlacement = shape is { Kind: ReferenceSurfaceKind.SolidSurface }
+        var hasSolid = shape is { Kind: ReferenceSurfaceKind.SolidSurface }
             && shape.SupportsGeodeticCoordinates()
             && world.Describe().HasTerrain;
+        var hasAtmo = shape is { Kind: ReferenceSurfaceKind.AtmosphericPressureLevel }
+            && shape.SupportsGeodeticCoordinates();
+        var supportsPlacement = hasSolid || hasAtmo;
         var records = current.GetPlanetaryEntities(systemId, localBodyId);
-        var spatialEntries = current.BuildSpatialEntries(systemId, localBodyId, shape);
+        var atTicks = current.AtTicks;
 
         var views = ImmutableArray.CreateBuilder<ScopedPlanetaryEntityView>(records.Length);
         for (var i = 0; i < records.Length; i++)
         {
             var rec = records[i];
-            var region = i < spatialEntries.Length
-                ? spatialEntries[i].Region
-                : PlanetarySpatialIndex.RegionForEntity(
-                    shape ?? new(6371, 6371, ReferenceSurfaceKind.SolidSurface),
-                    rec.Kind, rec.Location, rec.HeadingRadians, rec.Dimensions, rec.DepthMetres);
-            var (overlaps2d, overlaps3d) = current.FindPlanetaryOverlaps(systemId, localBodyId, shape, region, excludeEntityId: rec.Id);
+            var sampled = PlanetaryOperationsEngine.SampleEntity(rec, world, atTicks, includeMobilitySnapshot: records.Length <= 64);
+            var (overlaps2d, overlaps3d) = current.FindPlanetaryOverlaps(systemId, localBodyId, shape, sampled.SpatialRegion, excludeEntityId: rec.Id);
             views.Add(new(
-                rec.Id,
-                PlanetaryEntityArchetypes.KeyOf(rec.Kind),
-                rec.Label,
-                double.RadiansToDegrees(rec.Location.LatitudeRadians),
-                double.RadiansToDegrees(rec.Location.LongitudeRadians),
-                rec.Location.HeightKm,
-                double.RadiansToDegrees(rec.HeadingRadians),
-                rec.DepthMetres,
-                rec.Dimensions,
-                region,
-                overlaps2d,
-                overlaps3d,
-                rec.PlacedAtTicks));
+                Id: rec.Id,
+                Kind: PlanetaryEntityArchetypes.KeyOf(rec.Kind),
+                Label: rec.Label,
+                LatitudeDegrees: double.RadiansToDegrees(sampled.Location.LatitudeRadians),
+                LongitudeDegrees: double.RadiansToDegrees(sampled.Location.LongitudeRadians),
+                HeightKm: sampled.Location.HeightKm,
+                HeadingDegrees: double.RadiansToDegrees(sampled.HeadingRadians),
+                DepthMetres: sampled.DepthMetres,
+                Dimensions: rec.Dimensions,
+                SpatialRegion: sampled.SpatialRegion,
+                Overlapping2dEntityIds: overlaps2d,
+                Overlapping3dEntityIds: overlaps3d,
+                PlacedAtTicks: rec.PlacedAtTicks,
+                OwnerId: rec.EffectiveOwnerId,
+                ParentOrganizationId: rec.ParentOrganizationId,
+                Quantity: rec.EffectiveQuantity,
+                CurrentSpeedMps: sampled.CurrentSpeedMps,
+                OrderedSpeedMps: sampled.OrderedSpeedMps,
+                OrderedHeadingDegrees: rec.OrderedHeadingRadians is { } oh ? double.RadiansToDegrees(oh) : null,
+                TargetDepthMetres: rec.TargetDepthMetres,
+                TargetAltitudeKm: rec.TargetAltitudeKm,
+                AglMetres: sampled.AglMetres,
+                OperationalState: sampled.OperationalState.ToString(),
+                StatusReason: sampled.StatusReason,
+                MobilityProfile: rec.EffectiveMobility,
+                ActiveRoute: rec.ActiveRoute,
+                DirectOrder: rec.DirectOrder,
+                VerticalTransition: rec.VerticalTransition,
+                Notifications: rec.EffectiveNotifications,
+                MobilitySnapshot: sampled.MobilitySnapshot));
         }
 
         return new(
@@ -263,6 +501,9 @@ public sealed partial class UniverseSession
             views.ToImmutable(),
             PlanetaryEntityArchetypes.MvpArchetypes,
             editedEntityId,
-            evaluation);
+            evaluation,
+            atTicks,
+            routePlan,
+            DeveloperMobilityPresets);
     }
 }

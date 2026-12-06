@@ -8,15 +8,15 @@ import {
   type InspectionLocation,
 } from '../planets/planetGeography.ts'
 import {
-  formatCoordinate,
-  formatNumber,
-  mvpFixtureKinds,
   type Coordinate,
   type MapDatum,
-  type MvpFixtureKind,
   type PlanetaryEntity,
-  type PlanetaryPlacementEvaluation,
+  type PlanetaryMobilityProfile,
+  type PlanetaryRouteMode,
+  type PlanetaryRoutePlan,
+  type PlanetaryWaypoint,
 } from '../planets/planetary.ts'
+import TerrestrialOpsPanel from '../planets/TerrestrialOpsPanel.tsx'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
 import earthTexture from '../planets/textures/earth.webp'
 import marsTexture from '../planets/textures/mars.webp'
@@ -61,7 +61,7 @@ function toMapEntity(item: ScopedPlanetaryEntityView): PlanetaryEntity {
       widthMetres: item.dimensions.widthMetres,
       heightMetres: item.dimensions.heightMetres,
     },
-    speedKmPerSecond: 0,
+    speedKmPerSecond: (item.currentSpeedMps ?? 0) / 1000,
     bodyFixedState: {
       positionKm: item.spatialRegion.bodyFixedCenterKm,
       velocityKmPerSecond: { x: 0, y: 0, z: 0 },
@@ -69,6 +69,18 @@ function toMapEntity(item: ScopedPlanetaryEntityView): PlanetaryEntity {
     spatialRegion: item.spatialRegion,
     overlapping2dEntityIds: [...item.overlapping2dEntityIds],
     overlapping3dEntityIds: [...item.overlapping3dEntityIds],
+    quantity: item.quantity,
+    currentSpeedMps: item.currentSpeedMps,
+    orderedSpeedMps: item.orderedSpeedMps,
+    orderedHeadingDegrees: item.orderedHeadingDegrees,
+    targetDepthMetres: item.targetDepthMetres,
+    targetAltitudeKm: item.targetAltitudeKm,
+    aglMetres: item.aglMetres,
+    operationalState: item.operationalState,
+    statusReason: item.statusReason,
+    mobilityProfile: item.mobilityProfile,
+    activeRoute: item.activeRoute,
+    directOrder: item.directOrder,
     movement: null,
   }
 }
@@ -78,18 +90,22 @@ function SeededBodyGeographyPanel({
   body,
   instanceId,
   revision,
+  atTicks,
   running,
   mode,
   observerId,
+  initialSelectedEntityId,
   onRevisionBump,
 }: {
   readonly system: Pick<MapStarSystemItem, 'systemId' | 'displayName' | 'sectorHint'>
   readonly body: ScopedBodyDefinition
   readonly instanceId: string
   readonly revision: number
+  readonly atTicks?: string
   readonly running: boolean
   readonly mode: UniverseMode
   readonly observerId: string
+  readonly initialSelectedEntityId?: string
   readonly onRevisionBump?: (nextRevision: number) => void
 }) {
   const [view, setView] = useState<'2d' | '3d'>('2d')
@@ -106,21 +122,20 @@ function SeededBodyGeographyPanel({
     depthKm: 5,
   })
 
-  // Surface placement state
+  // Terrestrial entities & CMO operational plotting state
   const [placedEntities, setPlacedEntities] = useState<readonly ScopedPlanetaryEntityView[]>([])
+  const [mobilityPresets, setMobilityPresets] = useState<readonly PlanetaryMobilityProfile[]>([])
   const [supportsPlacement, setSupportsPlacement] = useState(false)
-  const [selectedEntityId, setSelectedEntityId] = useState('')
-  const [draftKind, setDraftKind] = useState<MvpFixtureKind>('tankCompany')
-  const [draftHeading, setDraftHeading] = useState('0')
-  const [draftDepth, setDraftDepth] = useState('80')
-  const [draftLabel, setDraftLabel] = useState('')
-  const [validation, setValidation] = useState<PlanetaryPlacementEvaluation | null>(null)
-  const [validating, setValidating] = useState(false)
-  const [placementBusy, setPlacementBusy] = useState(false)
-  const [placementMessage, setPlacementMessage] = useState<string | null>(null)
-  const [placementError, setPlacementError] = useState<string | null>(null)
-
-  const selectedArchetype = mvpFixtureKinds.find((k) => k.kind === draftKind) ?? mvpFixtureKinds[0]
+  const [selectedEntityId, setSelectedEntityId] = useState(initialSelectedEntityId ?? '')
+  const [lastInitialEntityId, setLastInitialEntityId] = useState(initialSelectedEntityId)
+  if (initialSelectedEntityId !== lastInitialEntityId) {
+    setLastInitialEntityId(initialSelectedEntityId)
+    if (initialSelectedEntityId) setSelectedEntityId(initialSelectedEntityId)
+  }
+  const [plottingMode, setPlottingMode] = useState<'none' | 'direct' | 'course'>('none')
+  const [routeMode, setRouteMode] = useState<PlanetaryRouteMode>('Auto')
+  const [draftWaypoints, setDraftWaypoints] = useState<PlanetaryWaypoint[]>([])
+  const [draftPreview, setDraftPreview] = useState<PlanetaryRoutePlan | null>(null)
 
   const endpoint = useMemo(
     () =>
@@ -172,7 +187,7 @@ function SeededBodyGeographyPanel({
     endpoint,
   )
 
-  // Fetch placed entities on this body
+  // Fetch & live-refresh terrestrial entities whenever body, revision, or campaign clock changes
   useEffect(() => {
     const controller = new AbortController()
     void shellApi
@@ -180,6 +195,9 @@ function SeededBodyGeographyPanel({
       .then((res) => {
         setPlacedEntities(res.entities)
         setSupportsPlacement(res.supportsPlacement)
+        if (res.mobilityPresets && res.mobilityPresets.length > 0) {
+          setMobilityPresets(res.mobilityPresets)
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -188,74 +206,7 @@ function SeededBodyGeographyPanel({
         }
       })
     return () => controller.abort()
-  }, [mode, observerId, system.systemId, system.sectorHint, body.localId, instanceId])
-
-  // Live placement validation whenever coordinate, kind, heading, or depth changes
-  const latDeg = inspectLocation?.latitudeDegrees ?? 0
-  const lonDeg = inspectLocation?.longitudeDegrees ?? 0
-  const parsedHeading = Number(draftHeading)
-  const parsedDepth = Number(draftDepth)
-  const canValidate =
-    supportsPlacement &&
-    Boolean(metadata?.hasTerrain) &&
-    Number.isFinite(latDeg) &&
-    Math.abs(latDeg) <= 90 &&
-    Number.isFinite(lonDeg)
-
-  useEffect(() => {
-    if (!canValidate) return
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      if (!cancelled) setValidating(true)
-      void shellApi
-        .validatePlanetaryPlacement(mode, observerId, {
-          systemId: system.systemId,
-          bodyId: body.localId,
-          kind: draftKind,
-          latitudeDegrees: latDeg,
-          longitudeDegrees: lonDeg,
-          headingDegrees: Number.isFinite(parsedHeading) ? parsedHeading : 0,
-          depthMetres: selectedArchetype.allowDepth && Number.isFinite(parsedDepth) ? parsedDepth : undefined,
-          sectorX: system.sectorHint.x,
-          sectorY: system.sectorHint.y,
-          sectorZ: system.sectorHint.z,
-        })
-        .then((res) => {
-          if (!cancelled) {
-            setValidation(res)
-            setValidating(false)
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setValidation(null)
-            setValidating(false)
-          }
-        })
-    }, 140)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [
-    canValidate,
-    mode,
-    observerId,
-    system.systemId,
-    system.sectorHint.x,
-    system.sectorHint.y,
-    system.sectorHint.z,
-    body.localId,
-    draftKind,
-    latDeg,
-    lonDeg,
-    parsedHeading,
-    parsedDepth,
-    selectedArchetype.allowDepth,
-    placedEntities.length,
-  ])
-
-  const activeValidation = canValidate ? validation : null
+  }, [mode, observerId, system.systemId, system.sectorHint, body.localId, instanceId, revision, atTicks])
 
   const datum: MapDatum = useMemo(
     () => ({
@@ -268,97 +219,49 @@ function SeededBodyGeographyPanel({
   )
 
   const mapEntities = useMemo(() => placedEntities.map(toMapEntity), [placedEntities])
-  const selectedEntity = placedEntities.find((e) => e.id === selectedEntityId) ?? null
 
-  const handlePoint = useCallback((coord: Coordinate) => {
-    setSelectedEntityId('')
-    setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })
-  }, [])
+  const handlePoint = useCallback(
+    (coord: Coordinate) => {
+      if (plottingMode === 'course' && selectedEntityId) {
+        const nextWp: PlanetaryWaypoint = {
+          id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          latitudeDegrees: coord.latitudeDegrees,
+          longitudeDegrees: coord.longitudeDegrees,
+          isUserWaypoint: true,
+        }
+        setDraftWaypoints((prev) => [...prev, nextWp])
+        return
+      }
+      setSelectedEntityId('')
+      setPlottingMode('none')
+      setDraftWaypoints([])
+      setDraftPreview(null)
+      setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })
+    },
+    [plottingMode, selectedEntityId],
+  )
 
-  const handleSelectEntity = useCallback((id: string) => {
-    setSelectedEntityId(id)
-    const found = placedEntities.find((e) => e.id === id)
-    if (found) {
-      setInspectLocation({
-        latitudeDegrees: found.latitudeDegrees,
-        longitudeDegrees: found.longitudeDegrees,
-        heightKm: found.heightKm,
-        depthKm: 5,
-      })
-    }
-  }, [placedEntities])
-
-  const handleSelectKind = (kind: MvpFixtureKind) => {
-    setDraftKind(kind)
-    setPlacementError(null)
-    setPlacementMessage(null)
-    const meta = mvpFixtureKinds.find((k) => k.kind === kind)
-    if (meta?.allowDepth) {
-      setDraftDepth(String(meta.defaultDepthMetres))
-    }
-  }
-
-  const handlePlace = async () => {
-    if (!supportsPlacement || running || placementBusy || !activeValidation?.isValid) return
-    setPlacementBusy(true)
-    setPlacementError(null)
-    setPlacementMessage(null)
-    try {
-      const res = await shellApi.placePlanetaryEntity(mode, observerId, {
-        instanceId,
-        revision,
-        systemId: system.systemId,
-        bodyId: body.localId,
-        kind: draftKind,
-        latitudeDegrees: latDeg,
-        longitudeDegrees: lonDeg,
-        headingDegrees: Number.isFinite(parsedHeading) ? parsedHeading : 0,
-        depthMetres: selectedArchetype.allowDepth && Number.isFinite(parsedDepth) ? parsedDepth : undefined,
-        label: draftLabel.trim() || undefined,
-        sectorX: system.sectorHint.x,
-        sectorY: system.sectorHint.y,
-        sectorZ: system.sectorHint.z,
-      })
-      setPlacedEntities(res.entities)
-      onRevisionBump?.(res.revision)
-      if (res.editedEntityId) setSelectedEntityId(res.editedEntityId)
-      setDraftLabel('')
-      setPlacementMessage(`Placed ${selectedArchetype.label} at ${formatCoordinate({ latitudeDegrees: latDeg, longitudeDegrees: lonDeg })}.`)
-    } catch (err) {
-      setPlacementError(err instanceof Error ? err.message : 'Placement failed.')
-    } finally {
-      setPlacementBusy(false)
-    }
-  }
-
-  const handleRemove = async (entityId: string) => {
-    if (running || placementBusy) return
-    setPlacementBusy(true)
-    setPlacementError(null)
-    setPlacementMessage(null)
-    try {
-      const res = await shellApi.removePlanetaryEntity(mode, observerId, {
-        instanceId,
-        revision,
-        systemId: system.systemId,
-        bodyId: body.localId,
-        entityId,
-        sectorX: system.sectorHint.x,
-        sectorY: system.sectorHint.y,
-        sectorZ: system.sectorHint.z,
-      })
-      setPlacedEntities(res.entities)
-      onRevisionBump?.(res.revision)
-      if (selectedEntityId === entityId) setSelectedEntityId('')
-      setPlacementMessage('Removed placed entity.')
-    } catch (err) {
-      setPlacementError(err instanceof Error ? err.message : 'Removal failed.')
-    } finally {
-      setPlacementBusy(false)
-    }
-  }
+  const handleSelectEntity = useCallback(
+    (id: string) => {
+      setSelectedEntityId(id)
+      setDraftWaypoints([])
+      setDraftPreview(null)
+      if (!id) setPlottingMode('none')
+      const found = placedEntities.find((e) => e.id === id)
+      if (found) {
+        setInspectLocation({
+          latitudeDegrees: found.latitudeDegrees,
+          longitudeDegrees: found.longitudeDegrees,
+          heightKm: found.heightKm,
+          depthKm: 5,
+        })
+      }
+    },
+    [placedEntities],
+  )
 
   const MapView = view === '2d' ? PlanetMap2d : PlanetMap3d
+  const canRenderMap = Boolean(metadata?.hasTerrain || (!body.hasSolidSurface && supportsPlacement))
 
   return (
     <div className="shell-card">
@@ -403,7 +306,7 @@ function SeededBodyGeographyPanel({
         />
       )}
 
-      {metadata?.hasTerrain ? (
+      {canRenderMap ? (
         <div style={{ position: 'relative', height: 420, borderRadius: 6, overflow: 'hidden', border: '1px solid #1e3548' }}>
           <MapBoundary key={view}>
             <Suspense fallback={<div className="ms-loading">Loading {view.toUpperCase()} planetary view…</div>}>
@@ -414,7 +317,9 @@ function SeededBodyGeographyPanel({
                 entities={mapEntities}
                 selectedId={selectedEntityId}
                 target={inspectLocation}
-                choosingPoint={false}
+                choosingPoint={plottingMode === 'course'}
+                draftWaypoints={draftWaypoints}
+                draftPreview={draftPreview}
                 onSelect={handleSelectEntity}
                 onPoint={handlePoint}
               />
@@ -424,271 +329,42 @@ function SeededBodyGeographyPanel({
       ) : (
         <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
           {metadata
-            ? 'No solid surface terrain for this body (atmospheric pressure-level world).'
+            ? 'No solid surface terrain for this body.'
             : 'Loading planetary geography metadata…'}
         </p>
       )}
 
-      {supportsPlacement && metadata?.hasTerrain && (
-        <section
-          aria-label="Surface placement"
-          style={{
-            marginTop: '0.75rem',
-            padding: '0.75rem',
-            borderRadius: 6,
-            border: '1px solid #21384b',
-            background: '#0b1722',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '0.6rem',
+      {supportsPlacement && canRenderMap && (
+        <TerrestrialOpsPanel
+          systemId={system.systemId}
+          sectorHint={system.sectorHint}
+          bodyId={body.localId}
+          bodyName={body.name}
+          hasSolidSurface={body.hasSolidSurface}
+          instanceId={instanceId}
+          revision={revision}
+          running={running}
+          mode={mode}
+          observerId={observerId}
+          entities={placedEntities}
+          mobilityPresets={mobilityPresets}
+          selectedEntityId={selectedEntityId}
+          inspectLocation={inspectLocation ?? { latitudeDegrees: 0, longitudeDegrees: 0 }}
+          plottingMode={plottingMode}
+          draftWaypoints={draftWaypoints}
+          draftPreview={draftPreview}
+          routeMode={routeMode}
+          onSelectEntity={handleSelectEntity}
+          onInspectCoordinateChange={(coord) => setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })}
+          onPlottingModeChange={setPlottingMode}
+          onRouteModeChange={setRouteMode}
+          onDraftWaypointsChange={setDraftWaypoints}
+          onDraftPreviewChange={setDraftPreview}
+          onEntitiesUpdated={(nextEntities, nextRev) => {
+            setPlacedEntities(nextEntities)
+            onRevisionBump?.(nextRev)
           }}
-        >
-          <div className="shell-row" style={{ alignItems: 'center' }}>
-            <div>
-              <strong style={{ fontSize: '0.92rem' }}>Surface Placement</strong>
-              <span className="muted" style={{ fontSize: '0.76rem', marginLeft: '0.45rem' }}>
-                Tap the map for finely pointed placement (zoom in to see 2D footprints)
-              </span>
-            </div>
-            {running && (
-              <span style={{ fontSize: '0.75rem', color: '#f0b86e' }}>Pause clock to place or remove</span>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }} role="group" aria-label="Unit or facility archetype">
-            {mvpFixtureKinds.map((item) => {
-              const active = draftKind === item.kind
-              const hex = `#${item.color.toString(16).padStart(6, '0')}`
-              return (
-                <button
-                  key={item.kind}
-                  type="button"
-                  className={`shell-btn ${active ? 'primary' : ''}`}
-                  style={{ fontSize: '0.78rem', padding: '0.32rem 0.58rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                  onClick={() => handleSelectKind(item.kind)}
-                >
-                  <span style={{ width: 9, height: 9, borderRadius: 2, background: hex, display: 'inline-block' }} />
-                  {item.label}
-                </button>
-              )
-            })}
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.45rem' }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.76rem', color: '#8fb1ca' }}>
-              Latitude (°)
-              <input
-                className="shell-input"
-                type="number"
-                min={-90}
-                max={90}
-                step="any"
-                value={Number.isFinite(latDeg) ? latDeg.toFixed(5) : '0'}
-                onChange={(e) => {
-                  const v = Number(e.target.value)
-                  if (Number.isFinite(v)) setInspectLocation({ latitudeDegrees: Math.max(-90, Math.min(90, v)), longitudeDegrees: lonDeg, heightKm: 0, depthKm: 5 })
-                }}
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.76rem', color: '#8fb1ca' }}>
-              Longitude (°)
-              <input
-                className="shell-input"
-                type="number"
-                step="any"
-                value={Number.isFinite(lonDeg) ? lonDeg.toFixed(5) : '0'}
-                onChange={(e) => {
-                  const v = Number(e.target.value)
-                  if (Number.isFinite(v)) setInspectLocation({ latitudeDegrees: latDeg, longitudeDegrees: v, heightKm: 0, depthKm: 5 })
-                }}
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.76rem', color: '#8fb1ca' }}>
-              Heading (°)
-              <input
-                className="shell-input"
-                type="number"
-                min={0}
-                max={360}
-                step="any"
-                value={draftHeading}
-                onChange={(e) => setDraftHeading(e.target.value)}
-              />
-            </label>
-            {selectedArchetype.allowDepth && (
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.76rem', color: '#8fb1ca' }}>
-                {draftKind === 'submarine' ? 'Submersion depth (m)' : 'Burial depth (m)'}
-                <input
-                  className="shell-input"
-                  type="number"
-                  min={selectedArchetype.minDepthMetres}
-                  max={selectedArchetype.maxDepthMetres}
-                  step="any"
-                  value={draftDepth}
-                  onChange={(e) => setDraftDepth(e.target.value)}
-                />
-              </label>
-            )}
-            <label style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem', fontSize: '0.76rem', color: '#8fb1ca' }}>
-              Label (optional)
-              <input
-                className="shell-input"
-                type="text"
-                placeholder={selectedArchetype.label}
-                value={draftLabel}
-                onChange={(e) => setDraftLabel(e.target.value)}
-              />
-            </label>
-          </div>
-
-          {selectedArchetype.allowDepth && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', fontSize: '0.75rem', color: '#8fb1ca' }}>
-              <span>Depth slider</span>
-              <input
-                type="range"
-                style={{ flex: 1 }}
-                min={selectedArchetype.minDepthMetres}
-                max={Math.min(selectedArchetype.maxDepthMetres, draftKind === 'submarine' ? 2000 : 1500)}
-                step={10}
-                value={Number.isFinite(parsedDepth) ? Math.min(draftKind === 'submarine' ? 2000 : 1500, Math.max(selectedArchetype.minDepthMetres, parsedDepth)) : selectedArchetype.defaultDepthMetres}
-                onChange={(e) => setDraftDepth(e.target.value)}
-              />
-              <span>{Number.isFinite(parsedDepth) ? `${formatNumber(parsedDepth, 0)} m` : '—'}</span>
-            </label>
-          )}
-
-          {activeValidation && (
-            <div
-              role="status"
-              style={{
-                padding: '0.45rem 0.65rem',
-                borderRadius: 5,
-                fontSize: '0.8rem',
-                border: `1px solid ${activeValidation.isValid ? '#2a6f56' : '#7b3939'}`,
-                background: activeValidation.isValid ? '#102920' : '#291518',
-                color: activeValidation.isValid ? '#9ce6c7' : '#f4a8a8',
-              }}
-            >
-              <strong>{activeValidation.isValid ? '✓ Eligible' : '✗ Blocked'}:</strong> {activeValidation.reason}
-              {activeValidation.spatialRegion && (
-                <span style={{ display: 'block', fontSize: '0.73rem', color: '#9ab9cf', marginTop: '0.2rem' }}>
-                  Region: {formatNumber(activeValidation.spatialRegion.lengthMetres, 0)} × {formatNumber(activeValidation.spatialRegion.widthMetres, 0)} × {formatNumber(activeValidation.spatialRegion.heightMetres, 0)} m
-                  {' · '}Vertical span {formatNumber(activeValidation.spatialRegion.bottomHeightKm * 1000, 0)} m to {formatNumber(activeValidation.spatialRegion.topHeightKm * 1000, 0)} m
-                </span>
-              )}
-            </div>
-          )}
-          {!activeValidation && validating && (
-            <p className="muted" style={{ margin: 0, fontSize: '0.76rem' }}>Validating placement site…</p>
-          )}
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="shell-btn primary"
-              disabled={running || placementBusy || !activeValidation?.isValid}
-              onClick={() => void handlePlace()}
-            >
-              {placementBusy ? 'Placing…' : `Place ${selectedArchetype.label}`}
-            </button>
-            <span className="muted" style={{ fontSize: '0.75rem' }}>
-              Requires: {selectedArchetype.domain}
-            </span>
-          </div>
-
-          {placementMessage && <p style={{ margin: 0, fontSize: '0.78rem', color: '#87e4bd' }}>{placementMessage}</p>}
-          {placementError && <p role="alert" style={{ margin: 0, fontSize: '0.78rem', color: '#f4a8a8' }}>{placementError}</p>}
-
-          {placedEntities.length > 0 && (
-            <div style={{ borderTop: '1px solid #1e3548', paddingTop: '0.55rem' }}>
-              <strong style={{ fontSize: '0.82rem', display: 'block', marginBottom: '0.4rem' }}>
-                Placed on {body.name} ({placedEntities.length})
-              </strong>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                {placedEntities.map((item) => {
-                  const isSel = item.id === selectedEntityId
-                  const meta = mvpFixtureKinds.find((k) => k.kind === item.kind)
-                  const hex = meta ? `#${meta.color.toString(16).padStart(6, '0')}` : '#87e4bd'
-                  return (
-                    <div
-                      key={item.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        flexWrap: 'wrap',
-                        padding: '0.4rem 0.55rem',
-                        borderRadius: 5,
-                        border: `1px solid ${isSel ? '#5e9ec7' : '#1b3042'}`,
-                        background: isSel ? '#122638' : '#0e1c28',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleSelectEntity(item.id)}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'inherit',
-                          textAlign: 'left',
-                          padding: 0,
-                          cursor: 'pointer',
-                          flex: 1,
-                          minWidth: 160,
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.82rem' }}>
-                          <span style={{ width: 8, height: 8, borderRadius: 2, background: hex, display: 'inline-block' }} />
-                          <strong>{item.label}</strong>
-                          <span className="muted" style={{ fontSize: '0.74rem' }}>
-                            ({meta?.label ?? item.kind})
-                          </span>
-                        </div>
-                        <div className="muted" style={{ fontSize: '0.73rem', marginTop: '0.12rem' }}>
-                          {formatCoordinate(item)}
-                          {item.depthMetres > 0 && ` · Depth ${formatNumber(item.depthMetres, 0)} m`}
-                          {` · ${formatNumber(item.dimensions.lengthMetres, 0)}×${formatNumber(item.dimensions.widthMetres, 0)}×${formatNumber(item.dimensions.heightMetres, 0)} m`}
-                          {item.overlapping3dEntityIds.length > 0 && (
-                            <span style={{ color: '#ff9b54' }}> · 3D overlap ({item.overlapping3dEntityIds.length})</span>
-                          )}
-                          {item.overlapping3dEntityIds.length === 0 && item.overlapping2dEntityIds.length > 0 && (
-                            <span style={{ color: '#79c7f2' }}> · Shares 2D plot ({item.overlapping2dEntityIds.length})</span>
-                          )}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        className="shell-btn"
-                        style={{ fontSize: '0.74rem', padding: '0.24rem 0.5rem' }}
-                        disabled={running || placementBusy}
-                        onClick={() => void handleRemove(item.id)}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-              {selectedEntity && (
-                <dl className="inspector-facts" style={{ marginTop: '0.5rem' }}>
-                  <div>
-                    <dt>2D Footprint</dt>
-                    <dd>{formatNumber(selectedEntity.spatialRegion.lengthMetres, 0)} × {formatNumber(selectedEntity.spatialRegion.widthMetres, 0)} m (hdg {formatNumber(selectedEntity.headingDegrees, 0)}°)</dd>
-                  </div>
-                  <div>
-                    <dt>3D Vertical Band</dt>
-                    <dd>{formatNumber(selectedEntity.spatialRegion.bottomHeightKm * 1000, 1)} m to {formatNumber(selectedEntity.spatialRegion.topHeightKm * 1000, 1)} m</dd>
-                  </div>
-                  <div>
-                    <dt>2D / 3D Overlaps</dt>
-                    <dd>{selectedEntity.overlapping2dEntityIds.length} 2D · {selectedEntity.overlapping3dEntityIds.length} 3D</dd>
-                  </div>
-                </dl>
-              )}
-            </div>
-          )}
-        </section>
+        />
       )}
 
       {pointResult?.value && (
@@ -707,6 +383,7 @@ export type ContextualWorkspacesProps = {
   readonly seededDefinition: ScopedSystemDefinitionWithFrame | null
   readonly seededInstanceId: string
   readonly seededRevision?: number
+  readonly seededAtTicks?: string
   readonly seededRunning?: boolean
   readonly onSeededRevisionBump?: (nextRevision: number) => void
   readonly observerMode: UniverseMode
@@ -726,6 +403,7 @@ export default function ContextualWorkspaces({
   seededDefinition,
   seededInstanceId,
   seededRevision = 0,
+  seededAtTicks,
   seededRunning = false,
   onSeededRevisionBump,
   observerMode,
@@ -805,6 +483,16 @@ export default function ContextualWorkspaces({
                 <dd>{def.stellarAgeGyr.toFixed(2)} Gyr</dd>
               </div>
             )}
+            {def?.terrestrialSummary && (
+              <div>
+                <dt>Terrestrial Assets</dt>
+                <dd>
+                  {def.terrestrialSummary.totalEntities === 0
+                    ? 'None deployed'
+                    : `${def.terrestrialSummary.totalEntities} total (${def.terrestrialSummary.groundUnits} gnd · ${def.terrestrialSummary.surfaceVessels} nav · ${def.terrestrialSummary.submarines} sub · ${def.terrestrialSummary.atmosphericCraft} air · ${def.terrestrialSummary.facilities} fac)`}
+                </dd>
+              </div>
+            )}
           </dl>
         </div>
 
@@ -858,31 +546,40 @@ export default function ContextualWorkspaces({
     )
   }
 
-  // 2. Celestial Body Workspace (Legacy authored OR Seeded generated/authored)
-  if (target.kind === 'body') {
+  // 2. Celestial Body Workspace (Legacy authored OR Seeded generated/authored; also handles deep-linked terrestrial units/installations)
+  const terrestrialBodyTarget =
+    target.kind === 'body'
+      ? { systemId: target.systemId, bodyId: target.bodyId, sectorHint: target.sectorHint, entityId: undefined as string | undefined }
+      : target.kind === 'surface-vehicle'
+        ? { systemId: target.systemId, bodyId: target.bodyId, sectorHint: target.sectorHint, entityId: target.vehicleId }
+        : target.kind === 'installation' && family === 'seeded' && target.bodyId
+          ? { systemId: target.systemId, bodyId: target.bodyId, sectorHint: target.sectorHint, entityId: target.installationId }
+          : null
+
+  if (terrestrialBodyTarget) {
     if (family === 'legacy') {
       return (
         <div className="shell-page">
           {headerBar(
-            activeSystem?.objects.find((o) => o.localId === target.bodyId)?.name ?? target.bodyId,
+            activeSystem?.objects.find((o) => o.localId === terrestrialBodyTarget.bodyId)?.name ?? terrestrialBodyTarget.bodyId,
             'Celestial Body Workspace',
           )}
           <Suspense fallback={<div className="shell-card">Loading planetary workspace…</div>}>
-            <LegacyPlanetWorkspace bodyId={target.bodyId} />
+            <LegacyPlanetWorkspace bodyId={terrestrialBodyTarget.bodyId} />
           </Suspense>
         </div>
       )
     }
 
-    const sys = systems.find((s) => s.systemId === target.systemId) ?? {
-      systemId: target.systemId,
-      displayName: seededDefinition?.displayName ?? target.systemId,
-      sectorHint: target.sectorHint ?? { x: 0, y: 0, z: 0 },
+    const sys = systems.find((s) => s.systemId === terrestrialBodyTarget.systemId) ?? {
+      systemId: terrestrialBodyTarget.systemId,
+      displayName: seededDefinition?.displayName ?? terrestrialBodyTarget.systemId,
+      sectorHint: terrestrialBodyTarget.sectorHint ?? { x: 0, y: 0, z: 0 },
     }
-    const scopedBody = seededDefinition?.bodies.find((b) => b.localId === target.bodyId)
+    const scopedBody = seededDefinition?.bodies.find((b) => b.localId === terrestrialBodyTarget.bodyId)
     return (
       <div className="shell-page">
-        {headerBar(scopedBody?.name ?? target.bodyId, 'Celestial Body Workspace')}
+        {headerBar(scopedBody?.name ?? terrestrialBodyTarget.bodyId, 'Celestial Body Workspace')}
         {scopedBody ? (
           <>
             {scopedBody.kind.toLowerCase() !== 'star' && (
@@ -891,9 +588,11 @@ export default function ContextualWorkspaces({
                 body={scopedBody}
                 instanceId={seededInstanceId}
                 revision={seededRevision}
+                atTicks={seededAtTicks}
                 running={seededRunning}
                 mode={observerMode}
                 observerId={observerId}
+                initialSelectedEntityId={terrestrialBodyTarget.entityId}
                 onRevisionBump={onSeededRevisionBump}
               />
             )}
@@ -935,7 +634,7 @@ export default function ContextualWorkspaces({
         ) : (
           <div className="shell-card">
             <p className="muted" style={{ margin: 0 }}>
-              Loading celestial body definition for {target.bodyId}…
+              Loading celestial body definition for {terrestrialBodyTarget.bodyId}…
             </p>
           </div>
         )}

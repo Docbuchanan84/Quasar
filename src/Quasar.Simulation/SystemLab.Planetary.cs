@@ -13,6 +13,7 @@ public enum PlanetaryEntityKind
     Submarine,
     SurfaceFacility,
     SubterraneanFacility,
+    AtmosphericCraft,
 }
 
 public sealed record PlanetaryDimensions(double LengthMetres, double WidthMetres, double HeightMetres);

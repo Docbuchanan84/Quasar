@@ -31,7 +31,20 @@ import {
   type CampaignFamily,
   type GlobalObjectRef,
 } from '../map-multiscale/types.ts'
+import type { BodyTerrestrialSummary, SystemTerrestrialSummary } from '../planets/planetary.ts'
 import type { ScopedSystemDefinitionWithFrame } from './shellApi.ts'
+
+function formatTerrestrialBreakdown(summary: BodyTerrestrialSummary | SystemTerrestrialSummary): string {
+  if (summary.totalEntities === 0) return 'None'
+  const parts: string[] = []
+  if (summary.groundUnits > 0) parts.push(`${summary.groundUnits} ground`)
+  if (summary.surfaceVessels > 0) parts.push(`${summary.surfaceVessels} naval`)
+  if (summary.submarines > 0) parts.push(`${summary.submarines} sub`)
+  if (summary.atmosphericCraft > 0) parts.push(`${summary.atmosphericCraft} air`)
+  if (summary.facilities > 0) parts.push(`${summary.facilities} facility`)
+  if (summary.activeOrders > 0) parts.push(`${summary.activeOrders} active`)
+  return parts.join(' · ')
+}
 
 export type LegacyControlsBundle = {
   readonly snapshot: Snapshot
@@ -63,6 +76,7 @@ export type UniversalInspectorProps = {
   readonly systems: readonly MapStarSystemItem[]
   readonly activeSystem: MapSystemData | null
   readonly seededDefinition: ScopedSystemDefinitionWithFrame | null
+  readonly terrestrialSummary?: SystemTerrestrialSummary | null
   readonly legacy?: LegacyControlsBundle
   readonly showAtmospheres?: boolean
   readonly onToggleAtmospheres?: () => void
@@ -79,6 +93,7 @@ export default function UniversalInspector({
   systems,
   activeSystem,
   seededDefinition,
+  terrestrialSummary,
   legacy,
   showAtmospheres = true,
   onToggleAtmospheres,
@@ -173,6 +188,21 @@ export default function UniversalInspector({
               <dd>{sys.wetWorldCount}</dd>
             </div>
           )}
+          {(() => {
+            const sysTerr =
+              terrestrialSummary?.systemId === selectedRef.systemId
+                ? terrestrialSummary
+                : def?.terrestrialSummary ?? null
+            const knowledge = (sys?.knowledgeLevel ?? def?.knowledgeLevel ?? '').toLowerCase()
+            const isUnsurveyed = !sysTerr && knowledge !== 'surveyed' && knowledge !== 'visited'
+            if (!sysTerr && !isUnsurveyed) return null
+            return (
+              <div>
+                <dt>Terrestrial Forces</dt>
+                <dd>{sysTerr ? formatTerrestrialBreakdown(sysTerr) : 'Unsurveyed'}</dd>
+              </div>
+            )
+          })()}
         </dl>
       </div>
     )
@@ -499,6 +529,34 @@ export default function UniversalInspector({
                   <dd>{rotationLabel}</dd>
                 </div>
               )}
+              {scopedBodyDef.kind.toLowerCase() !== 'star' && (() => {
+                const liveBodyTerr =
+                  terrestrialSummary?.systemId === activeSystem?.systemId
+                    ? terrestrialSummary?.byBody.find((b) => b.bodyId === scopedBodyDef.localId) ?? null
+                    : null
+                const bodyTerr = liveBodyTerr ?? scopedBodyDef.terrestrialSummary ?? null
+                return (
+                  <div>
+                    <dt>Terrestrial Assets</dt>
+                    <dd>
+                      {scopedBodyDef.isSurveyed || bodyTerr
+                        ? formatTerrestrialBreakdown(
+                            bodyTerr ?? {
+                              bodyId: scopedBodyDef.localId,
+                              groundUnits: 0,
+                              surfaceVessels: 0,
+                              submarines: 0,
+                              atmosphericCraft: 0,
+                              facilities: 0,
+                              activeOrders: 0,
+                              totalEntities: 0,
+                            },
+                          )
+                        : 'Unsurveyed'}
+                    </dd>
+                  </div>
+                )
+              })()}
             </dl>
           )}
 

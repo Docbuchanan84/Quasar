@@ -352,7 +352,262 @@ public sealed class SeededCampaign
         }
     }
 
-    public CampaignAdvance AdvanceTo(long deadline) => simulation.AdvanceTo(deadline);
+    public CampaignAdvance AdvanceTo(long deadline) => AdvanceTo(deadline, surveyPacks: null);
+
+    public CampaignAdvance AdvanceTo(long deadline, PlanetarySurveyPacks? surveyPacks)
+    {
+        if (deadline < simulation.AtTicks)
+            throw new ArgumentOutOfRangeException(nameof(deadline), "Campaign clock cannot move backward.");
+
+        // Fast path: zero moving terrestrial entities -> zero overhead on spacecraft/galaxy advances.
+        if (!HasMovingPlanetaryEntities())
+            return simulation.AdvanceTo(deadline);
+
+        var allEvents = ImmutableArray.CreateBuilder<CampaignEvent>();
+        var totalProbes = 0;
+        var totalCommits = 0;
+        var worldCache = new Dictionary<string, PlanetaryGeography.PlanetaryWorld>(StringComparer.Ordinal);
+        var guard = 0;
+
+        while (simulation.AtTicks < deadline && guard++ < 512)
+        {
+            var nextTerrestrial = EarliestPlanetaryEventTick(deadline);
+            var stepTarget = nextTerrestrial is { } nt ? Math.Min(deadline, nt) : deadline;
+
+            var sub = simulation.AdvanceTo(stepTarget);
+            totalProbes += sub.ContextProbes;
+            totalCommits += sub.ContextCommits;
+            allEvents.AddRange(sub.Events);
+
+            var terrestrialInterrupted = AdvancePlanetaryEntitiesTo(sub.AtTicks, surveyPacks, worldCache, allEvents);
+
+            if (sub.Interrupted || terrestrialInterrupted)
+                return new(sub.AtTicks, true, allEvents.ToImmutable(), totalProbes, totalCommits);
+
+            if (sub.AtTicks >= deadline)
+                break;
+        }
+
+        return new(simulation.AtTicks, false, allEvents.ToImmutable(), totalProbes, totalCommits);
+    }
+
+    private bool HasMovingPlanetaryEntities()
+    {
+        lock (gate)
+        {
+            foreach (var entity in planetaryEntities.Values)
+            {
+                if (PlanetaryOperationsEngine.IsActiveMoving(entity))
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private long? EarliestPlanetaryEventTick(long deadline)
+    {
+        long? earliest = null;
+        lock (gate)
+        {
+            foreach (var entity in planetaryEntities.Values)
+            {
+                var next = PlanetaryOperationsEngine.NextEventTick(entity);
+                if (next is { } tick && tick <= deadline)
+                    earliest = earliest is { } cur ? Math.Min(cur, tick) : tick;
+            }
+        }
+        return earliest;
+    }
+
+    private bool AdvancePlanetaryEntitiesTo(
+        long targetTicks,
+        PlanetarySurveyPacks? surveyPacks,
+        Dictionary<string, PlanetaryGeography.PlanetaryWorld> worldCache,
+        ImmutableArray<CampaignEvent>.Builder emitted)
+    {
+        List<ScopedPlanetaryEntityRecord> moving;
+        lock (gate)
+        {
+            moving = new List<ScopedPlanetaryEntityRecord>();
+            foreach (var entity in planetaryEntities.Values)
+            {
+                if (PlanetaryOperationsEngine.IsActiveMoving(entity))
+                    moving.Add(entity);
+            }
+        }
+        if (moving.Count == 0) return false;
+
+        // Deterministic entity order across bodies so simultaneous events commit identically on every run.
+        moving.Sort((a, b) =>
+        {
+            var cmp = string.CompareOrdinal(a.SystemId, b.SystemId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.BodyId, b.BodyId);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.Id, b.Id);
+        });
+
+        var pendingEvents = new List<TerrestrialEventSpec>();
+        var updatedList = new List<(ScopedPlanetaryEntityRecord Record, PlanetarySpatialRegion? Region)>(moving.Count);
+
+        foreach (var entity in moving)
+        {
+            var bodyKey = BodyScopeKey(entity.SystemId, entity.BodyId);
+            if (!worldCache.TryGetValue(bodyKey, out var world))
+            {
+                var summary = ResolveSummary(SystemId.Parse(entity.SystemId));
+                world = InspectBodyGeography(summary, entity.BodyId, surveyPacks);
+                worldCache[bodyKey] = world;
+            }
+
+            var updated = PlanetaryOperationsEngine.AdvanceEntityToTick(entity, world, targetTicks, pendingEvents);
+            PlanetarySpatialRegion? region = null;
+            if (world.Shape is { } shape && shape.SupportsGeodeticCoordinates())
+            {
+                var sampled = PlanetaryOperationsEngine.SampleEntity(updated, world, targetTicks);
+                region = sampled.SpatialRegion;
+            }
+            updatedList.Add((updated, region));
+        }
+
+        // Commit updated records and sync per-body PlanetarySpatialTree slots cleanly.
+        var slotUpdates = new List<(BodySpatialSlot Slot, PlanetarySpatialEntry Entry)>();
+        lock (gate)
+        {
+            foreach (var (updated, region) in updatedList)
+            {
+                if (!planetaryEntities.ContainsKey(updated.Id)) continue;
+                planetaryEntities[updated.Id] = updated;
+                IndexBodyEntityLocked(updated);
+                var bodyKey = BodyScopeKey(updated.SystemId, updated.BodyId);
+                if (region is not null && planetarySpatialIndexes.TryGetValue(bodyKey, out var slot))
+                    slotUpdates.Add((slot, new(updated.Id, updated.Kind, region)));
+            }
+        }
+        foreach (var (slot, entry) in slotUpdates)
+            slot.Upsert(entry);
+
+        // Emit events in canonical chronological + deterministic entity order.
+        pendingEvents.Sort((a, b) =>
+        {
+            var cmp = a.AtTicks.CompareTo(b.AtTicks);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.SystemId, b.SystemId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.EntityId, b.EntityId);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.Kind, b.Kind);
+        });
+
+        var interrupted = false;
+        foreach (var spec in pendingEvents)
+        {
+            var ev = simulation.AppendExternalEvent(spec.SystemId, spec.EntityId, spec.AtTicks, spec.Kind);
+            emitted.Add(ev);
+            if (spec.ShouldInterrupt && simulation.Interruption == CampaignInterruption.PauseOnArrival)
+                interrupted = true;
+        }
+        return interrupted;
+    }
+
+    public string? TryGetPlanetaryEntityLabel(string entityId)
+    {
+        lock (gate)
+            return planetaryEntities.TryGetValue(entityId, out var rec) ? rec.Label : null;
+    }
+
+    public BodyTerrestrialSummary GetBodyTerrestrialSummary(SystemId systemId, string bodyId)
+    {
+        var key = BodyScopeKey(systemId.Value, bodyId);
+        lock (gate)
+        {
+            if (!planetaryEntitiesByBody.TryGetValue(key, out var map) || map.Count == 0)
+                return BodyTerrestrialSummary.Empty(bodyId);
+            return SummarizeBodyLocked(bodyId, map.Values);
+        }
+    }
+
+    public SystemTerrestrialSummary GetSystemTerrestrialSummary(SystemId systemId, Func<string, bool>? isBodyVisible = null)
+    {
+        var sysPrefix = systemId.Value;
+        var byBody = ImmutableArray.CreateBuilder<BodyTerrestrialSummary>();
+        var entries = ImmutableArray.CreateBuilder<TerrestrialTreeEntry>();
+        int ground = 0, ships = 0, subs = 0, air = 0, fac = 0, active = 0, total = 0;
+
+        lock (gate)
+        {
+            var matchingBodies = new SortedDictionary<string, List<ScopedPlanetaryEntityRecord>>(StringComparer.Ordinal);
+            foreach (var entity in planetaryEntities.Values)
+            {
+                if (!string.Equals(entity.SystemId, sysPrefix, StringComparison.Ordinal)) continue;
+                if (isBodyVisible is not null && !isBodyVisible(entity.BodyId)) continue;
+                if (!matchingBodies.TryGetValue(entity.BodyId, out var list))
+                    matchingBodies[entity.BodyId] = list = new List<ScopedPlanetaryEntityRecord>();
+                list.Add(entity);
+            }
+
+            foreach (var (bodyId, list) in matchingBodies)
+            {
+                var summary = SummarizeBodyLocked(bodyId, list);
+                byBody.Add(summary);
+                ground += summary.GroundUnits;
+                ships += summary.SurfaceVessels;
+                subs += summary.Submarines;
+                air += summary.AtmosphericCraft;
+                fac += summary.Facilities;
+                active += summary.ActiveOrders;
+                total += summary.TotalEntities;
+
+                foreach (var rec in list.OrderBy(e => e.PlacedAtTicks).ThenBy(e => e.Id, StringComparer.Ordinal))
+                {
+                    entries.Add(new(
+                        rec.Id,
+                        rec.SystemId,
+                        rec.BodyId,
+                        PlanetaryEntityArchetypes.KeyOf(rec.Kind),
+                        rec.EffectiveMobility.Domain.ToString(),
+                        rec.Label,
+                        rec.EffectiveQuantity,
+                        rec.OperationalState.ToString(),
+                        rec.EffectiveOwnerId,
+                        rec.ParentOrganizationId));
+                }
+            }
+        }
+
+        return new(sysPrefix, ground, ships, subs, air, fac, active, total, byBody.ToImmutable(), entries.ToImmutable());
+    }
+
+    private static BodyTerrestrialSummary SummarizeBodyLocked(string bodyId, IEnumerable<ScopedPlanetaryEntityRecord> items)
+    {
+        int ground = 0, ships = 0, subs = 0, air = 0, fac = 0, active = 0, total = 0;
+        foreach (var rec in items)
+        {
+            total++;
+            if (PlanetaryOperationsEngine.IsActiveMoving(rec)) active++;
+            switch (rec.Kind)
+            {
+                case PlanetaryEntityKind.TankCompany:
+                case PlanetaryEntityKind.GroundVehicle:
+                    ground++;
+                    break;
+                case PlanetaryEntityKind.NavalShip:
+                    ships++;
+                    break;
+                case PlanetaryEntityKind.Submarine:
+                    subs++;
+                    break;
+                case PlanetaryEntityKind.AtmosphericCraft:
+                case PlanetaryEntityKind.AtmosphericVehicle:
+                    air++;
+                    break;
+                default:
+                    fac++;
+                    break;
+            }
+        }
+        return new(bodyId, ground, ships, subs, air, fac, active, total);
+    }
 
     public CivilizationKnowledgeState GetKnowledge(string observerId)
     {
@@ -425,27 +680,58 @@ public sealed class SeededCampaign
         GeodeticPosition location,
         double headingRadians,
         double? depthMetres = null,
-        string? label = null)
+        string? label = null,
+        int? quantity = null,
+        double? altitudeKm = null,
+        PlanetaryMobilityProfile? mobilityProfile = null,
+        string? ownerId = null,
+        string? parentOrganizationId = null,
+        PlanetaryNotificationPreferences? notifications = null)
     {
-        var evaluation = ValidatePlanetaryPlacement(systemId, bodyId, world, kind, location, headingRadians, depthMetres);
+        mobilityProfile?.Validate();
+        var evaluation = ValidatePlanetaryPlacement(systemId, bodyId, world, kind, location, headingRadians, depthMetres,
+            excludeEntityId: null, mobilityProfile, altitudeKm);
         if (!evaluation.IsValid || evaluation.SpatialRegion is null)
             throw new ArgumentException(evaluation.Reason);
 
         var archetype = PlanetaryEntityArchetypes.Get(kind);
+        var effectiveMobility = mobilityProfile ?? archetype.Mobility;
         var datumId = world.Shape?.DatumId ?? $"{bodyId}-datum";
         var id = $"surface-{Guid.NewGuid():N}";
+        var nowTicks = simulation.AtTicks;
+        var isFixedWing = effectiveMobility.Domain == PlanetaryPlacementDomain.Atmospheric && !effectiveMobility.CanHover;
+        var initialState = !effectiveMobility.IsMobile
+            ? PlanetaryOperationalState.Stationary
+            : isFixedWing
+                ? PlanetaryOperationalState.Loitering
+                : PlanetaryOperationalState.Holding;
+        var initialSpeed = isFixedWing ? effectiveMobility.CruiseSpeedMps * 0.85 : 0.0;
+
         var record = new ScopedPlanetaryEntityRecord(
-            id,
-            systemId.Value,
-            bodyId,
-            datumId,
-            kind,
-            string.IsNullOrWhiteSpace(label) ? archetype.Label : label.Trim(),
-            archetype.DefaultDimensions,
-            evaluation.ResolvedLocation,
-            headingRadians,
-            evaluation.DepthMetres,
-            simulation.AtTicks);
+            Id: id,
+            SystemId: systemId.Value,
+            BodyId: bodyId,
+            DatumId: datumId,
+            Kind: kind,
+            Label: string.IsNullOrWhiteSpace(label) ? archetype.Label : label.Trim(),
+            Dimensions: archetype.DefaultDimensions,
+            Location: evaluation.ResolvedLocation,
+            HeadingRadians: PlanetaryGeodesics.NormalizeHeading(headingRadians),
+            DepthMetres: evaluation.DepthMetres,
+            PlacedAtTicks: nowTicks,
+            OwnerId: string.IsNullOrWhiteSpace(ownerId) ? "civ-sol" : ownerId.Trim(),
+            ParentOrganizationId: string.IsNullOrWhiteSpace(parentOrganizationId) ? null : parentOrganizationId.Trim(),
+            Quantity: quantity is > 0 ? quantity.Value : archetype.DefaultQuantity,
+            MobilityProfile: mobilityProfile,
+            CurrentSpeedMps: initialSpeed,
+            OrderedSpeedMps: initialSpeed,
+            OrderedHeadingRadians: PlanetaryGeodesics.NormalizeHeading(headingRadians),
+            TargetDepthMetres: archetype.AllowDepthControl ? evaluation.DepthMetres : null,
+            TargetAltitudeKm: effectiveMobility.Domain == PlanetaryPlacementDomain.Atmospheric ? evaluation.ResolvedLocation.HeightKm : null,
+            OperationalState: initialState,
+            StatusReason: isFixedWing ? $"Airborne loiter at {evaluation.ResolvedLocation.HeightKm:0.2} km." : evaluation.Reason,
+            Notifications: notifications ?? PlanetaryNotificationPreferences.Default,
+            LastUpdatedTicks: nowTicks);
 
         var bodyKey = BodyScopeKey(systemId.Value, bodyId);
         BodySpatialSlot? slot;
@@ -459,6 +745,139 @@ public sealed class SeededCampaign
         return record;
     }
 
+    public ScopedPlanetaryEntityRecord ConfigurePlanetaryEntity(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        string? label = null,
+        int? quantity = null,
+        PlanetaryMobilityProfile? mobilityProfile = null,
+        string? parentOrganizationId = null,
+        PlanetaryNotificationPreferences? notifications = null)
+    {
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+        mobilityProfile?.Validate();
+
+        var nextMobility = mobilityProfile ?? existing.MobilityProfile;
+        if (mobilityProfile is not null)
+        {
+            var eval = PlanetaryEnvironmentalMobility.EvaluateAt(world, mobilityProfile, existing.Dimensions,
+                existing.Location, existing.DepthMetres,
+                mobilityProfile.Domain == PlanetaryPlacementDomain.Atmospheric ? existing.Location.HeightKm : null);
+            if (!eval.IsTraversable)
+                throw new ArgumentException($"Updated mobility profile is invalid at current location: {eval.Reason}");
+        }
+
+        var updated = existing with
+        {
+            Label = !string.IsNullOrWhiteSpace(label) ? label.Trim() : existing.Label,
+            Quantity = quantity is > 0 ? quantity.Value : existing.Quantity,
+            MobilityProfile = nextMobility,
+            ParentOrganizationId = parentOrganizationId is not null
+                ? (string.IsNullOrWhiteSpace(parentOrganizationId) ? null : parentOrganizationId.Trim())
+                : existing.ParentOrganizationId,
+            Notifications = notifications ?? existing.Notifications,
+        };
+        CommitPlanetaryEntityUpdate(updated, world);
+        return updated;
+    }
+
+    public PlanetaryRoutePlan PreviewPlanetaryRoute(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        IReadOnlyList<PlanetaryWaypoint> waypoints,
+        PlanetaryRouteMode mode,
+        double? orderedSpeedMps = null,
+        double? targetDepthMetres = null,
+        double? targetAltitudeKm = null,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+        var live = PlanetaryOperationsEngine.SampleEntity(existing, world, simulation.AtTicks);
+        var normalized = orderedSpeedMps is { } s && s > 0
+            ? waypoints.Select(w => w.SpeedMps is null ? w with { SpeedMps = s } : w).ToArray()
+            : waypoints;
+        return PlanetaryRouting.PlanRoute(
+            world,
+            existing.EffectiveMobility,
+            existing.Dimensions,
+            live.Location,
+            normalized,
+            mode,
+            targetDepthMetres ?? live.DepthMetres,
+            targetAltitudeKm ?? live.AltitudeKm,
+            cancellationToken: cancellationToken);
+    }
+
+    public ScopedPlanetaryEntityRecord IssuePlanetaryDirectOrder(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        double headingDegrees,
+        double orderedSpeedMps,
+        double? targetDepthMetres = null,
+        double? targetAltitudeKm = null)
+    {
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+        var updated = PlanetaryOperationsEngine.IssueDirectOrder(existing, world, simulation.AtTicks,
+            headingDegrees, orderedSpeedMps, targetDepthMetres, targetAltitudeKm);
+        CommitPlanetaryEntityUpdate(updated, world);
+        return updated;
+    }
+
+    public (ScopedPlanetaryEntityRecord Updated, PlanetaryRoutePlan Plan) IssuePlanetaryRouteOrder(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        IReadOnlyList<PlanetaryWaypoint> waypoints,
+        PlanetaryRouteMode mode,
+        double? orderedSpeedMps = null,
+        double? targetDepthMetres = null,
+        double? targetAltitudeKm = null,
+        CancellationToken cancellationToken = default)
+    {
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+        var (updated, plan) = PlanetaryOperationsEngine.IssueRouteOrder(existing, world, simulation.AtTicks,
+            waypoints, mode, orderedSpeedMps, targetDepthMetres, targetAltitudeKm, cancellationToken);
+        CommitPlanetaryEntityUpdate(updated, world);
+        return (updated, plan);
+    }
+
+    public ScopedPlanetaryEntityRecord UpdatePlanetaryEntityControls(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        double? orderedSpeedMps = null,
+        double? headingDegrees = null,
+        double? targetDepthMetres = null,
+        double? targetAltitudeKm = null)
+    {
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+        var updated = PlanetaryOperationsEngine.UpdateActiveControls(existing, world, simulation.AtTicks,
+            orderedSpeedMps, headingDegrees, targetDepthMetres, targetAltitudeKm);
+        CommitPlanetaryEntityUpdate(updated, world);
+        return updated;
+    }
+
+    public ScopedPlanetaryEntityRecord StopPlanetaryEntity(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        string action = "stop")
+    {
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+        var updated = PlanetaryOperationsEngine.IssueStopHoldLoiterCancel(existing, world, simulation.AtTicks, action);
+        CommitPlanetaryEntityUpdate(updated, world);
+        return updated;
+    }
+
     public ScopedPlanetaryEntityRecord RepositionPlanetaryEntity(
         SystemId systemId,
         string bodyId,
@@ -466,38 +885,69 @@ public sealed class SeededCampaign
         PlanetaryGeography.PlanetaryWorld world,
         GeodeticPosition location,
         double headingRadians,
-        double? depthMetres = null)
+        double? depthMetres = null,
+        double? altitudeKm = null)
     {
-        ScopedPlanetaryEntityRecord existing;
-        lock (gate)
-        {
-            if (!planetaryEntities.TryGetValue(entityId, out existing!)
-                || !string.Equals(existing.SystemId, systemId.Value, StringComparison.Ordinal)
-                || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
-                throw new KeyNotFoundException("Placed planetary entity was not found on this body.");
-        }
-
+        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
         var evaluation = ValidatePlanetaryPlacement(systemId, bodyId, world, existing.Kind, location, headingRadians,
-            depthMetres ?? existing.DepthMetres, excludeEntityId: entityId);
+            depthMetres ?? existing.DepthMetres, excludeEntityId: entityId, existing.MobilityProfile, altitudeKm);
         if (!evaluation.IsValid || evaluation.SpatialRegion is null)
             throw new ArgumentException(evaluation.Reason);
 
+        var profile = existing.EffectiveMobility;
+        var isFixedWing = profile.Domain == PlanetaryPlacementDomain.Atmospheric && !profile.CanHover;
         var updated = existing with
         {
             Location = evaluation.ResolvedLocation,
-            HeadingRadians = headingRadians,
+            HeadingRadians = PlanetaryGeodesics.NormalizeHeading(headingRadians),
             DepthMetres = evaluation.DepthMetres,
+            CurrentSpeedMps = isFixedWing ? profile.CruiseSpeedMps * 0.85 : 0,
+            OrderedSpeedMps = isFixedWing ? profile.CruiseSpeedMps * 0.85 : 0,
+            OrderedHeadingRadians = PlanetaryGeodesics.NormalizeHeading(headingRadians),
+            TargetDepthMetres = existing.Kind == PlanetaryEntityKind.Submarine ? evaluation.DepthMetres : existing.TargetDepthMetres,
+            TargetAltitudeKm = profile.Domain == PlanetaryPlacementDomain.Atmospheric ? evaluation.ResolvedLocation.HeightKm : existing.TargetAltitudeKm,
+            OperationalState = !profile.IsMobile ? PlanetaryOperationalState.Stationary : isFixedWing ? PlanetaryOperationalState.Loitering : PlanetaryOperationalState.Holding,
+            StatusReason = "Developer repositioned.",
+            ActiveRoute = null,
+            DirectOrder = null,
+            VerticalTransition = null,
+            LastUpdatedTicks = simulation.AtTicks,
         };
-        var bodyKey = BodyScopeKey(systemId.Value, bodyId);
+        CommitPlanetaryEntityUpdate(updated, world, evaluation.SpatialRegion);
+        return updated;
+    }
+
+    private ScopedPlanetaryEntityRecord RequirePlanetaryEntity(SystemId systemId, string bodyId, string entityId)
+    {
+        lock (gate)
+        {
+            if (!planetaryEntities.TryGetValue(entityId, out var existing)
+                || !string.Equals(existing.SystemId, systemId.Value, StringComparison.Ordinal)
+                || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
+                throw new KeyNotFoundException("Placed planetary entity was not found on this body.");
+            return existing;
+        }
+    }
+
+    private void CommitPlanetaryEntityUpdate(
+        ScopedPlanetaryEntityRecord updated,
+        PlanetaryGeography.PlanetaryWorld world,
+        PlanetarySpatialRegion? precomputedRegion = null)
+    {
+        var region = precomputedRegion ?? (world.Shape is { } shape && shape.SupportsGeodeticCoordinates()
+            ? PlanetaryOperationsEngine.SampleEntity(updated, world, simulation.AtTicks).SpatialRegion
+            : null);
+
+        var bodyKey = BodyScopeKey(updated.SystemId, updated.BodyId);
         BodySpatialSlot? slot;
         lock (gate)
         {
-            planetaryEntities[entityId] = updated;
+            planetaryEntities[updated.Id] = updated;
             IndexBodyEntityLocked(updated);
             planetarySpatialIndexes.TryGetValue(bodyKey, out slot);
         }
-        slot?.Upsert(new(entityId, updated.Kind, evaluation.SpatialRegion));
-        return updated;
+        if (region is not null)
+            slot?.Upsert(new(updated.Id, updated.Kind, region));
     }
 
     public bool RemovePlanetaryEntity(SystemId systemId, string bodyId, string entityId)
@@ -536,15 +986,17 @@ public sealed class SeededCampaign
         GeodeticPosition location,
         double headingRadians,
         double? depthMetres = null,
-        string? excludeEntityId = null)
+        string? excludeEntityId = null,
+        PlanetaryMobilityProfile? profileOverride = null,
+        double? altitudeKm = null)
     {
         var slot = TryGetOrBuildSpatialSlot(systemId, bodyId, world.Shape);
         if (slot is null)
             return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres,
-                spatialIndex: null, excludeEntityId);
+                spatialIndex: null, excludeEntityId, profileOverride, altitudeKm);
 
         return slot.Read(tree => PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres,
-            tree, excludeEntityId));
+            tree, excludeEntityId, profileOverride, altitudeKm));
     }
 
     /// <summary>

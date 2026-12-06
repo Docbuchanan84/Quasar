@@ -31,6 +31,13 @@ import {
   buildSubsurfaceChartLayout,
   inspectSubsurfaceAtDepth,
 } from '../src/planets/subsurfaceChartModel.ts'
+import {
+  destinationCoordinate,
+  formatEntityTag,
+  operationalStateLabel,
+  sampleGreatCircleArc,
+  splitAntimeridianPolyline,
+} from '../src/planets/terrestrialMapGeometry.ts'
 
 test('planetary reference map wraps the seam and keeps the poles canonical', () => {
   assert.equal(wrapLongitude(180), -180)
@@ -552,4 +559,45 @@ test('vector terrain extraction produces sub-cell coastlines, multi-order rivers
   assert.ok(vectors.majorContours.length > 0, 'Expected major 500 m / 1000 m contour segments')
   assert.ok(vectors.minorContours.length > 0, 'Expected minor 100 m contour segments')
   assert.ok(vectors.labels.length >= 1, 'Expected at least one screen-space contour label anchor')
+})
+
+test('terrestrial route geometry handles antimeridian crossings, geodesics, and CMO unit tags', () => {
+  const arc = sampleGreatCircleArc(
+    { latitudeDegrees: 20, longitudeDegrees: 176 },
+    { latitudeDegrees: 20, longitudeDegrees: -176 },
+    2,
+  )
+  assert.ok(arc.length >= 4)
+  const chunks = splitAntimeridianPolyline(arc)
+  assert.equal(chunks.length, 2, 'Expected antimeridian crossing to split into 2 continuous map chunks')
+  for (const chunk of chunks) {
+    for (let i = 1; i < chunk.length; i++) {
+      assert.ok(Math.abs(chunk[i].longitudeDegrees - chunk[i - 1].longitudeDegrees) <= 180)
+    }
+  }
+
+  const dest = destinationCoordinate({ latitudeDegrees: 0, longitudeDegrees: 0 }, 90, 637.1, 6371)
+  assert.ok(Math.abs(dest.latitudeDegrees) < 1e-6)
+  assert.ok(Math.abs(dest.longitudeDegrees - (0.1 * 180) / Math.PI) < 0.01)
+
+  const airTag = formatEntityTag({
+    id: 'air-1',
+    kind: 'atmosphericCraft',
+    label: 'Viper-1',
+    latitudeDegrees: 0,
+    longitudeDegrees: 0,
+    heightKm: 6.5,
+    headingDegrees: 90,
+    dimensions: { lengthMetres: 18, widthMetres: 14, heightMetres: 5 },
+    speedKmPerSecond: 0.21,
+    bodyFixedState: { positionKm: { x: 6371, y: 0, z: 0 }, velocityKmPerSecond: { x: 0, y: 0, z: 0 } },
+    currentSpeedMps: 210,
+    operationalState: 'Loitering',
+    movement: null,
+  })
+  assert.ok(airTag.includes('Viper-1'))
+  assert.ok(airTag.includes('6.5km'))
+  assert.ok(airTag.includes('LOITER'))
+  assert.equal(operationalStateLabel('FollowingRoute'), 'On Route')
+  assert.equal(operationalStateLabel('EnvironmentalLimit'), 'Env. Limit')
 })

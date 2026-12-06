@@ -10,7 +10,8 @@ import {
   unprojectCoordinate,
   wrapLongitude,
 } from './planetProjection'
-import { fixtureKinds, type FixtureKind, type PlanetaryEntity, type PlanetMapProps } from './planetary'
+import { fixtureKinds, type Coordinate, type FixtureKind, type PlanetaryEntity, type PlanetaryRoutePlan, type PlanetaryWaypoint, type PlanetMapProps } from './planetary'
+import { destinationCoordinate, formatEntityTag, sampleGreatCircleArc, splitAntimeridianPolyline } from './terrestrialMapGeometry'
 import { tileBounds, type TerrainVisual } from './terrainTiles'
 
 const markerColor = (kind: FixtureKind) => fixtureKinds.find((fixture) => fixture.kind === kind)?.color ?? 0xffffff
@@ -62,8 +63,23 @@ function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: n
   const { kind } = entity
   const color = markerColor(kind)
   const has3dOverlap = (entity.overlapping3dEntityIds?.length ?? 0) > 0
+  const isBlocked = entity.operationalState === 'Blocked' || entity.operationalState === 'EnvironmentalLimit'
   if (has3dOverlap) graphics.circle(x, y, 11).stroke({ color: 0xff9b54, width: 1.4, alpha: 0.9 })
-  if (selected) graphics.circle(x, y, 13.5).stroke({ color: 0xf8ffff, width: 1.6 })
+  if (isBlocked) graphics.circle(x, y, 12.5).stroke({ color: 0xff6b6b, width: 1.6, alpha: 0.95 })
+  if (selected) graphics.circle(x, y, 14.5).stroke({ color: 0xf8ffff, width: 1.8 })
+
+  const headingRad = ((entity.headingDegrees ?? 0) * Math.PI) / 180
+  const sinH = Math.sin(headingRad)
+  const cosH = Math.cos(headingRad)
+  const isMobile = kind === 'tankCompany' || kind === 'navalShip' || kind === 'submarine' || kind === 'atmosphericCraft' || kind === 'groundVehicle' || kind === 'atmosphericVehicle'
+  const speed = entity.currentSpeedMps ?? 0
+  if (isMobile && (selected || speed > 0.25 || entity.operationalState === 'MovingDirect' || entity.operationalState === 'FollowingRoute')) {
+    const vecLen = speed > 0.25 ? Math.min(28, 13 + Math.log1p(speed) * 3.2) : 13
+    graphics
+      .moveTo(x, y)
+      .lineTo(x + sinH * vecLen, y - cosH * vecLen)
+      .stroke({ color: selected ? 0xf8ffff : color, width: selected ? 1.8 : 1.3, alpha: 0.92 })
+  }
 
   if (kind === 'surfaceFacility' || kind === 'installation') {
     graphics.rect(x - 5.5, y - 5.5, 11, 11).fill(color).stroke({ color: 0x08131c, width: 1.5 })
@@ -71,12 +87,21 @@ function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: n
     graphics.rect(x - 6, y - 6, 12, 12).stroke({ color, width: 1.6 })
     graphics.rect(x - 3.5, y - 3.5, 7, 7).fill(color).stroke({ color: 0x08131c, width: 1.2 })
   } else if (kind === 'tankCompany') {
-    graphics.poly([x, y - 7.5, x + 7.5, y, x, y + 7.5, x - 7.5, y]).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+    // CMO armored NATO-inspired diamond/box emblem
+    graphics.rect(x - 7, y - 5, 14, 10).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+    graphics.ellipse(x, y, 4.2, 2.5).stroke({ color: 0x08131c, width: 1.3 })
   } else if (kind === 'navalShip') {
-    graphics.poly([x, y - 8, x + 6, y + 6, x, y + 3, x - 6, y + 6]).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+    const rot = (dx: number, dy: number): [number, number] => [x + dx * cosH - dy * sinH, y + dx * sinH + dy * cosH]
+    const pts = [rot(0, -8.5), rot(5.5, 5.5), rot(0, 3), rot(-5.5, 5.5)].flat()
+    graphics.poly(pts).fill(color).stroke({ color: 0x08131c, width: 1.5 })
   } else if (kind === 'submarine') {
-    graphics.roundRect(x - 7, y - 4, 14, 8, 4).fill(color).stroke({ color: 0x08131c, width: 1.5 })
-    graphics.circle(x, y, 2).fill(0x08131c)
+    graphics.roundRect(x - 7.5, y - 4, 15, 8, 4).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+    graphics.moveTo(x - 4, y + 6.5).lineTo(x + 4, y + 6.5).stroke({ color: 0x79c7f2, width: 1.4 })
+    graphics.circle(x, y, 1.8).fill(0x08131c)
+  } else if (kind === 'atmosphericCraft' || kind === 'atmosphericVehicle') {
+    const rot = (dx: number, dy: number): [number, number] => [x + dx * cosH - dy * sinH, y + dx * sinH + dy * cosH]
+    const pts = [rot(0, -9), rot(7.5, 5.5), rot(0, 2), rot(-7.5, 5.5)].flat()
+    graphics.poly(pts).fill(color).stroke({ color: 0x08131c, width: 1.5 })
   } else if (kind === 'groundVehicle') {
     graphics.circle(x, y, 6).fill(color).stroke({ color: 0x08131c, width: 1.5 })
   } else {
@@ -84,7 +109,155 @@ function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: n
   }
 }
 
-const MAX_CONTOUR_LABELS = 20
+function drawArc2d(
+  graphics: Graphics,
+  from: Coordinate,
+  to: Coordinate,
+  cx: number,
+  y: number,
+  size: number,
+  color: number,
+  width: number,
+  alpha: number,
+  dashed = false,
+) {
+  const arc = sampleGreatCircleArc(from, to, 3.5)
+  const chunks = splitAntimeridianPolyline(arc)
+  for (const chunk of chunks) {
+    if (chunk.length < 2) continue
+    if (!dashed) {
+      const p0 = projectCoordinate(chunk[0])
+      graphics.moveTo(cx + p0.x * size, y + p0.y * size)
+      for (let i = 1; i < chunk.length; i++) {
+        const p = projectCoordinate(chunk[i])
+        graphics.lineTo(cx + p.x * size, y + p.y * size)
+      }
+    } else {
+      for (let i = 0; i < chunk.length - 1; i++) {
+        const a = projectCoordinate(chunk[i])
+        const b = projectCoordinate(chunk[i + 1])
+        const ax = cx + a.x * size
+        const ay = y + a.y * size
+        const bx = cx + b.x * size
+        const by = y + b.y * size
+        const dist = Math.hypot(bx - ax, by - ay)
+        if (dist < 1) continue
+        const dashLen = 7
+        const gapLen = 5
+        const step = dashLen + gapLen
+        for (let d = 0; d < dist; d += step) {
+          const t0 = d / dist
+          const t1 = Math.min(1, (d + dashLen) / dist)
+          graphics.moveTo(ax + (bx - ax) * t0, ay + (by - ay) * t0)
+          graphics.lineTo(ax + (bx - ax) * t1, ay + (by - ay) * t1)
+        }
+      }
+    }
+  }
+  graphics.stroke({ color, width, alpha, cap: 'round', join: 'round' })
+}
+
+function drawWaypointMarker2d(
+  graphics: Graphics,
+  coord: Coordinate,
+  cx: number,
+  y: number,
+  size: number,
+  isUser: boolean,
+  color: number,
+) {
+  const pt = projectCoordinate(coord)
+  const wx = cx + pt.x * size
+  const wy = y + pt.y * size
+  if (isUser) {
+    graphics.poly([wx, wy - 4.8, wx + 4.8, wy, wx, wy + 4.8, wx - 4.8, wy])
+      .fill({ color: 0x0a141d, alpha: 0.9 })
+      .stroke({ color, width: 1.6, alpha: 0.96 })
+  } else {
+    graphics.circle(wx, wy, 2.3).fill({ color, alpha: 0.9 })
+  }
+}
+
+function drawEntityOrders2d(
+  graphics: Graphics,
+  entity: PlanetaryEntity,
+  selected: boolean,
+  cx: number,
+  y: number,
+  size: number,
+  equatorialRadiusKm: number,
+) {
+  const color = selected ? 0x87f0ff : markerColor(entity.kind)
+  const alpha = selected ? 0.92 : 0.48
+  const lineWidth = selected ? 2.1 : 1.25
+
+  if (entity.activeRoute && entity.activeRoute.waypoints.length > 0) {
+    const startIdx = Math.max(0, entity.activeRoute.nextWaypointIndex)
+    let prev: Coordinate = entity
+    for (let i = startIdx; i < entity.activeRoute.waypoints.length; i++) {
+      const wp = entity.activeRoute.waypoints[i]
+      drawArc2d(graphics, prev, wp, cx, y, size, color, lineWidth, alpha, false)
+      if (selected) {
+        drawWaypointMarker2d(graphics, wp, cx, y, size, wp.isUserWaypoint, wp.isUserWaypoint ? 0x87f0ff : 0xf2d179)
+      }
+      prev = wp
+    }
+  } else if (entity.directOrder) {
+    const headingDeg = (entity.directOrder.orderedHeadingRadians * 180) / Math.PI
+    const obs = entity.directOrder.obstacleLocation
+    const endCoord: Coordinate = obs
+      ? { latitudeDegrees: (obs.latitudeRadians * 180) / Math.PI, longitudeDegrees: (obs.longitudeRadians * 180) / Math.PI }
+      : destinationCoordinate(entity, headingDeg, Math.max(20, Math.min(1200, (entity.directOrder.effectiveSpeedMps * 3600) / 1000)), equatorialRadiusKm)
+    drawArc2d(graphics, entity, endCoord, cx, y, size, color, lineWidth, alpha, true)
+    if (obs) {
+      const pt = projectCoordinate(endCoord)
+      const ox = cx + pt.x * size
+      const oy = y + pt.y * size
+      graphics.moveTo(ox - 5, oy - 5).lineTo(ox + 5, oy + 5).moveTo(ox + 5, oy - 5).lineTo(ox - 5, oy + 5)
+        .stroke({ color: 0xff8552, width: 2 })
+    }
+  }
+}
+
+function drawDraftPreview2d(
+  graphics: Graphics,
+  origin: Coordinate,
+  draftWaypoints: readonly PlanetaryWaypoint[] | undefined,
+  draftPreview: PlanetaryRoutePlan | null | undefined,
+  cx: number,
+  y: number,
+  size: number,
+) {
+  const waypoints = draftPreview && draftPreview.waypoints.length > 0 ? draftPreview.waypoints : draftWaypoints
+  if (!waypoints || waypoints.length === 0) return
+
+  let prev: Coordinate = origin
+  for (let i = 0; i < waypoints.length; i++) {
+    const wp = waypoints[i]
+    const seg = draftPreview?.segments[i]
+    const valid = seg ? seg.isValid : (draftPreview ? draftPreview.isValid : true)
+    const segColor = valid ? (wp.isUserWaypoint ? 0x7ef2c8 : 0xf4cf76) : 0xff6b6b
+    drawArc2d(graphics, prev, wp, cx, y, size, segColor, valid ? 2.2 : 2.5, 0.96, true)
+    drawWaypointMarker2d(graphics, wp, cx, y, size, wp.isUserWaypoint, segColor)
+    prev = wp
+  }
+
+  if (draftPreview && !draftPreview.isValid
+    && draftPreview.blockingLatitudeDegrees != null && draftPreview.blockingLongitudeDegrees != null) {
+    const pt = projectCoordinate({
+      latitudeDegrees: draftPreview.blockingLatitudeDegrees,
+      longitudeDegrees: draftPreview.blockingLongitudeDegrees,
+    })
+    const bx = cx + pt.x * size
+    const by = y + pt.y * size
+    graphics.circle(bx, by, 7).stroke({ color: 0xff5a5a, width: 1.8 })
+    graphics.moveTo(bx - 5, by - 5).lineTo(bx + 5, by + 5).moveTo(bx + 5, by - 5).lineTo(bx - 5, by + 5)
+      .stroke({ color: 0xff5a5a, width: 2 })
+  }
+}
+
+const MAX_CONTOUR_LABELS = 18
+const MAX_TOTAL_LABELS = 36
 
 function drawTileVectors(
   vg: Graphics,
@@ -296,7 +469,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const labelPool: HTMLSpanElement[] = []
       if (labelLayer.current) {
         labelLayer.current.textContent = ''
-        for (let i = 0; i < MAX_CONTOUR_LABELS; i++) {
+        for (let i = 0; i < MAX_TOTAL_LABELS; i++) {
           const span = document.createElement('span')
           span.className = 'map-contour-label'
           span.style.display = 'none'
@@ -444,7 +617,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         // Update pooled screen-space DOM contour labels with greedy de-overlap (zero layout thrash).
         let placed = 0
         const placedCoords: Array<{ x: number; y: number }> = []
-        for (let c = 0; c < labelCandidates.length && placed < labelPool.length; c++) {
+        for (let c = 0; c < labelCandidates.length && placed < MAX_CONTOUR_LABELS; c++) {
           const cand = labelCandidates[c]
           let overlaps = false
           for (let p = 0; p < placedCoords.length; p++) {
@@ -465,9 +638,17 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         for (let i = placed; i < labelPool.length; i++) {
           labelPool[i].style.display = 'none'
         }
-        // Render symbols after all neighbouring copies so seam markers remain selectable on both sides.
+        // Render committed routes, draft previews, and unit symbols after neighboring copies so seam markers remain selectable.
+        const { draftWaypoints, draftPreview } = current.current
+        const selectedEntity = entities.find((e) => e.id === selectedId)
         for (let copy = minCopy; copy <= maxCopy; copy++) {
           const cx = x + copy * size
+          for (const entity of entities) {
+            drawEntityOrders2d(graphics, entity, selectedId === entity.id, cx, y, size, current.current.datum.equatorialRadiusKm)
+          }
+          if (selectedEntity && (draftWaypoints?.length || draftPreview?.waypoints.length)) {
+            drawDraftPreview2d(graphics, selectedEntity, draftWaypoints, draftPreview, cx, y, size)
+          }
           for (const entity of entities) {
             const point = projectCoordinate(entity)
             const sx = cx + point.x * size
@@ -476,6 +657,17 @@ export default function PlanetMap2d(props: PlanetMapProps) {
             drawEntityFootprint(graphics, entity, sx, sy, size, current.current.datum.equatorialRadiusKm, selectedId === entity.id)
             drawMarker(graphics, entity, sx, sy, selectedId === entity.id)
             markers.push({ id: entity.id, x: sx, y: sy })
+            if ((selectedId === entity.id || entities.length <= 16) && placed < labelPool.length && sx >= 28 && sx <= width - 28 && sy >= 24 && sy <= height - 24) {
+              const tag = formatEntityTag(entity)
+              if (tag) {
+                const span = labelPool[placed]
+                span.textContent = tag
+                span.dataset.mode = selectedId === entity.id ? 'unit-selected' : 'unit'
+                span.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy - 16)}px, 0) translate(-50%, -100%)`
+                span.style.display = 'block'
+                placed++
+              }
+            }
           }
           if (target) {
             const point = projectCoordinate(target)
@@ -486,6 +678,9 @@ export default function PlanetMap2d(props: PlanetMapProps) {
                 .lineTo(sx, sy + 8).stroke({ color: 0xf0f6fa, width: 2 })
             }
           }
+        }
+        for (let i = placed; i < labelPool.length; i++) {
+          labelPool[i].style.display = 'none'
         }
         app.render()
       }

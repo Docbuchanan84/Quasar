@@ -135,7 +135,8 @@ public sealed record ScopedBodyDefinitionView(
     double? ObliquityDegrees = null,
     bool? TidallyLocked = null,
     double? RotationPeriodHours = null,
-    string? AtmosphereCompositionSummary = null);
+    string? AtmosphereCompositionSummary = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BodyTerrestrialSummary? TerrestrialSummary = null);
 
 public sealed record ScopedBeltView(
     string Id,
@@ -168,7 +169,8 @@ public sealed record ScopedSystemDefinitionView(
     string? PrimaryBodyId,
     ImmutableArray<ScopedBodyDefinitionView> Bodies,
     ImmutableArray<ScopedBeltView> Belts,
-    ScopedSystemFrameView? Frame = null);
+    ScopedSystemFrameView? Frame = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SystemTerrestrialSummary? TerrestrialSummary = null);
 
 public sealed record ScopedBodyStateView(
     string LocalId,
@@ -635,11 +637,12 @@ public sealed partial class UniverseSession
                     || knowledge.SystemLevel(evSysId) < SystemKnowledgeLevel.Visited)
                     continue;
             }
-            var shipName = TryParseSystemId(ev.Id.SystemId, out var sysIdForName)
-                ? current.Simulation.SpacecraftDisplayName(sysIdForName, ev.Id.SpacecraftId)
-                : ev.Id.SpacecraftId;
+            var entityName = current.TryGetPlanetaryEntityLabel(ev.Id.SpacecraftId)
+                ?? (TryParseSystemId(ev.Id.SystemId, out var sysIdForName)
+                    ? current.Simulation.SpacecraftDisplayName(sysIdForName, ev.Id.SpacecraftId)
+                    : ev.Id.SpacecraftId);
             filtered.Add(new(ev.Sequence, ev.AtTicks, ev.Id.SystemId, ev.Id.SpacecraftId, ev.Kind,
-                SystemFlightOperations.FormatEventMessage(shipName, ev.Kind)));
+                SystemFlightOperations.FormatEventMessage(entityName, ev.Kind)));
         }
 
         return new(
@@ -770,6 +773,7 @@ public sealed partial class UniverseSession
             var envRef = body.Physical?.Environment;
             var surfacePressurePa = desc?.SurfacePressurePa ?? envRef?.ReferencePressurePa?.Observation?.Value;
             var atmoSummary = bodySurveyed ? FormatAtmosphereComposition(envRef?.AtmosphereComposition?.Observation?.Value) : null;
+            var bodySummary = bodySurveyed ? current.GetBodyTerrestrialSummary(summary.Id, body.Id) : null;
             bodies.Add(new(
                 body.Id,
                 $"{summary.Id.Value}/{body.Id}",
@@ -796,8 +800,17 @@ public sealed partial class UniverseSession
                 bodySurveyed ? desc?.ObliquityDegrees : null,
                 bodySurveyed ? desc?.TidallyLocked : null,
                 bodySurveyed ? desc?.RotationPeriodHours : null,
-                atmoSummary));
+                atmoSummary,
+                bodySummary));
         }
+
+        var canSeeSystemTerrestrial = observer.Mode == UniverseViewMode.Omniscient || level >= SystemKnowledgeLevel.Visited;
+        SystemTerrestrialSummary? systemTerrestrial = canSeeSystemTerrestrial
+            ? current.GetSystemTerrestrialSummary(summary.Id, bodyId =>
+                observer.Mode == UniverseViewMode.Omniscient
+                || level == SystemKnowledgeLevel.Surveyed
+                || knowledge.IsBodySurveyed(new(summary.Id, bodyId)))
+            : null;
 
         var belts = observer.Mode == UniverseViewMode.Civilization && level == SystemKnowledgeLevel.Detected
             ? ImmutableArray<ScopedBeltView>.Empty
@@ -833,7 +846,8 @@ public sealed partial class UniverseSession
             def.PrimaryBodyId,
             bodies.ToImmutable(),
             belts,
-            frameView);
+            frameView,
+            systemTerrestrial);
     }
 
     /// <summary>Read-only dynamic scoped snapshot at the authoritative campaign tick. Never activates contexts.</summary>
@@ -982,7 +996,7 @@ public sealed partial class UniverseSession
                 throw new InvalidOperationException("Stop time processing before manually advancing the clock.");
             var current = RequireCampaignLocked();
             var target = checked(current.AtTicks + deltaSeconds * TimeSpan.TicksPerSecond);
-            var advance = current.AdvanceTo(target);
+            var advance = current.AdvanceTo(target, surveyPacks);
             AdvanceRevisionLocked();
             dirty = true;
             return (BuildStatusLocked(), advance);

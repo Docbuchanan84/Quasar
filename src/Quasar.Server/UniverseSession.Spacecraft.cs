@@ -105,17 +105,21 @@ public sealed partial class UniverseSession
                         destinationNames[(sysId.Value, shipId)] = bodyName;
                 }
 
-                var advance = campaign.AdvanceTo(deadline);
+                var advance = campaign.AdvanceTo(deadline, surveyPacks);
                 if (advance.Events.Length > 0)
                 {
                     foreach (var ev in advance.Events)
                     {
-                        var shipName = TryParseSystemId(ev.Id.SystemId, out var evSys)
-                            ? campaign.Simulation.SpacecraftDisplayName(evSys, ev.Id.SpacecraftId)
-                            : ev.Id.SpacecraftId;
+                        var entityName = campaign.TryGetPlanetaryEntityLabel(ev.Id.SpacecraftId)
+                            ?? (TryParseSystemId(ev.Id.SystemId, out var evSys)
+                                ? campaign.Simulation.SpacecraftDisplayName(evSys, ev.Id.SpacecraftId)
+                                : ev.Id.SpacecraftId);
                         var view = new ScopedCampaignEventView(ev.Sequence, ev.AtTicks, ev.Id.SystemId, ev.Id.SpacecraftId,
-                            ev.Kind, SystemFlightOperations.FormatEventMessage(shipName, ev.Kind));
-                        if (SystemFlightOperations.ArrivalLabelOf(ev.Kind) is not null)
+                            ev.Kind, SystemFlightOperations.FormatEventMessage(entityName, ev.Kind));
+                        var isTerrestrialInterrupt = ev.Kind is PlanetaryOperationsEngine.EventArrival
+                            or PlanetaryOperationsEngine.EventObstruction
+                            or PlanetaryOperationsEngine.EventEnvironmentalLimit;
+                        if (SystemFlightOperations.ArrivalLabelOf(ev.Kind) is not null || (advance.Interrupted && isTerrestrialInterrupt))
                         {
                             interrupt = view;
                         }

@@ -232,6 +232,24 @@ public sealed class MultiSystemCampaign
         lock (gate) return [.. events];
     }
 
+    internal CampaignEvent AppendExternalEvent(string systemId, string objectId, long atTicks, string kind)
+    {
+        lock (gate)
+        {
+            if (atTicks < 0 || atTicks > elapsedTicks)
+                throw new ArgumentOutOfRangeException(nameof(atTicks), "External event tick must not exceed the campaign clock.");
+            var ordinal = 0;
+            for (var i = events.Count - 1; i >= 0 && events[i].AtTicks == atTicks; i--)
+            {
+                if (events[i].Id.SystemId == systemId && events[i].Id.SpacecraftId == objectId)
+                    ordinal = Math.Max(ordinal, events[i].Id.Ordinal + 1);
+            }
+            var ev = new CampaignEvent(++lastEventSequence, atTicks, new(systemId, objectId, ordinal), null, kind);
+            events.Add(ev);
+            return ev;
+        }
+    }
+
     private static SystemDefinition RestoreDefinition(CampaignContextState state, MovementExecution movement)
     {
         try
