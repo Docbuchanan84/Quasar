@@ -55,11 +55,13 @@ import {
 import { buildRouteUrl, parseRouteUrl } from '../src/shell/routing.ts'
 import {
   buildPlanetArtSpec,
+  computeDisplayPlanetSpinRadians,
   computePlanetSpinRadians,
   computeStarLightScenePosition,
   computeStarScreenAngle2d,
   describePlanetAtmosphere,
   fbm3d,
+  formatRotationPeriod,
   planetArtCacheKey,
   starLightTintRgb,
 } from '../src/planets/planetArtModel.ts'
@@ -737,6 +739,65 @@ test('procedural planet art derives deterministic Sol presets and data-driven ge
   assert.ok(Math.abs(s6h - s0 - Math.PI / 2) < 1e-9)
   const s100y = computePlanetSpinRadians(String(36500n * 24n * 36_000_000_000n), 24, 0)
   assert.ok(Math.abs(s100y - s0) < 1e-9)
+
+  // Display spin matches authoritative spin for normal intervals, avoids strobe aliasing on multi-day warp,
+  // and lands seamlessly on exact authoritative longitude at fraction=1 (for both prograde and retrograde bodies).
+  const ticks5d = String(5n * 24n * 36_000_000_000n)
+  const ticks6h = String(6n * 36_000_000_000n)
+  const normalDisp = computeDisplayPlanetSpinRadians(ticks6h, 24, 17, {
+    blending: true,
+    fromTicks: '0',
+    toTicks: ticks6h,
+    deltaTicks: 6 * 36_000_000_000,
+    fraction: 1,
+  })
+  assert.ok(Math.abs(normalDisp - computePlanetSpinRadians(ticks6h, 24, 17)) < 1e-9)
+
+  // Extreme warp: 5 days on a 24h prograde planet (5 full turns) sweeps 1 full turn cleanly and lands on exact target
+  const twoPi = Math.PI * 2
+  const warpStart = computeDisplayPlanetSpinRadians('0', 24, 17, {
+    blending: true,
+    fromTicks: '0',
+    toTicks: ticks5d,
+    deltaTicks: 5 * 24 * 36_000_000_000,
+    fraction: 0,
+  })
+  const warpMid = computeDisplayPlanetSpinRadians(String(60n * 36_000_000_000n), 24, 17, {
+    blending: true,
+    fromTicks: '0',
+    toTicks: ticks5d,
+    deltaTicks: 5 * 24 * 36_000_000_000,
+    fraction: 0.5,
+  })
+  const warpEnd = computeDisplayPlanetSpinRadians(ticks5d, 24, 17, {
+    blending: true,
+    fromTicks: '0',
+    toTicks: ticks5d,
+    deltaTicks: 5 * 24 * 36_000_000_000,
+    fraction: 1,
+  })
+  const exact5d = computePlanetSpinRadians(ticks5d, 24, 17)
+  assert.ok(warpMid > warpStart, 'Prograde warp display spin should advance positively')
+  assert.ok(Math.abs(((warpEnd - exact5d) % twoPi + twoPi) % twoPi) < 1e-9 || Math.abs((((warpEnd - exact5d) % twoPi + twoPi) % twoPi) - twoPi) < 1e-9)
+
+  // Retrograde warp (e.g. Uranus -17.24h over 5 days) sweeps negatively and lands on exact authoritative angle
+  const retroEnd = computeDisplayPlanetSpinRadians(ticks5d, -17.24, 99, {
+    blending: true,
+    fromTicks: '0',
+    toTicks: ticks5d,
+    deltaTicks: 5 * 24 * 36_000_000_000,
+    fraction: 1,
+  })
+  const retroStart = computePlanetSpinRadians('0', -17.24, 99)
+  const retroExact = computePlanetSpinRadians(ticks5d, -17.24, 99)
+  assert.ok(retroEnd < retroStart, 'Retrograde warp display spin should advance negatively')
+  const retroDiff = (((retroEnd - retroExact) % twoPi) + twoPi) % twoPi
+  assert.ok(retroDiff < 1e-9 || Math.abs(retroDiff - twoPi) < 1e-9)
+
+  // Inspector rotation period formatting
+  assert.equal(formatRotationPeriod(23.9345, false), '23.9 h')
+  assert.equal(formatRotationPeriod(-5832.5, false), '243.0 d (retrograde)')
+  assert.equal(formatRotationPeriod(655.7, true), 'Tidally locked')
 
   // Star spectral lighting tints shift warm for M-class and cool for O-class
   const mTint = starLightTintRgb('M4V')

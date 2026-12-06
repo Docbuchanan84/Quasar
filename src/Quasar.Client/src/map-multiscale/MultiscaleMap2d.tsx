@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Application, CanvasSource, Container, Graphics, GraphicsPath, Sprite, Text, Texture } from 'pixi.js'
-import { courseColor } from '../lab.ts'
+import { courseColor, type LabObject } from '../lab.ts'
 import { MapGesture, wheelPixels } from '../mapGestures.ts'
 import { MapMotion } from '../mapMotion.ts'
 import {
   PLANET_DISC_RADIUS_PX,
   getPlanetArt2dAlbedoCanvas,
+  getPlanetArt2dRingCanvas,
   getPlanetTerminatorCanvas,
   subscribePlanetArtTextures,
 } from '../planets/planetArtCanvas.ts'
 import {
   buildPlanetArtSpec,
-  computePlanetSpinRadians,
+  computeDisplayPlanetSpinRadians,
   computeStarScreenAngle2d,
   planetArtCacheKey,
   type PlanetArtInput,
@@ -112,6 +113,8 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         string,
         {
           container: Container
+          ringSprite: Sprite | null
+          ringTexture: Texture | null
           sprite: Sprite
           shadow: Sprite | null
           texture: Texture
@@ -120,7 +123,6 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
           rotationPeriodHours: number
           tidallyLocked: boolean
           seed: number
-          hasRings: boolean
         }
       >()
       let cachedBodySystemId: string | null = null
@@ -128,6 +130,8 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
       let terminatorAirlessTexture: Texture | null = null
       const orbitSampleCache = new Map<string, ReturnType<typeof sampleOrbitKm>>()
       const motion = new MapMotion()
+      let cachedObjectsRef: NonNullable<MapRendererProps['activeSystem']>['objects'] | null = null
+      let cachedShims: LabObject[] = []
       const gesture = new MapGesture()
       const pointers = gesture.pointers
       const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -152,6 +156,7 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
           bodySpriteLayer.removeChild(entry.container)
           entry.container.destroy({ children: true, texture: false })
           entry.texture.destroy(true)
+          entry.ringTexture?.destroy(true)
         }
         bodySpritePool.clear()
       }
@@ -169,10 +174,24 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
           bodySpriteLayer.removeChild(existing.container)
           existing.container.destroy({ children: true, texture: false })
           existing.texture.destroy(true)
+          existing.ringTexture?.destroy(true)
           bodySpritePool.delete(objectKey)
         }
         const spec = buildPlanetArtSpec(art)
         const container = new Container()
+
+        let ringSprite: Sprite | null = null
+        let ringTexture: Texture | null = null
+        if (spec.ring) {
+          const ringCanvas = getPlanetArt2dRingCanvas(spec.ring, spec.obliquityRad)
+          if (ringCanvas) {
+            ringTexture = new Texture({ source: new CanvasSource({ resource: ringCanvas }) })
+            ringSprite = new Sprite(ringTexture)
+            ringSprite.anchor.set(0.5)
+            container.addChild(ringSprite)
+          }
+        }
+
         const texture = new Texture({ source: new CanvasSource({ resource: canvas }) })
         const sprite = new Sprite(texture)
         sprite.anchor.set(0.5)
@@ -192,6 +211,8 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         bodySpriteLayer.addChild(container)
         const created = {
           container,
+          ringSprite,
+          ringTexture,
           sprite,
           shadow,
           texture,
@@ -200,7 +221,6 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
           rotationPeriodHours: spec.rotationPeriodHours,
           tidallyLocked: spec.tidallyLocked,
           seed: spec.seed,
-          hasRings: spec.ring !== null,
         }
         bodySpritePool.set(objectKey, created)
         return created
@@ -215,7 +235,7 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
 
       const canDraw = () => !document.hidden && visibleOnPage && !contextLost
       const canAnimate = () =>
-        canDraw() && !reducedMotion.matches && (motion.moving || animatedCourses.length > 0)
+        canDraw() && !reducedMotion.matches && (motion.moving || motion.timeAdvancing || animatedCourses.length > 0)
 
       function getLabel(key: string, color: string): Text {
         let label = labelPool.get(key)
@@ -271,8 +291,11 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
         if (width <= 0 || height <= 0) return
 
         if (activeSystem) {
-          const shims = activeSystem.objects.map(toLabObjectShim)
-          motion.sync(shims, activeSystem.elapsedTicks, activeSystem.advancing && canDraw() && !reducedMotion.matches, now)
+          if (activeSystem.objects !== cachedObjectsRef) {
+            cachedObjectsRef = activeSystem.objects
+            cachedShims = activeSystem.objects.map(toLabObjectShim)
+          }
+          motion.sync(cachedShims, activeSystem.elapsedTicks, activeSystem.advancing && canDraw() && !reducedMotion.matches, now)
         }
         if (!canDraw()) {
           syncAnimation()
@@ -381,9 +404,12 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
           const positionByLocalId = new Map<string, { x: number; y: number; z: number }>()
           const objByLocalId = new Map<string, (typeof activeSystem.objects)[number]>()
 
-          for (const obj of activeSystem.objects) {
+          const displayedTicks = motion.displayedTicks()
+          const timeBlend = motion.timeBlendState()
+          for (let i = 0; i < activeSystem.objects.length; i++) {
+            const obj = activeSystem.objects[i]
             objByLocalId.set(obj.localId, obj)
-            const pos = motion.position(toLabObjectShim(obj))
+            const pos = motion.position(cachedShims[i])
             positionByLocalId.set(obj.localId, pos)
           }
 
@@ -620,10 +646,10 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
                     const scale = visualDiscR / PLANET_DISC_RADIUS_PX
                     visual.container.position.set(pt.x, pt.y)
                     visual.container.scale.set(scale)
-                    if (obj.kind !== 'star' && !visual.hasRings) {
+                    if (obj.kind !== 'star') {
                       const spinRad = visual.tidallyLocked
                         ? (computeStarScreenAngle2d(pos, obj.parentId ? (positionByLocalId.get(obj.parentId) ?? starPosKm) : starPosKm) ?? 0)
-                        : -computePlanetSpinRadians(activeSystem.elapsedTicks, visual.rotationPeriodHours, visual.seed)
+                        : -computeDisplayPlanetSpinRadians(displayedTicks, visual.rotationPeriodHours, visual.seed, timeBlend)
                       visual.sprite.rotation = spinRad
                     } else {
                       visual.sprite.rotation = 0
