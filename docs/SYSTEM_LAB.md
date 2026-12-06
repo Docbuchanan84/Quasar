@@ -1,5 +1,7 @@
 # System Lab
 
+**Legacy compatibility guide:** The current default browser entry is the unified Main Menu at `/`, with Campaign Map, Details, Engineering, Events and Developer Tools. The seeded universe supports shared multi-system spacecraft operations and host clock modes since PR #112. This document describes the original single-system lab and its retained API, not current multiscale map controls. See [README](../README.md), [scoped universe API](SCOPED_UNIVERSE_API.md), and [unified interface contract](UNIFIED_GAME_INTERFACE_CONTRACT.md).
+
 The System Lab is Quasar's playable single-system sandbox. For
 operating instructions, see the [README](../README.md) and
 [course plotting guide](COURSE_PLOTTING.md).
