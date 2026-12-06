@@ -234,16 +234,12 @@ public sealed partial class LabSession
     private PlanetaryWorkspaceSnapshot ReadPlanetaryWorkspace(SystemLab lab, string bodyId, string? editedEntityId = null)
     {
         var samples = lab.PlanetaryEntitiesAt(bodyId, lab.ElapsedTicks);
-        var entries = samples.Where(s => s.SpatialRegion is not null)
-            .Select(s => new PlanetarySpatialEntry(s.Id, s.Kind, s.SpatialRegion!)).ToArray();
-        var radiusKm = lab.Geography.Resolve(bodyId).Shape is { } shape
-            ? Math.Sqrt(shape.EquatorialRadiusKm * shape.PolarRadiusKm)
-            : 6_371.0;
+        var spatialIndex = lab.GetPlanetarySpatialIndex(bodyId, lab.ElapsedTicks);
         var views = samples.Select(sample =>
         {
-            if (sample.SpatialRegion is null)
+            if (sample.SpatialRegion is null || spatialIndex is null)
                 return PlanetaryFixtureView.From(sample);
-            var (o2d, o3d) = PlanetarySpatialIndex.FindOverlaps(entries, radiusKm, sample.SpatialRegion, sample.Id);
+            var (o2d, o3d) = spatialIndex.FindOverlaps(sample.SpatialRegion, sample.Id);
             return PlanetaryFixtureView.From(sample, o2d, o3d);
         }).ToArray();
         return new(instanceId, revision, running, stopReason, durationSeconds, mode, realTime, interrupt, flightNotice, bodyId,

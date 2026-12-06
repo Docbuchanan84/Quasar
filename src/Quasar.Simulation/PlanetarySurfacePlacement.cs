@@ -370,6 +370,16 @@ public static class PlanetarySpatialIndex
         && b.BottomHeightKm <= a.TopHeightKm + 1e-9
         && Intersects2d(a, b, bodyRadiusKm);
 
+    /// <summary>True 3D Euclidean bounding-sphere intersection against a body-fixed point and radius in kilometres.</summary>
+    public static bool IntersectsSphericalVolumeKm(PlanetarySpatialRegion region, Position3 centerBodyFixedKm, double radiusKm)
+    {
+        var dx = region.BodyFixedCenterKm.X - centerBodyFixedKm.X;
+        var dy = region.BodyFixedCenterKm.Y - centerBodyFixedKm.Y;
+        var dz = region.BodyFixedCenterKm.Z - centerBodyFixedKm.Z;
+        var limit = Math.Max(0.0, radiusKm) + region.BoundingRadiusKm;
+        return dx * dx + dy * dy + dz * dz <= limit * limit + 1e-6;
+    }
+
     public static bool ContainsPoint(PlanetarySpatialRegion region, GeodeticPosition point, double bodyRadiusKm, bool checkVertical = false)
     {
         point = PlanetaryCoordinates.Normalize(point);
@@ -451,6 +461,66 @@ public static class PlanetarySpatialIndex
         return matches.ToImmutable();
     }
 
+    /// <summary>Detects all entities whose 2D oriented footprint intersects <paramref name="footprint"/>.</summary>
+    public static ImmutableArray<PlanetarySpatialEntry> QueryFootprint(
+        IEnumerable<PlanetarySpatialEntry> entities,
+        double bodyRadiusKm,
+        PlanetarySpatialRegion footprint,
+        string? excludeEntityId = null)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(footprint);
+        var matches = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>();
+        foreach (var item in entities)
+        {
+            if (excludeEntityId is not null && string.Equals(item.EntityId, excludeEntityId, StringComparison.Ordinal))
+                continue;
+            if (Intersects2d(footprint, item.Region, bodyRadiusKm))
+                matches.Add(item);
+        }
+        return matches.ToImmutable();
+    }
+
+    /// <summary>Detects all entities whose 3D region (2D OBB + vertical band) intersects <paramref name="volume"/>.</summary>
+    public static ImmutableArray<PlanetarySpatialEntry> QueryVolume(
+        IEnumerable<PlanetarySpatialEntry> entities,
+        double bodyRadiusKm,
+        PlanetarySpatialRegion volume,
+        string? excludeEntityId = null)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(volume);
+        var matches = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>();
+        foreach (var item in entities)
+        {
+            if (excludeEntityId is not null && string.Equals(item.EntityId, excludeEntityId, StringComparison.Ordinal))
+                continue;
+            if (Intersects3d(volume, item.Region, bodyRadiusKm))
+                matches.Add(item);
+        }
+        return matches.ToImmutable();
+    }
+
+    /// <summary>Detects all entities whose 3D body-fixed bounding sphere intersects a 3D Euclidean sphere.</summary>
+    public static ImmutableArray<PlanetarySpatialEntry> QuerySphericalVolumeKm(
+        IEnumerable<PlanetarySpatialEntry> entities,
+        BodyReferenceShape shape,
+        GeodeticPosition center,
+        double radiusKm)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(shape);
+        var centerEcef = PlanetaryCoordinates.ToBodyFixed(shape, PlanetaryCoordinates.Normalize(center));
+        var clampedRadiusKm = Math.Max(0.0, radiusKm);
+        var matches = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>();
+        foreach (var item in entities)
+        {
+            if (IntersectsSphericalVolumeKm(item.Region, centerEcef, clampedRadiusKm))
+                matches.Add(item);
+        }
+        return matches.ToImmutable();
+    }
+
     private static (double EastMetres, double NorthMetres) LocalOffsetMetres(
         PlanetarySpatialRegion origin, PlanetarySpatialRegion target, double bodyRadiusKm) =>
         LocalOffsetMetres(origin.CenterLatitudeDegrees, origin.CenterLongitudeDegrees,
@@ -488,7 +558,28 @@ public static class PlanetaryPlacementValidator
         double headingRadians,
         double? requestedDepthMetres,
         IEnumerable<PlanetarySpatialEntry>? existingEntities = null,
-        string? excludeEntityId = null)
+        string? excludeEntityId = null) =>
+        EvaluateCore(world, kind, location, headingRadians, requestedDepthMetres, existingEntities, spatialIndex: null, excludeEntityId);
+
+    public static PlanetaryPlacementEvaluation Evaluate(
+        PlanetaryGeography.PlanetaryWorld world,
+        PlanetaryEntityKind kind,
+        GeodeticPosition location,
+        double headingRadians,
+        double? requestedDepthMetres,
+        PlanetarySpatialTree? spatialIndex,
+        string? excludeEntityId = null) =>
+        EvaluateCore(world, kind, location, headingRadians, requestedDepthMetres, existingEntities: null, spatialIndex, excludeEntityId);
+
+    private static PlanetaryPlacementEvaluation EvaluateCore(
+        PlanetaryGeography.PlanetaryWorld world,
+        PlanetaryEntityKind kind,
+        GeodeticPosition location,
+        double headingRadians,
+        double? requestedDepthMetres,
+        IEnumerable<PlanetarySpatialEntry>? existingEntities,
+        PlanetarySpatialTree? spatialIndex,
+        string? excludeEntityId)
     {
         ArgumentNullException.ThrowIfNull(world);
         var archetype = PlanetaryEntityArchetypes.Get(kind);
@@ -618,9 +709,11 @@ public static class PlanetaryPlacementValidator
 
         var region = PlanetarySpatialIndex.RegionForEntity(shape, kind, resolvedLocation, headingRadians, archetype.DefaultDimensions, depthMetres);
         var bodyRadiusKm = Math.Sqrt(shape.EquatorialRadiusKm * shape.PolarRadiusKm);
-        var (overlaps2d, overlaps3d) = existingEntities is null
-            ? (ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)
-            : PlanetarySpatialIndex.FindOverlaps(existingEntities, bodyRadiusKm, region, excludeEntityId);
+        var (overlaps2d, overlaps3d) = spatialIndex is not null
+            ? spatialIndex.FindOverlaps(region, excludeEntityId)
+            : existingEntities is null
+                ? (ImmutableArray<string>.Empty, ImmutableArray<string>.Empty)
+                : PlanetarySpatialIndex.FindOverlaps(existingEntities, bodyRadiusKm, region, excludeEntityId);
 
         if (!overlaps3d.IsEmpty)
             okReason += $" Overlaps {overlaps3d.Length} entity 3D volume(s).";

@@ -1,5 +1,48 @@
 # Development log
 
+## 2026-12-06 — Hierarchical Planetary Spatial Indexing & Shared Cubed-Sphere Grid Topology
+
+- **Hierarchical planetary spatial index (`PlanetarySpatialHierarchy.cs`, `PlanetarySurfacePlacement.cs`):**
+  - Added `PlanetarySpatialTree`: a hybrid sparse 6-face cubed-sphere quadtree
+    with adaptive vertical binary splitting (local 3D across subterranean,
+    aquatic, surface, and atmospheric layers), multi-scale single-owner
+    placement (for 200 m tactical units through 800+ km weather/biome/excavation
+    regions), exact 64-byte cache-line nodes, and outward-rounded 32-byte
+    unit-sphere + altitude bounds (`SpatialBounds4f`) mathematically guaranteed
+    to have zero false negatives across poles, the ±180° antimeridian,
+    cube-face seams, and oblate ellipsoids.
+  - Added a small-N hybrid fast path (`DefaultLinearThreshold = 48`) that avoids
+    allocating any tree nodes on lightly populated worlds while still using
+    cached 32-byte bounds for fast filtering.
+  - Added full point, radius+vertical slab, 2D OBB footprint, 3D OBB volume,
+    3D body-fixed spherical volume (`QuerySphericalVolumeKm`), combined 2D/3D
+    overlap (`FindOverlaps`), and `PlanetaryBackbone` cell (`QueryBackboneCell`)
+    queries with both deterministically ordered `ImmutableArray` APIs and
+    zero-allocation `List<T>` buffer-filling overloads supporting lock-free
+    concurrent readers.
+- **Shared immutable grid topology (`PlanetaryBackbone.cs`):**
+  - Extracted `PlanetaryGridTopology` (keyed by `(BackboneTopologyKind, Resolution)`)
+    so unit-sphere cell directions and 4-neighbor adjacency arrays are shared
+    across all planets instead of duplicated per `PlanetaryBackbone`, cutting
+    per-planet retained backbone memory by 40% (`240.2 KiB -> 144.2 KiB` at
+    `6×32²`; `960.2 KiB -> 576.2 KiB` at `6×64²`).
+- **Session & simulation integration (`SeededCampaign.cs`, `SystemLab.Planetary.cs`, `UniverseSession.Planetary.cs`, `LabSession.Planetary.cs`):**
+  - Maintained sparse, lazily materialized per-body spatial indexes updated
+    incrementally on placement, relocation, removal, and moving-fixture clock
+    advancement (0 bytes for untouched bodies; full save compatibility preserved).
+  - Replaced $O(N^2)$ workspace overlap computation with $O(N \log N)$
+    hierarchical queries and added per-body `ReaderWriterLockSlim` protection
+    in `SeededCampaign` for concurrent readers.
+- **Validation, benchmarks & documentation (`PlanetarySpatialHierarchyTests.cs`, `Benchmark-PlanetarySpatialIndex.cs`, `docs/PLANETARY_SPATIAL_INDEXING.md`):**
+  - Measured 100 to 1,000,000 entities across Uniform, Clustered, Overlapping,
+    and MultiScale distributions: at 1,000,000 uniform entities (`130.23 MB`,
+    `344 ms` build), point queries drop from `13,278 µs -> 1.24 µs` (10,708×),
+    50 km radius from `13,782 µs -> 5.92 µs` (2,328×), overlaps from
+    `16,381 µs -> 0.69 µs` (23,741×), with 0 B/query allocations and
+    `2.53M queries/sec` across 12 logical cores.
+  - Verified full `scripts/Verify.ps1` suite and 0 accuracy mismatches against
+    brute-force reference queries.
+
 ## 2026-12-05 — Fixed-position multiscale map HUD, larger zoom buttons, and preset zoom dropdown
 
 - **Non-shifting bottom HUD (`multiscaleMap.css`, `UnifiedSpaceMap.tsx`):**

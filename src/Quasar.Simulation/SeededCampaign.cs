@@ -156,6 +156,8 @@ public sealed class SeededCampaign
     private const int MaxKnownSectorEntries = 16_384;
     private readonly Dictionary<string, CivilizationKnowledgeState> knowledge = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ScopedPlanetaryEntityRecord> planetaryEntities = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, ScopedPlanetaryEntityRecord>> planetaryEntitiesByBody = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BodySpatialSlot> planetarySpatialIndexes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LinkedListNode<(string Key, GeneratedSystemCatalogue Catalogue)>> catalogueEntries = new(StringComparer.Ordinal);
     private readonly LinkedList<(string Key, GeneratedSystemCatalogue Catalogue)> catalogueLru = new();
     private readonly int maxCachedCatalogues;
@@ -180,6 +182,8 @@ public sealed class SeededCampaign
         this.activeSectors = activeSectors;
         this.knowledge = knowledge;
         this.planetaryEntities = planetaryEntities;
+        foreach (var entity in planetaryEntities.Values)
+            IndexBodyEntityLocked(entity);
         this.maxCachedCatalogues = maxCachedCatalogues;
     }
 
@@ -402,11 +406,12 @@ public sealed class SeededCampaign
 
     public ImmutableArray<ScopedPlanetaryEntityRecord> GetPlanetaryEntities(SystemId systemId, string bodyId)
     {
+        var key = BodyScopeKey(systemId.Value, bodyId);
         lock (gate)
         {
-            return [.. planetaryEntities.Values
-                .Where(e => string.Equals(e.SystemId, systemId.Value, StringComparison.Ordinal)
-                    && string.Equals(e.BodyId, bodyId, StringComparison.Ordinal))
+            if (!planetaryEntitiesByBody.TryGetValue(key, out var bodyMap) || bodyMap.Count == 0)
+                return [];
+            return [.. bodyMap.Values
                 .OrderBy(e => e.PlacedAtTicks)
                 .ThenBy(e => e.Id, StringComparer.Ordinal)];
         }
@@ -442,8 +447,15 @@ public sealed class SeededCampaign
             evaluation.DepthMetres,
             simulation.AtTicks);
 
+        var bodyKey = BodyScopeKey(systemId.Value, bodyId);
+        BodySpatialSlot? slot;
         lock (gate)
+        {
             planetaryEntities[id] = record;
+            IndexBodyEntityLocked(record);
+            planetarySpatialIndexes.TryGetValue(bodyKey, out slot);
+        }
+        slot?.Upsert(new(id, kind, evaluation.SpatialRegion));
         return record;
     }
 
@@ -476,21 +488,44 @@ public sealed class SeededCampaign
             HeadingRadians = headingRadians,
             DepthMetres = evaluation.DepthMetres,
         };
+        var bodyKey = BodyScopeKey(systemId.Value, bodyId);
+        BodySpatialSlot? slot;
         lock (gate)
+        {
             planetaryEntities[entityId] = updated;
+            IndexBodyEntityLocked(updated);
+            planetarySpatialIndexes.TryGetValue(bodyKey, out slot);
+        }
+        slot?.Upsert(new(entityId, updated.Kind, evaluation.SpatialRegion));
         return updated;
     }
 
     public bool RemovePlanetaryEntity(SystemId systemId, string bodyId, string entityId)
     {
+        var bodyKey = BodyScopeKey(systemId.Value, bodyId);
+        BodySpatialSlot? slot;
+        var bodyEmptied = false;
         lock (gate)
         {
             if (!planetaryEntities.TryGetValue(entityId, out var existing)
                 || !string.Equals(existing.SystemId, systemId.Value, StringComparison.Ordinal)
                 || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
                 return false;
-            return planetaryEntities.Remove(entityId);
+            planetaryEntities.Remove(entityId);
+            if (planetaryEntitiesByBody.TryGetValue(bodyKey, out var bodyMap))
+            {
+                bodyMap.Remove(entityId);
+                if (bodyMap.Count == 0)
+                {
+                    planetaryEntitiesByBody.Remove(bodyKey);
+                    bodyEmptied = true;
+                }
+            }
+            if (planetarySpatialIndexes.TryGetValue(bodyKey, out slot) && bodyEmptied)
+                planetarySpatialIndexes.Remove(bodyKey);
         }
+        slot?.Remove(entityId);
+        return true;
     }
 
     public PlanetaryPlacementEvaluation ValidatePlanetaryPlacement(
@@ -503,25 +538,156 @@ public sealed class SeededCampaign
         double? depthMetres = null,
         string? excludeEntityId = null)
     {
-        var existingEntries = BuildSpatialEntries(systemId, bodyId, world.Shape);
-        return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres,
-            existingEntries, excludeEntityId);
+        var slot = TryGetOrBuildSpatialSlot(systemId, bodyId, world.Shape);
+        if (slot is null)
+            return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres,
+                spatialIndex: null, excludeEntityId);
+
+        return slot.Read(tree => PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres,
+            tree, excludeEntityId));
+    }
+
+    /// <summary>
+    /// Thread-safe hierarchical 2D/3D overlap query against the per-body spatial index.
+    /// Materializes the index lazily only when the body has placed entities.
+    /// </summary>
+    public (ImmutableArray<string> Overlaps2d, ImmutableArray<string> Overlaps3d) FindPlanetaryOverlaps(
+        SystemId systemId,
+        string bodyId,
+        BodyReferenceShape? shape,
+        PlanetarySpatialRegion candidate,
+        string? excludeEntityId = null)
+    {
+        ArgumentNullException.ThrowIfNull(candidate);
+        var slot = TryGetOrBuildSpatialSlot(systemId, bodyId, shape);
+        return slot is null ? ([], []) : slot.Read(tree => tree.FindOverlaps(candidate, excludeEntityId));
+    }
+
+    /// <summary>Thread-safe hierarchical point query against the per-body spatial index.</summary>
+    public ImmutableArray<PlanetarySpatialEntry> QueryPlanetaryPoint(
+        SystemId systemId,
+        string bodyId,
+        BodyReferenceShape? shape,
+        GeodeticPosition point,
+        bool checkVertical = false)
+    {
+        var slot = TryGetOrBuildSpatialSlot(systemId, bodyId, shape);
+        return slot is null ? [] : slot.Read(tree => tree.QueryPoint(point, checkVertical));
+    }
+
+    /// <summary>Thread-safe hierarchical radius query against the per-body spatial index.</summary>
+    public ImmutableArray<PlanetarySpatialEntry> QueryPlanetaryRadiusKm(
+        SystemId systemId,
+        string bodyId,
+        BodyReferenceShape? shape,
+        GeodeticPosition center,
+        double radiusKm,
+        double? minHeightKm = null,
+        double? maxHeightKm = null)
+    {
+        var slot = TryGetOrBuildSpatialSlot(systemId, bodyId, shape);
+        return slot is null ? [] : slot.Read(tree => tree.QueryRadiusKm(center, radiusKm, minHeightKm, maxHeightKm));
+    }
+
+    /// <summary>Returns structural telemetry for a body's spatial index if materialized, or <see langword="null"/> if unmaterialized.</summary>
+    public PlanetarySpatialIndexStats? GetPlanetarySpatialIndexStats(SystemId systemId, string bodyId)
+    {
+        var bodyKey = BodyScopeKey(systemId.Value, bodyId);
+        BodySpatialSlot? slot;
+        lock (gate)
+            planetarySpatialIndexes.TryGetValue(bodyKey, out slot);
+        return slot?.Read(static tree => tree.GetStats());
     }
 
     public ImmutableArray<PlanetarySpatialEntry> BuildSpatialEntries(SystemId systemId, string bodyId, BodyReferenceShape? shape)
     {
         if (shape is null || !shape.SupportsGeodeticCoordinates())
             return [];
+        var slot = TryGetOrBuildSpatialSlot(systemId, bodyId, shape);
+        if (slot is null)
+            return [];
         var list = GetPlanetaryEntities(systemId, bodyId);
-        var entries = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>(list.Length);
-        foreach (var item in list)
+        return slot.Read(tree =>
         {
-            var region = PlanetarySpatialIndex.RegionForEntity(shape, item.Kind, item.Location, item.HeadingRadians,
-                item.Dimensions, item.DepthMetres);
-            entries.Add(new(item.Id, item.Kind, region));
-        }
-        return entries.ToImmutable();
+            var entries = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>(list.Length);
+            foreach (var item in list)
+            {
+                if (tree.TryGet(item.Id, out var cached))
+                {
+                    entries.Add(cached);
+                }
+                else
+                {
+                    var region = PlanetarySpatialIndex.RegionForEntity(shape, item.Kind, item.Location, item.HeadingRadians,
+                        item.Dimensions, item.DepthMetres);
+                    entries.Add(new(item.Id, item.Kind, region));
+                }
+            }
+            return entries.ToImmutable();
+        });
     }
+
+    private BodySpatialSlot? TryGetOrBuildSpatialSlot(SystemId systemId, string bodyId, BodyReferenceShape? shape)
+    {
+        if (shape is null || !shape.SupportsGeodeticCoordinates())
+            return null;
+
+        var bodyKey = BodyScopeKey(systemId.Value, bodyId);
+        lock (gate)
+        {
+            if (!planetaryEntitiesByBody.TryGetValue(bodyKey, out var bodyMap) || bodyMap.Count == 0)
+                return null;
+            if (planetarySpatialIndexes.TryGetValue(bodyKey, out var existing))
+                return existing;
+
+            var tree = new PlanetarySpatialTree(shape, initialCapacity: bodyMap.Count);
+            foreach (var item in bodyMap.Values)
+            {
+                var region = PlanetarySpatialIndex.RegionForEntity(shape, item.Kind, item.Location, item.HeadingRadians,
+                    item.Dimensions, item.DepthMetres);
+                tree.Upsert(new(item.Id, item.Kind, region));
+            }
+            var slot = new BodySpatialSlot(tree);
+            planetarySpatialIndexes[bodyKey] = slot;
+            return slot;
+        }
+    }
+
+    private sealed class BodySpatialSlot(PlanetarySpatialTree tree)
+    {
+        private readonly ReaderWriterLockSlim rwLock = new(LockRecursionPolicy.NoRecursion);
+
+        public T Read<T>(Func<PlanetarySpatialTree, T> action)
+        {
+            rwLock.EnterReadLock();
+            try { return action(tree); }
+            finally { rwLock.ExitReadLock(); }
+        }
+
+        public void Upsert(PlanetarySpatialEntry entry)
+        {
+            rwLock.EnterWriteLock();
+            try { tree.Upsert(entry); }
+            finally { rwLock.ExitWriteLock(); }
+        }
+
+        public void Remove(string entityId)
+        {
+            rwLock.EnterWriteLock();
+            try { tree.Remove(entityId); }
+            finally { rwLock.ExitWriteLock(); }
+        }
+    }
+
+    private void IndexBodyEntityLocked(ScopedPlanetaryEntityRecord record)
+    {
+        var key = BodyScopeKey(record.SystemId, record.BodyId);
+        if (!planetaryEntitiesByBody.TryGetValue(key, out var bodyMap))
+            planetaryEntitiesByBody[key] = bodyMap = new(StringComparer.Ordinal);
+        bodyMap[record.Id] = record;
+    }
+
+    private static string BodyScopeKey(string systemId, string bodyId) => $"{systemId}\0{bodyId}";
 
     public SeededCampaignCheckpoint ExportCheckpoint()
     {

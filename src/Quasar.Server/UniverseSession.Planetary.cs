@@ -227,7 +227,6 @@ public sealed partial class UniverseSession
             && world.Describe().HasTerrain;
         var records = current.GetPlanetaryEntities(systemId, localBodyId);
         var spatialEntries = current.BuildSpatialEntries(systemId, localBodyId, shape);
-        var radiusKm = shape is not null ? Math.Sqrt(shape.EquatorialRadiusKm * shape.PolarRadiusKm) : 6_371.0;
 
         var views = ImmutableArray.CreateBuilder<ScopedPlanetaryEntityView>(records.Length);
         for (var i = 0; i < records.Length; i++)
@@ -238,7 +237,7 @@ public sealed partial class UniverseSession
                 : PlanetarySpatialIndex.RegionForEntity(
                     shape ?? new(6371, 6371, ReferenceSurfaceKind.SolidSurface),
                     rec.Kind, rec.Location, rec.HeadingRadians, rec.Dimensions, rec.DepthMetres);
-            var (overlaps2d, overlaps3d) = PlanetarySpatialIndex.FindOverlaps(spatialEntries, radiusKm, region, excludeEntityId: rec.Id);
+            var (overlaps2d, overlaps3d) = current.FindPlanetaryOverlaps(systemId, localBodyId, shape, region, excludeEntityId: rec.Id);
             views.Add(new(
                 rec.Id,
                 PlanetaryEntityArchetypes.KeyOf(rec.Kind),

@@ -15,12 +15,12 @@ footprints and submits placement commands.
 
 | Subsystem | Primary Files | Responsibility |
 | --- | --- | --- |
-| **Global Relief & Drainage Backbone** | `PlanetaryBackbone.cs` | Compact 28-byte `BackboneCell` cubed-sphere grid: elevation, sea level, acyclic Priority-Flood drainage (`DownstreamCell`, `FlowAccumulation`), river polylines, fluid flags, tectonic provinces. |
+| **Global Relief & Drainage Backbone** | `PlanetaryBackbone.cs` | Compact 28-byte `BackboneCell` cubed-sphere grid with globally shared immutable `PlanetaryGridTopology` (directions + 4-neighbor adjacency shared across all planets, cutting per-planet retained RAM by 40%): elevation, sea level, acyclic Priority-Flood drainage (`DownstreamCell`, `FlowAccumulation`), river polylines, fluid flags, tectonic provinces. |
 | **Hydrography & Surface Fluids** | `PlanetaryHydrology.cs`, `PlanetaryBackbone.cs` | `IPlanetaryHydrologyProvider`: coverage classes (`Dry`, `Ocean`, `InlandLiquid`, `River`, `GroundedIce`, `FloatingIce`) and surface fluid types (`Water`, `Brine`, `Methane`, `Ethane`). |
 | **Climate & Biomes** | `PlanetaryBiomes.cs` | `IPlanetaryBiomeProvider` / `PlanetaryBiomeClassifier`: deterministic biome IDs & categories (`Marine`, `Freshwater`, `ExoticLiquid`, `Cryospheric`, `Vegetated`, `Arid`, `Alpine`, `Volcanic`, `Barren`, `Atmospheric`) derived from climate, hydrology, and relief. |
 | **Geology & Resources** | `PlanetaryGeology.cs`, `PlanetaryBackbone.cs` | `IPlanetaryGeologyProvider`: strata, surface units, and province-coupled resource occurrences (`iron-oxide-ore`, `sulfide-ore`, `titanium-ilmenite`, `rare-earth-elements`, `hydrocarbons`, `water-ice`). |
 | **Local Point & Tile Service** | `PlanetaryLocalGeography.cs` | Byte-budgeted LRU tile & point query service producing `CanonicalGeographyTile` (heights, beds, liquid levels, hydro classes, geology, resources, rivers, biomes) and `CanonicalPointGeography`. |
-| **Placement Rules & 2D/3D Spatial Index** | `PlanetarySurfacePlacement.cs` | Data-driven `PlanetaryEntityArchetypes`, `PlanetaryPlacementValidator`, 2D/3D `PlanetarySpatialRegion`, and `PlanetarySpatialIndex` (OBB SAT 2D overlap, 3D vertical-band intersection, point/radius queries). |
+| **Placement Rules & Hierarchical 2D/3D Spatial Index** | `PlanetarySurfacePlacement.cs`, `PlanetarySpatialHierarchy.cs` | Data-driven `PlanetaryEntityArchetypes`, `PlanetaryPlacementValidator`, 2D/3D `PlanetarySpatialRegion`, exact geometric checks (`PlanetarySpatialIndex`), and the hybrid sparse cubed-sphere + adaptive vertical 3D index (`PlanetarySpatialTree`). See [hierarchical spatial indexing](PLANETARY_SPATIAL_INDEXING.md). |
 | **Campaign Persistence** | `SeededCampaign.cs`, `SystemLab.Planetary.cs` | Sparse `ScopedPlanetaryEntityRecord` list on `SeededCampaignCheckpoint` (0 bytes for untouched bodies; backward-compatible with older SQLite saves) and `PlanetaryEntityDefinition` in Legacy Sol. |
 
 ## 2. Planetary Placement MVP
@@ -40,7 +40,7 @@ Every placed entity publishes an authoritative `PlanetarySpatialRegion`:
 - **2D footprint:** oriented rectangle (`LengthMetres × WidthMetres`, `HeadingDegrees`, `FootprintRadiusMetres`, geodetic envelope) tested via exact local tangent-plane **Oriented Bounding Box Separating Axis Theorem** (`PlanetarySpatialIndex.Intersects2d`).
 - **3D volume:** combines 2D footprint with exact vertical slab `[BottomHeightKm, TopHeightKm]` (`PlanetarySpatialIndex.Intersects3d`) plus body-fixed ECEF center & bounding sphere (`BodyFixedCenterKm`, `BoundingRadiusKm`).
 - **Overlap policy (MVP):** overlapping placements are permitted and flagged distinctly as **2D plot overlap** vs **3D volume overlap** (for example, a `SubterraneanFacility` 80 m below a `SurfaceFacility` reports `2D overlap = true, 3D overlap = false`).
-- **Downstream hooks:** `PlanetarySpatialIndex.QueryPoint(...)`, `QueryRadiusKm(..., minHeightKm, maxHeightKm)`, and `FindOverlaps(...)` provide the read seam for future radar/sonar/seismic detection, orbital bombardment, supply corridors, and ground/naval combat.
+- **Downstream hooks:** `PlanetarySpatialTree` (hierarchical sparse cubed-sphere + adaptive vertical 3D index with small-N linear fast path) and `PlanetarySpatialIndex` (exact geometric verification) provide `QueryPoint(...)`, `QueryRadiusKm(..., minHeightKm, maxHeightKm)`, `QueryFootprint(...)`, `QueryVolume(...)`, `QuerySphericalVolumeKm(...)`, `QueryBackboneCell(...)`, and `FindOverlaps(...)` for future radar/sonar/seismic detection, orbital bombardment, terrain/biome modifications, supply corridors, and ground/naval combat. See [hierarchical spatial indexing](PLANETARY_SPATIAL_INDEXING.md).
 
 ## 3. Extension Hooks for Upcoming Surface & Hydrography Work
 

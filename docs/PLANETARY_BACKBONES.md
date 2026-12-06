@@ -7,16 +7,19 @@ cubed-sphere as the default.
 
 ## Architecture
 
-- **`PlanetaryBackbone` & `PlanetaryBackboneBuilder`:** Builds a compact global
-  graph (`28` bytes/cell + 4 neighbor indices = `44` bytes/cell total) of
-  canonical relief, sea level, Priority-Flood directed drainage (guaranteed
-  acyclic), ocean/inland-lake/river/ice/dry hydro classes, and geologic
-  provinces.
-- **Adopted default topology — Cubed-Sphere (`6 × 32²` = 6,144 cells, 240.2 KiB
-  retained; `6 × 64²` = 24,576 cells, 960.2 KiB retained):** Eliminates polar
-  singularity, keeps cell area distortion bounded (~4.87×–5.03× vs 35.0×–70.7×
-  on matched lat/lon grids), and closes pole and antimeridian seams to zero
-  error via 3D unit-direction field evaluation.
+- **`PlanetaryBackbone`, `PlanetaryGridTopology` & `PlanetaryBackboneBuilder`:**
+  Builds a compact global graph (`28` bytes/cell per planet) backed by a
+  globally shared immutable `PlanetaryGridTopology` (unit-sphere cell directions
+  and 4-neighbor adjacency shared across all planets for a given topology and
+  resolution, cutting per-planet retained RAM by 40%) covering canonical relief,
+  sea level, Priority-Flood directed drainage (guaranteed acyclic),
+  ocean/inland-lake/river/ice/dry hydro classes, and geologic provinces.
+- **Adopted default topology — Cubed-Sphere (`6 × 32²` = 6,144 cells, 144.2 KiB
+  per-planet retained; `6 × 64²` = 24,576 cells, 576.2 KiB per-planet retained):**
+  Eliminates polar singularity, keeps cell area distortion bounded (~4.87×–5.03×
+  vs 35.0×–70.7× on matched lat/lon grids), and closes pole and antimeridian
+  seams to zero error via 3D unit-direction field evaluation. Also shared with
+  `PlanetarySpatialTree` (see [hierarchical spatial indexing](PLANETARY_SPATIAL_INDEXING.md)).
 - **Distinct world recipes:**
   - `WetTerrestrial`: quantile sea level from `VolatileFraction`, Priority-Flood
     ocean/basin/river drainage, polar/highland grounded & floating ice,

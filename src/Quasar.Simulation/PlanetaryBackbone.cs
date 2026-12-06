@@ -19,6 +19,151 @@ public readonly record struct BackboneCell(
     byte RegionBand,
     byte Flags);
 
+/// <summary>
+/// Immutable, globally shared planetary grid topology (unit-sphere cell directions and 4-neighbor adjacency)
+/// keyed by (topology, resolution). Shared across all planets in the galaxy to eliminate duplicate per-planet
+/// neighbor tables and geometry reconstruction cost.
+/// </summary>
+public sealed class PlanetaryGridTopology
+{
+    private static readonly ConcurrentDictionary<(BackboneTopologyKind Topology, int Resolution), PlanetaryGridTopology> SharedCache = new();
+
+    private readonly Vector3d[] directions;
+    private readonly int[] neighbors;
+
+    private PlanetaryGridTopology(BackboneTopologyKind topology, int resolution, int stride, Vector3d[] directions, int[] neighbors)
+    {
+        Topology = topology;
+        Resolution = resolution;
+        Stride = stride;
+        CellCount = directions.Length;
+        this.directions = directions;
+        this.neighbors = neighbors;
+        AreaRatio = PlanetaryBackbone.CellAreaRatio(topology, resolution);
+        EstimatedSharedBytes = checked(
+            (long)directions.Length * Marshal.SizeOf<Vector3d>()
+            + (long)neighbors.Length * sizeof(int)
+            + 256);
+    }
+
+    public BackboneTopologyKind Topology { get; }
+    public int Resolution { get; }
+    public int Stride { get; }
+    public int CellCount { get; }
+    public double AreaRatio { get; }
+    public long EstimatedSharedBytes { get; }
+
+    internal ReadOnlySpan<Vector3d> Directions => directions;
+    public ReadOnlySpan<int> NeighborsOf(int index) => neighbors.AsSpan(index * 4, 4);
+
+    /// <summary>Returns the cached immutable topology shared by all planets with this (topology, resolution).</summary>
+    public static PlanetaryGridTopology Get(BackboneTopologyKind topology, int resolution)
+    {
+        if (resolution is < 8 or > 128)
+            throw new ArgumentOutOfRangeException(nameof(resolution), "Backbone resolution must lie within [8, 128].");
+
+        return SharedCache.GetOrAdd((topology, resolution), static key => Build(key.Topology, key.Resolution));
+    }
+
+    /// <summary>Returns the (face, minU, maxU, minV, maxV) gnomonic cube-face bounds of a cubed-sphere cell.</summary>
+    public static (double MinU, double MaxU, double MinV, double MaxV) CubedSphereCellUvBounds(int resolution, int i, int j)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(resolution, 1);
+        if ((uint)i >= (uint)resolution)
+            throw new ArgumentOutOfRangeException(nameof(i));
+        if ((uint)j >= (uint)resolution)
+            throw new ArgumentOutOfRangeException(nameof(j));
+
+        var step = 2.0 / resolution;
+        var minU = -1.0 + i * step;
+        var minV = -1.0 + j * step;
+        return (minU, minU + step, minV, minV + step);
+    }
+
+    /// <summary>Maps a cubed-sphere face index and (u, v) in [-1, 1] to a linear cell index.</summary>
+    public static int CubedSphereCellIndex(int resolution, int face, double u, double v)
+    {
+        var i = Math.Clamp((int)Math.Floor((u * 0.5 + 0.5) * resolution), 0, resolution - 1);
+        var j = Math.Clamp((int)Math.Floor((v * 0.5 + 0.5) * resolution), 0, resolution - 1);
+        return (face * resolution + j) * resolution + i;
+    }
+
+    private static PlanetaryGridTopology Build(BackboneTopologyKind topology, int resolution)
+    {
+        int stride;
+        int cellCount;
+        if (topology == BackboneTopologyKind.CubedSphere)
+        {
+            stride = resolution;
+            cellCount = 6 * resolution * resolution;
+            var dirs = new Vector3d[cellCount];
+            var nbrs = new int[cellCount * 4];
+            BuildCubedSphereGeometry(resolution, dirs, nbrs);
+            return new(topology, resolution, stride, dirs, nbrs);
+        }
+        else
+        {
+            stride = resolution * 2;
+            cellCount = resolution * stride;
+            var dirs = new Vector3d[cellCount];
+            var nbrs = new int[cellCount * 4];
+            BuildLatLonGeometry(resolution, stride, dirs, nbrs);
+            return new(topology, resolution, stride, dirs, nbrs);
+        }
+    }
+
+    private static void BuildCubedSphereGeometry(int n, Vector3d[] directions, int[] neighbors)
+    {
+        var step = 2.0 / n;
+        for (var face = 0; face < 6; face++)
+        {
+            for (var j = 0; j < n; j++)
+            {
+                var v = -1.0 + (j + 0.5) * step;
+                for (var i = 0; i < n; i++)
+                {
+                    var u = -1.0 + (i + 0.5) * step;
+                    var idx = (face * n + j) * n + i;
+                    directions[idx] = PlanetaryBackbone.DirectionFromFaceUv(face, u, v);
+
+                    neighbors[idx * 4 + 0] = ResolveCubeNeighbor(face, i - 1, j, u - step, v, n);
+                    neighbors[idx * 4 + 1] = ResolveCubeNeighbor(face, i + 1, j, u + step, v, n);
+                    neighbors[idx * 4 + 2] = ResolveCubeNeighbor(face, i, j - 1, u, v - step, n);
+                    neighbors[idx * 4 + 3] = ResolveCubeNeighbor(face, i, j + 1, u, v + step, n);
+                }
+            }
+        }
+    }
+
+    private static int ResolveCubeNeighbor(int face, int ni, int nj, double nu, double nv, int n)
+    {
+        if (ni >= 0 && ni < n && nj >= 0 && nj < n)
+            return (face * n + nj) * n + ni;
+
+        var dir = PlanetaryBackbone.DirectionFromFaceUv(face, nu, nv);
+        var (nf, fu, fv) = PlanetaryBackbone.FaceUvFromDirection(dir);
+        return CubedSphereCellIndex(n, nf, fu, fv);
+    }
+
+    private static void BuildLatLonGeometry(int rows, int cols, Vector3d[] directions, int[] neighbors)
+    {
+        for (var r = 0; r < rows; r++)
+        {
+            var lat = Math.PI * (0.5 - (r + 0.5) / rows);
+            for (var c = 0; c < cols; c++)
+            {
+                var lon = Math.Tau * ((c + 0.5) / cols - 0.5);
+                var idx = r * cols + c;
+                directions[idx] = PlanetaryBackbone.DirectionFromGeodetic(new(lat, lon, 0));
+                neighbors[idx * 4 + 0] = r * cols + (c - 1 + cols) % cols;
+                neighbors[idx * 4 + 1] = r * cols + (c + 1) % cols;
+                neighbors[idx * 4 + 2] = r > 0 ? (r - 1) * cols + c : r * cols + (c + cols / 2) % cols;
+                neighbors[idx * 4 + 3] = r < rows - 1 ? (r + 1) * cols + c : r * cols + (c + cols / 2) % cols;
+            }
+        }
+    }
+}
+
 /// <summary>Canonical global relief, drainage, hydrology, and geology backbone for a generated solid body.</summary>
 public sealed class PlanetaryBackbone
 {
@@ -26,8 +171,7 @@ public sealed class PlanetaryBackbone
     private const byte LiquidShift = 2;
     private const byte LiquidMask = 0x3 << LiquidShift;
     private readonly BackboneCell[] cells;
-    private readonly int[] neighbors; // 4 neighbors per cell
-    private readonly int stride;
+    private readonly PlanetaryGridTopology gridTopology;
     private double[][][]? cachedRiverLines;
 
     internal static byte EncodeLiquidFlags(bool hasLiquid, PlanetaryLiquid liquid) =>
@@ -45,33 +189,28 @@ public sealed class PlanetaryBackbone
     internal PlanetaryBackbone(
         PlanetaryGenerationDescriptor descriptor,
         ulong seed,
-        BackboneTopologyKind topology,
-        int resolution,
-        int stride,
+        PlanetaryGridTopology gridTopology,
         double seaLevelKm,
         double oceanFraction,
-        BackboneCell[] cells,
-        int[] neighbors)
+        BackboneCell[] cells)
     {
         Descriptor = descriptor;
         Seed = seed;
-        Topology = topology;
-        Resolution = resolution;
-        this.stride = stride;
+        this.gridTopology = gridTopology;
         SeaLevelKm = seaLevelKm;
         OceanFraction = oceanFraction;
         this.cells = cells;
-        this.neighbors = neighbors;
+        // Grid topology (directions + 4-neighbor adjacency) is immutable and shared across all planets.
         EstimatedRetainedBytes = checked(
             cells.Length * Marshal.SizeOf<BackboneCell>()
-            + neighbors.Length * sizeof(int)
             + 256);
     }
 
     public PlanetaryGenerationDescriptor Descriptor { get; }
     public ulong Seed { get; }
-    public BackboneTopologyKind Topology { get; }
-    public int Resolution { get; }
+    public PlanetaryGridTopology GridTopology => gridTopology;
+    public BackboneTopologyKind Topology => gridTopology.Topology;
+    public int Resolution => gridTopology.Resolution;
     public int CellCount => cells.Length;
     public long EstimatedRetainedBytes { get; }
     public double SeaLevelKm { get; }
@@ -79,7 +218,7 @@ public sealed class PlanetaryBackbone
 
     public BackboneCell GetCell(int index) => cells[index];
 
-    public ReadOnlySpan<int> NeighborsOf(int index) => neighbors.AsSpan(index * 4, 4);
+    public ReadOnlySpan<int> NeighborsOf(int index) => gridTopology.NeighborsOf(index);
 
     public int CellIndexAt(GeodeticPosition location)
     {
@@ -87,7 +226,7 @@ public sealed class PlanetaryBackbone
         if (Topology == BackboneTopologyKind.LatitudeLongitude)
         {
             var rows = Resolution;
-            var cols = stride;
+            var cols = gridTopology.Stride;
             var row = Math.Clamp((int)Math.Floor((0.5 - location.LatitudeRadians / Math.PI) * rows), 0, rows - 1);
             var col = ((int)Math.Floor((location.LongitudeRadians / Math.Tau + 0.5) * cols) % cols + cols) % cols;
             return row * cols + col;
@@ -95,10 +234,7 @@ public sealed class PlanetaryBackbone
 
         var dir = DirectionFromGeodetic(location);
         var (face, u, v) = FaceUvFromDirection(dir);
-        var n = Resolution;
-        var i = Math.Clamp((int)Math.Floor((u * 0.5 + 0.5) * n), 0, n - 1);
-        var j = Math.Clamp((int)Math.Floor((v * 0.5 + 0.5) * n), 0, n - 1);
-        return (face * n + j) * n + i;
+        return PlanetaryGridTopology.CubedSphereCellIndex(Resolution, face, u, v);
     }
 
     /// <summary>Canonical surface sample independent of display LOD.</summary>
@@ -152,19 +288,14 @@ public sealed class PlanetaryBackbone
     {
         if (Topology == BackboneTopologyKind.LatitudeLongitude)
         {
+            var stride = gridTopology.Stride;
             var r = index / stride;
             var c = index % stride;
             var lat = Math.PI * (0.5 - (r + 0.5) / Resolution);
             var lon = Math.Tau * ((c + 0.5) / stride - 0.5);
             return new(lat, lon, cells[index].ElevationKm);
         }
-        var n = Resolution;
-        var face = index / (n * n);
-        var rem = index - face * n * n;
-        var j = rem / n;
-        var i = rem % n;
-        var step = 2.0 / n;
-        var dir = DirectionFromFaceUv(face, -1.0 + (i + 0.5) * step, -1.0 + (j + 0.5) * step);
+        var dir = gridTopology.Directions[index];
         return new(Math.Asin(Math.Clamp(dir.Z, -1.0, 1.0)), Math.Atan2(dir.Y, dir.X), cells[index].ElevationKm);
     }
 
@@ -357,26 +488,9 @@ public static class PlanetaryBackboneBuilder
             throw new ArgumentOutOfRangeException(nameof(resolution), "Backbone resolution must lie within [8, 128].");
 
         var seed = manifest.RandomFor(descriptor.BodyId, StageName, "backbone-seed").UInt64(0);
-        int cellCount, stride;
-        Vector3d[] directions;
-        int[] neighbors;
-
-        if (topology == BackboneTopologyKind.CubedSphere)
-        {
-            stride = resolution;
-            cellCount = 6 * resolution * resolution;
-            directions = new Vector3d[cellCount];
-            neighbors = new int[cellCount * 4];
-            BuildCubedSphereGeometry(resolution, directions, neighbors);
-        }
-        else
-        {
-            stride = resolution * 2;
-            cellCount = resolution * stride;
-            directions = new Vector3d[cellCount];
-            neighbors = new int[cellCount * 4];
-            BuildLatLonGeometry(resolution, stride, directions, neighbors);
-        }
+        var gridTopology = PlanetaryGridTopology.Get(topology, resolution);
+        var cellCount = gridTopology.CellCount;
+        var directions = gridTopology.Directions;
 
         var rawElevation = new float[cellCount];
         var provinces = new byte[cellCount];
@@ -401,7 +515,7 @@ public static class PlanetaryBackboneBuilder
         {
             var baseTemp = descriptor.EstimatedSurfaceTemperatureK ?? descriptor.EquilibriumTemperatureK;
             var liquid = baseTemp < 268.0 ? PlanetaryLiquid.Brine : PlanetaryLiquid.Water;
-            BuildWetHydrology(descriptor, directions, rawElevation, provinces, bands, neighbors, cells, liquid,
+            BuildWetHydrology(descriptor, gridTopology, rawElevation, provinces, bands, cells, liquid,
                 freezeTempK: liquid == PlanetaryLiquid.Brine ? 248.0 : 260.0,
                 targetOceanFraction: Math.Clamp(0.30 + descriptor.VolatileFraction * 2.5, 0.28, 0.72),
                 out seaLevelKm, out oceanFraction);
@@ -414,7 +528,7 @@ public static class PlanetaryBackboneBuilder
             if (hasDenseAtmo && baseTemp is >= 75.0 and <= 130.0 && descriptor.VolatileFraction >= 0.08)
             {
                 var liquid = baseTemp < 100.0 ? PlanetaryLiquid.Methane : PlanetaryLiquid.Ethane;
-                BuildWetHydrology(descriptor, directions, rawElevation, provinces, bands, neighbors, cells, liquid,
+                BuildWetHydrology(descriptor, gridTopology, rawElevation, provinces, bands, cells, liquid,
                     freezeTempK: 72.0,
                     targetOceanFraction: Math.Clamp(0.18 + descriptor.VolatileFraction * 0.85, 0.18, 0.48),
                     out seaLevelKm, out oceanFraction);
@@ -445,7 +559,7 @@ public static class PlanetaryBackboneBuilder
                 cells[i] = new(rawElevation[i], 0f, 0f, -1, 0, (byte)PlanetaryWaterCoverage.Dry, provinces[i], bands[i], 0);
         }
 
-        return new(descriptor, seed, topology, resolution, stride, seaLevelKm, oceanFraction, cells, neighbors);
+        return new(descriptor, seed, gridTopology, seaLevelKm, oceanFraction, cells);
     }
 
     internal static double EvaluateBaseElevationKm(Vector3d d, ulong seed, PlanetaryEnvironmentClass envClass)
@@ -467,11 +581,12 @@ public static class PlanetaryBackboneBuilder
         return (continental + ridge) * reliefScale;
     }
 
-    private static void BuildWetHydrology(PlanetaryGenerationDescriptor descriptor, Vector3d[] directions,
-        float[] rawElevation, byte[] provinces, byte[] bands, int[] neighbors, BackboneCell[] cells,
+    private static void BuildWetHydrology(PlanetaryGenerationDescriptor descriptor, PlanetaryGridTopology gridTopology,
+        float[] rawElevation, byte[] provinces, byte[] bands, BackboneCell[] cells,
         PlanetaryLiquid oceanLiquid, double freezeTempK, double targetOceanFraction,
         out double seaLevelKm, out double oceanFraction)
     {
+        var directions = gridTopology.Directions;
         var count = rawElevation.Length;
         var sorted = (float[])rawElevation.Clone();
         Array.Sort(sorted);
@@ -510,10 +625,10 @@ public static class PlanetaryBackboneBuilder
         {
             popOrder.Add(current);
             var currentFilled = filled[current];
-            var baseOffset = current * 4;
-            for (var k = 0; k < 4; k++)
+            var cellNeighbors = gridTopology.NeighborsOf(current);
+            for (var k = 0; k < cellNeighbors.Length; k++)
             {
-                var next = neighbors[baseOffset + k];
+                var next = cellNeighbors[k];
                 if (next < 0 || visited[next]) continue;
                 visited[next] = true;
                 downstream[next] = current;
@@ -575,59 +690,6 @@ public static class PlanetaryBackboneBuilder
         }
 
         oceanFraction = (double)oceanCount / count;
-    }
-
-    private static void BuildCubedSphereGeometry(int n, Vector3d[] directions, int[] neighbors)
-    {
-        var step = 2.0 / n;
-        for (var face = 0; face < 6; face++)
-        {
-            for (var j = 0; j < n; j++)
-            {
-                var v = -1.0 + (j + 0.5) * step;
-                for (var i = 0; i < n; i++)
-                {
-                    var u = -1.0 + (i + 0.5) * step;
-                    var idx = (face * n + j) * n + i;
-                    directions[idx] = PlanetaryBackbone.DirectionFromFaceUv(face, u, v);
-
-                    neighbors[idx * 4 + 0] = ResolveCubeNeighbor(face, i - 1, j, u - step, v, n);
-                    neighbors[idx * 4 + 1] = ResolveCubeNeighbor(face, i + 1, j, u + step, v, n);
-                    neighbors[idx * 4 + 2] = ResolveCubeNeighbor(face, i, j - 1, u, v - step, n);
-                    neighbors[idx * 4 + 3] = ResolveCubeNeighbor(face, i, j + 1, u, v + step, n);
-                }
-            }
-        }
-    }
-
-    private static int ResolveCubeNeighbor(int face, int ni, int nj, double nu, double nv, int n)
-    {
-        if (ni >= 0 && ni < n && nj >= 0 && nj < n)
-            return (face * n + nj) * n + ni;
-
-        var dir = PlanetaryBackbone.DirectionFromFaceUv(face, nu, nv);
-        var (nf, fu, fv) = PlanetaryBackbone.FaceUvFromDirection(dir);
-        var fi = Math.Clamp((int)Math.Floor((fu * 0.5 + 0.5) * n), 0, n - 1);
-        var fj = Math.Clamp((int)Math.Floor((fv * 0.5 + 0.5) * n), 0, n - 1);
-        return (nf * n + fj) * n + fi;
-    }
-
-    private static void BuildLatLonGeometry(int rows, int cols, Vector3d[] directions, int[] neighbors)
-    {
-        for (var r = 0; r < rows; r++)
-        {
-            var lat = Math.PI * (0.5 - (r + 0.5) / rows);
-            for (var c = 0; c < cols; c++)
-            {
-                var lon = Math.Tau * ((c + 0.5) / cols - 0.5);
-                var idx = r * cols + c;
-                directions[idx] = PlanetaryBackbone.DirectionFromGeodetic(new(lat, lon, 0));
-                neighbors[idx * 4 + 0] = r * cols + (c - 1 + cols) % cols;
-                neighbors[idx * 4 + 1] = r * cols + (c + 1) % cols;
-                neighbors[idx * 4 + 2] = r > 0 ? (r - 1) * cols + c : r * cols + (c + cols / 2) % cols;
-                neighbors[idx * 4 + 3] = r < rows - 1 ? (r + 1) * cols + c : r * cols + (c + cols / 2) % cols;
-            }
-        }
     }
 }
 
