@@ -1,5 +1,7 @@
 # Private Quasar hosting
 
+**Current source vs. deployment (5 December 2026):** Main contains the unified shell, seeded universe and later PRs through #116. This documentation update does not establish the commit running on the private host, republish the app, or modify campaign data. Verify release metadata on the host before treating repository behavior as deployed. Preserve existing routes and separate legacy/seeded saves. See [README](../README.md) and [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
+
 **Approved and deployed: 2026-11-08.**
 
 The owner's private endpoint is recorded in the ignored
@@ -13,9 +15,7 @@ iOS/browser versions and a separate cellular-only test have not been recorded.
 ## What runs
 
 Tailscale Serve on private HTTPS port **9443** proxies to
-`http://127.0.0.1:5080`. ASP.NET serves the built React System Lab, health,
-and authoritative snapshot/command API under one origin. The lab includes 2D/3D
-maps, spacecraft orders, time controls, inspection, and event history. See
+`http://127.0.0.1:5080`. ASP.NET serves the published React client, health, and authoritative APIs under one origin. The repository now includes the unified game shell and seeded universe; legacy deployed revisions may instead show System Lab. See
 [System Lab contracts](SYSTEM_LAB.md). Campaign checkpoints persist in SQLite
 and restore paused after a restart. See [campaign lifecycle](CAMPAIGN_LIFECYCLE.md).
 
