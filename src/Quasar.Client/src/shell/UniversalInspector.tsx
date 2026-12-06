@@ -2,7 +2,11 @@ import { useEffect, useRef } from 'react'
 import CoursePanel from '../CoursePanel.tsx'
 import SpacecraftInspector from '../SpacecraftInspector.tsx'
 import CelestialInspector from '../planets/CelestialInspector.tsx'
-import { describePlanetAtmosphere } from '../planets/planetArtModel.ts'
+import {
+  buildPlanetArtSpec,
+  describePlanetAtmosphere,
+  formatRotationPeriod,
+} from '../planets/planetArtModel.ts'
 import ObjectPreviewCard, { type ObjectPreviewKind } from './ObjectPreviewCard.tsx'
 
 function formatEnvironmentClass(value?: string | null): string {
@@ -277,6 +281,13 @@ export default function UniversalInspector({
     obj?.art && (obj.kind === 'planet' || obj.kind === 'moon' || obj.kind === 'small-body')
       ? describePlanetAtmosphere(obj.art)
       : null
+  const rotationLabel =
+    obj?.art && (obj.kind === 'planet' || obj.kind === 'moon' || obj.kind === 'small-body')
+      ? (() => {
+          const spec = buildPlanetArtSpec(obj.art)
+          return formatRotationPeriod(spec.rotationPeriodHours, spec.tidallyLocked)
+        })()
+      : null
 
   return (
     <div ref={scrollRef} className="workbench-pane-scroll" aria-label="Selected object inspector">
@@ -482,23 +493,37 @@ export default function UniversalInspector({
                   <dd>{atmosphereInfo.composition}</dd>
                 </div>
               )}
+              {rotationLabel && (
+                <div>
+                  <dt>Rotation</dt>
+                  <dd>{rotationLabel}</dd>
+                </div>
+              )}
             </dl>
           )}
 
-          {!scopedBodyDef && atmosphereInfo && (
+          {!scopedBodyDef && (atmosphereInfo || rotationLabel) && (
             <dl className="inspector-facts">
-              <div>
-                <dt>Atmosphere</dt>
-                <dd>
-                  {atmosphereInfo.hasAtmosphere
-                    ? `${atmosphereInfo.label} (${atmosphereInfo.pressureLabel})`
-                    : atmosphereInfo.label}
-                </dd>
-              </div>
-              {atmosphereInfo.composition && (
+              {atmosphereInfo && (
+                <div>
+                  <dt>Atmosphere</dt>
+                  <dd>
+                    {atmosphereInfo.hasAtmosphere
+                      ? `${atmosphereInfo.label} (${atmosphereInfo.pressureLabel})`
+                      : atmosphereInfo.label}
+                  </dd>
+                </div>
+              )}
+              {atmosphereInfo?.composition && (
                 <div>
                   <dt>Gases</dt>
                   <dd>{atmosphereInfo.composition}</dd>
+                </div>
+              )}
+              {rotationLabel && (
+                <div>
+                  <dt>Rotation</dt>
+                  <dd>{rotationLabel}</dd>
                 </div>
               )}
             </dl>

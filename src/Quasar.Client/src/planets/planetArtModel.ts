@@ -950,6 +950,51 @@ export function computePlanetSpinRadians(
 }
 
 /**
+ * Computes smooth 60fps planetary spin angle from MapMotion's interpolated clock state.
+ * Matches exact authoritative sidereal longitude whenever paused or advancing at <= 1.25 rev/poll,
+ * and caps visual sweep during extreme multi-day time warp to eliminate 60Hz strobe aliasing.
+ */
+export function computeDisplayPlanetSpinRadians(
+  displayedTicks: string,
+  rotationPeriodHours: number,
+  seed: number,
+  blend?: {
+    readonly blending: boolean
+    readonly fromTicks: string
+    readonly toTicks: string
+    readonly deltaTicks: number
+    readonly fraction: number
+  },
+): number {
+  if (!blend || !blend.blending || blend.deltaTicks <= 0 || !Number.isFinite(rotationPeriodHours) || Math.abs(rotationPeriodHours) < 1e-3) {
+    return computePlanetSpinRadians(displayedTicks, rotationPeriodHours, seed)
+  }
+  const deltaHours = blend.deltaTicks / TICKS_PER_HOUR
+  const revsInBlend = deltaHours / Math.abs(rotationPeriodHours)
+  if (revsInBlend <= 1.25) {
+    return computePlanetSpinRadians(displayedTicks, rotationPeriodHours, seed)
+  }
+  const twoPi = Math.PI * 2
+  const startAngle = computePlanetSpinRadians(blend.fromTicks, rotationPeriodHours, seed)
+  const endAngle = computePlanetSpinRadians(blend.toTicks, rotationPeriodHours, seed)
+  const sign = rotationPeriodHours < 0 ? -1 : 1
+  const forwardDelta = (((endAngle - startAngle) * sign) % twoPi + twoPi) % twoPi
+  // Sweep 1 full turn plus exact remainder so extreme multi-day warps look smoothly fast
+  // without 60 Hz strobe aliasing and land seamlessly on the exact authoritative longitude.
+  return startAngle + sign * (twoPi + forwardDelta) * blend.fraction
+}
+
+/** Human-readable rotation period readout for the Inspector. */
+export function formatRotationPeriod(rotationPeriodHours: number, tidallyLocked: boolean): string {
+  if (tidallyLocked) return 'Tidally locked'
+  if (!Number.isFinite(rotationPeriodHours) || Math.abs(rotationPeriodHours) < 1e-3) return 'Unknown'
+  const absH = Math.abs(rotationPeriodHours)
+  const suffix = rotationPeriodHours < 0 ? ' (retrograde)' : ''
+  if (absH >= 72) return `${(absH / 24).toFixed(1)} d${suffix}`
+  return `${absH.toFixed(1)} h${suffix}`
+}
+
+/**
  * Screen-space angle (radians, 0 = +X right, +PI/2 = +Y down) pointing from a celestial body
  * toward the system's primary star on the 2D XY orbital map (world +Y maps to screen -Y).
  */

@@ -179,6 +179,47 @@ test('a snapped local orbit follows its moving parent between samples', () => {
   assert.equal(motion.position(newStation), newStation.position)
 })
 
+test('map motion smoothly interpolates simulation ticks for planetary rotation and snaps cleanly on pause', () => {
+  const motion = new MapMotion()
+  const planet = mapObject('planet', 0)
+  const sameObjects = [planet]
+  const hourTicks = 36_000_000_000n
+
+  motion.sync(sameObjects, '0', true, 1000)
+  assert.equal(motion.displayedTicks(), '0')
+  assert.equal(motion.timeAdvancing, false)
+
+  // New snapshot 250 ms later advances 2 hours: displayedTicks starts at 0 and blends smoothly
+  const nextObjects = [mapObject('planet', 0)]
+  motion.sync(nextObjects, (2n * hourTicks).toString(), true, 1250)
+  assert.equal(motion.timeAdvancing, true)
+  assert.equal(motion.displayedTicks(), '0')
+  assert.equal(motion.timeBlendState().blending, true)
+
+  // Re-syncing the SAME array identity on an animation frame must NOT clear the active blend!
+  motion.sync(nextObjects, (2n * hourTicks).toString(), true, 1300)
+  assert.equal(motion.timeAdvancing, true)
+
+  // Midpoint (125 ms into 250 ms duration) -> 1 hour
+  assert.equal(motion.step(1375), true)
+  assert.equal(motion.displayedTicks(), hourTicks.toString())
+  assert.ok(Math.abs(motion.timeBlendState().fraction - 0.5) < 1e-9)
+
+  // End of blend window -> snaps exactly to 2 hours and stops advancing
+  assert.equal(motion.step(1500), true)
+  assert.equal(motion.displayedTicks(), (2n * hourTicks).toString())
+  assert.equal(motion.timeAdvancing, false)
+  assert.equal(motion.step(1516), false)
+
+  // Pausing mid-blend snaps immediately to authoritative ticks
+  const thirdObjects = [mapObject('planet', 0)]
+  motion.sync(thirdObjects, (4n * hourTicks).toString(), true, 1750)
+  assert.equal(motion.timeAdvancing, true)
+  motion.sync(thirdObjects, (4n * hourTicks).toString(), false, 1800)
+  assert.equal(motion.timeAdvancing, false)
+  assert.equal(motion.displayedTicks(), (4n * hourTicks).toString())
+})
+
 test('3D course dashes keep their spacing when zoom projects a long route across the viewport', () => {
   assert.equal(projectedDashCount(60, 15), 4)
   assert.equal(projectedDashCount(7680, 15), 512)

@@ -1,5 +1,35 @@
 # Development log
 
+## 2026-12-05 — Smooth 60 fps planetary rotation in 2D & 3D, steady rings, and Inspector rotation readout
+
+- **Smooth sub-snapshot time & motion interpolation (`mapMotion.ts`, `MultiscaleMap2d.tsx`, `MultiscaleMap3d.tsx`):**
+  - Fixed a per-frame shim array reallocation in both `MultiscaleMap2d` and
+    `MultiscaleMap3d` that previously broke `MapMotion.sync` identity checks on
+    frame 2 and prevented smooth 60 fps interpolation between server polls.
+  - Extended `MapMotion` with BigInt sub-snapshot tick interpolation
+    (`displayedTicks()`, `timeAdvancing`, `timeBlendState()`) so planetary
+    rotation and orbital motion both glide at 60 fps during `Continuous` time
+    advancement and stop at 0% idle CPU/GPU when paused or in `Once` mode.
+- **Anti-strobe multi-day warp spin (`planetArtModel.ts`):**
+  - Added `computeDisplayPlanetSpinRadians`, which uses exact authoritative
+    sidereal spin angles at normal speeds (`<= 1.25 rev/poll`) and smoothly
+    caps extreme multi-day warps (`+5d`/`+15d`/`+30d`) to a seam-free
+    `1 + remainder` revolution sweep in the true prograde/retrograde direction
+    that lands on the exact authoritative longitude at the end of every poll
+    and whenever paused.
+- **Ringed planet rotation in 2D & 3D (`planetArtCanvas.ts`, `MultiscaleMap2d.tsx`, `MultiscaleMap3d.tsx`):**
+  - Split 2D North-Polar ring art into a separate cached sprite layer
+    (`getPlanetArt2dRingCanvas`) so ringed worlds (Saturn, Uranus, ringed
+    procedural giants) spin smoothly inside steady rings on the 2D map.
+  - Counter-rotated 3D ring planes (`ringMesh.rotation.z = -spinRad`) so 3D
+    rings stay steady in the planet's tilted equatorial plane while the globe
+    spins inside them.
+- **Inspector rotation readout (`UniversalInspector.tsx`, `planetArtModel.ts`):**
+  - Added `formatRotationPeriod` and a **Rotation** fact row (e.g., `23.9 h`,
+    `9.9 h`, `243.0 d (retrograde)`, `Tidally locked`) for celestial bodies in
+    the Universal Inspector while keeping Planetary Details coordinate-locked
+    and Inspector portraits statically cached.
+
 ## 2026-12-05 — Terrain-aligned Reference map imagery, North-Polar 2D alignment, 3D asteroid belts with zoom-in floaty rocks, and toggleable atmospheres
 
 - **Planetary Details `Reference map` imagery (`terrainTiles.ts`, `planetGeography.ts`, `ContextualWorkspaces.tsx`, `PlanetWorkspace.tsx`):**

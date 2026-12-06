@@ -16,7 +16,7 @@ import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh'
 import '@babylonjs/core/Culling/ray'
 import '@babylonjs/core/Meshes/thinInstanceMesh'
-import { courseColor, type CourseLayer } from '../lab.ts'
+import { courseColor, type CourseLayer, type LabObject } from '../lab.ts'
 import { MapGesture } from '../mapGestures.ts'
 import { MapMotion } from '../mapMotion.ts'
 import {
@@ -27,7 +27,7 @@ import {
   getStarGlowDiscCanvas,
 } from '../planets/planetArtCanvas.ts'
 import {
-  computePlanetSpinRadians,
+  computeDisplayPlanetSpinRadians,
   computeStarLightScenePosition,
   planetArtCacheKey,
   starLightTintRgb,
@@ -113,6 +113,8 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
       camera.beta = propsRef.current.camera.orientation3d.beta
 
       const motion = new MapMotion()
+      let cachedObjectsRef: NonNullable<MapRendererProps['activeSystem']>['objects'] | null = null
+      let cachedShims: LabObject[] = []
       let bandExponent: number | undefined
       let lastMarkers: ScreenMarker[] = []
       let visibleOnPage = true
@@ -599,15 +601,21 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           }
         } else if (camState.anchor.kind === 'system' && activeSystem && activeSystem.systemId === camState.anchor.systemId) {
           const originKm = camState.anchor.offsetKm
-          const shims = activeSystem.objects.map(toLabObjectShim)
-          motion.sync(shims, activeSystem.elapsedTicks, activeSystem.advancing && !reducedMotion.matches, now)
+          if (activeSystem.objects !== cachedObjectsRef) {
+            cachedObjectsRef = activeSystem.objects
+            cachedShims = activeSystem.objects.map(toLabObjectShim)
+          }
+          motion.sync(cachedShims, activeSystem.elapsedTicks, activeSystem.advancing && !reducedMotion.matches, now)
           motion.step(now)
+          const displayedTicks = motion.displayedTicks()
+          const timeBlend = motion.timeBlendState()
 
           const posByLocalId = new Map<string, Vec3>()
           const activeObjKeys = new Set<string>()
           let primaryStarSpectral: string | null = null
-          for (const obj of activeSystem.objects) {
-            posByLocalId.set(obj.localId, motion.position(toLabObjectShim(obj)))
+          for (let i = 0; i < activeSystem.objects.length; i++) {
+            const obj = activeSystem.objects[i]
+            posByLocalId.set(obj.localId, motion.position(cachedShims[i]))
             activeObjKeys.add(objectRefKey(obj.ref))
             if (obj.localId === activeSystem.primaryBodyId || obj.kind === 'star') {
               primaryStarSpectral = obj.art?.spectralClass ?? primaryStarSpectral
@@ -737,17 +745,22 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
                 const lockTarget = obj.parentId ? (posByLocalId.get(obj.parentId) ?? starPosKm) : starPosKm
                 spinRad = Math.atan2(lockTarget.y - posKm.y, lockTarget.x - posKm.x)
               } else {
-                spinRad = computePlanetSpinRadians(
-                  activeSystem.elapsedTicks,
+                spinRad = computeDisplayPlanetSpinRadians(
+                  displayedTicks,
                   visual.spec.rotationPeriodHours,
                   visual.spec.seed,
+                  timeBlend,
                 )
               }
               Quaternion.RotationAxisToRef(X_AXIS, visual.spec.obliquityRad, qTiltTmp)
               Quaternion.RotationAxisToRef(Z_AXIS, spinRad, qSpinTmp)
               qTiltTmp.multiplyToRef(qSpinTmp, mesh.rotationQuaternion)
+              if (visual.ringMesh) {
+                // Keep planetary rings steady in the tilted equatorial plane while the planet spins inside them.
+                visual.ringMesh.rotation.z = -spinRad
+              }
               if (visual.atmoMesh) {
-                visual.atmoMesh.rotation.z = spinRad * 0.18
+                visual.atmoMesh.rotation.z = spinRad * 0.14
               }
             }
 

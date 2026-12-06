@@ -615,9 +615,8 @@ function renderSpecToCanvas(
   const cy = size / 2
 
   if (projection === 'north-polar') {
-    if (spec.ring) {
-      drawRingTopDown(ctx, spec.ring, spec.obliquityRad, cx, cy, discR)
-    }
+    // 2D rings are rendered on a separate unrotated sprite layer (`getPlanetArt2dRingCanvas`)
+    // so ringed worlds (Saturn, Uranus, ringed procedural giants) spin smoothly inside steady rings.
     renderPlanetPixels(ctx, spec, size, discR, photo, 'north-polar', bakedDirectionalLighting, includeAtmosphere)
   } else {
     if (spec.ring) {
@@ -678,6 +677,30 @@ export function getPlanetArtDataUrl(input: PlanetArtInput, includeAtmosphere = t
 /** North-Polar top-down 2D albedo sprite canvas paired with the rotated real-time star terminator on the 2D map. */
 export function getPlanetArt2dAlbedoCanvas(input: PlanetArtInput, includeAtmosphere = true): HTMLCanvasElement | null {
   return getOrCreateCacheEntry(polarAlbedo2dCache, input, 'north-polar', false, includeAtmosphere)?.canvas ?? null
+}
+
+/** Separate North-Polar 2D ring overlay canvas so ringed planets spin smoothly inside steady rings on the 2D map. */
+export function getPlanetArt2dRingCanvas(ring: PlanetRingSpec, obliquityRad: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null
+  const key = `2d-ring|${obliquityRad.toFixed(2)}|${ring.innerRatio.toFixed(2)}|${ring.outerRatio.toFixed(2)}|${ring.cassiniGap.toFixed(2)}|${ring.colorInner.join(',')}|${ring.colorOuter.join(',')}|${ring.opacity.toFixed(2)}`
+  const cached = ringDiscCache.get(key)
+  if (cached) return cached
+
+  const size = PLANET_ART_CANVAS_SIZE
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return canvas
+
+  drawRingTopDown(ctx, ring, obliquityRad, size / 2, size / 2, PLANET_DISC_RADIUS_PX)
+
+  if (ringDiscCache.size >= 36) {
+    const oldest = ringDiscCache.keys().next().value
+    if (oldest !== undefined) ringDiscCache.delete(oldest)
+  }
+  ringDiscCache.set(key, canvas)
+  return canvas
 }
 
 /**
