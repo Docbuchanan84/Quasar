@@ -1583,29 +1583,34 @@ export default function UnifiedGameApp() {
         </div>
       </header>
 
-      {/* Full SimulationClock control bar on Map & Events views (Legacy & Seeded) */}
-      {activeFamily === 'legacy' && legacySnapshot && (route.view === 'campaign-map' || route.view === 'campaign-events') && (
-        <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
-          <SimulationClock
-            clock={legacySnapshot}
-            elapsedTicks={legacySnapshot.world.elapsedTicks}
-            disabled={!legacyOnline || legacyPending}
-            pending={legacyPending}
-            command={legacyCommand}
-          />
-        </div>
-      )}
-      {activeFamily === 'seeded' && seededClockSnapshot && seededStatus?.hasCampaign && (route.view === 'campaign-map' || route.view === 'campaign-events') && (
-        <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
-          <SimulationClock
-            clock={seededClockSnapshot}
-            elapsedTicks={seededStatus.atTicks}
-            disabled={seededPending}
-            pending={seededPending}
-            command={seededClockCommand}
-          />
-        </div>
-      )}
+      {/* Full SimulationClock control bar on Map, Details (including Planet Workspace), and Events views */}
+      {activeFamily === 'legacy' &&
+        legacySnapshot &&
+        (route.view === 'campaign-map' || route.view === 'campaign-details' || route.view === 'campaign-events') && (
+          <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
+            <SimulationClock
+              clock={legacySnapshot}
+              elapsedTicks={legacySnapshot.world.elapsedTicks}
+              disabled={!legacyOnline || legacyPending}
+              pending={legacyPending}
+              command={legacyCommand}
+            />
+          </div>
+        )}
+      {activeFamily === 'seeded' &&
+        seededClockSnapshot &&
+        seededStatus?.hasCampaign &&
+        (route.view === 'campaign-map' || route.view === 'campaign-details' || route.view === 'campaign-events') && (
+          <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
+            <SimulationClock
+              clock={seededClockSnapshot}
+              elapsedTicks={seededStatus.atTicks}
+              disabled={seededPending}
+              pending={seededPending}
+              command={seededClockCommand}
+            />
+          </div>
+        )}
 
       {(bannerError || (activeFamily === 'legacy' && (legacyNotice || !legacyOnline))) && (
         <div style={{ padding: '0.4rem 0.65rem 0' }}>
