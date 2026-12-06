@@ -1,5 +1,10 @@
 # Development log
 
+## 2026-12-06 — Simulation Clock Controls in Celestial Body & Details Workspace
+
+- **Mobile & desktop time controls in Details views (`UnifiedGameApp.tsx`, `shell.css`):**
+  - Enabled the full `SimulationClock` control bar (step duration, `Once` / `Continuous` / `Real time`, `Start` / `Stop`, and live interrupt notices) on `campaign-details` routes (including the Celestial Body Workspace) for both Seeded and Legacy campaigns so players on mobile and desktop can advance time and watch terrestrial units move live on the 2D/3D planetary surface map without leaving the planet workspace.
+
 ## 2026-12-06 — Terrestrial Operations V1 (Issue #124)
 
 - **Authoritative terrestrial operations & world-agnostic mobility (`PlanetaryOperations.cs`, `PlanetaryEnvironmentalMobility.cs`, `PlanetaryRouting.cs`, `PlanetaryOperationsEngine.cs`, `PlanetarySurfacePlacement.cs`, `SeededCampaign.cs`):**

@@ -306,6 +306,10 @@ main.map-workbench {
   }
 }
 
+.shell-clock-wrap .time-console {
+  margin-bottom: 0;
+}
+
 .workbench-pane {
   background: #0b1722;
   border: 1px solid #1e3548;
