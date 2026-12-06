@@ -124,7 +124,9 @@ public sealed record SeededCampaignCheckpoint(
     CampaignInterruption Interruption,
     ImmutableArray<SeededContextDelta> ActiveContexts,
     ImmutableArray<CampaignEvent> Events,
-    ImmutableArray<CivilizationKnowledgeState> Knowledge)
+    ImmutableArray<CivilizationKnowledgeState> Knowledge,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ScopedPlanetaryEntityRecord> PlanetaryEntities = default)
 {
     public const int CurrentFormatVersion = 1;
     public const int StorageFormatVersionBase = 1000;
@@ -153,6 +155,7 @@ public sealed class SeededCampaign
     private readonly Dictionary<string, SectorAddress> knownSectors = new(StringComparer.Ordinal);
     private const int MaxKnownSectorEntries = 16_384;
     private readonly Dictionary<string, CivilizationKnowledgeState> knowledge = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ScopedPlanetaryEntityRecord> planetaryEntities = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LinkedListNode<(string Key, GeneratedSystemCatalogue Catalogue)>> catalogueEntries = new(StringComparer.Ordinal);
     private readonly LinkedList<(string Key, GeneratedSystemCatalogue Catalogue)> catalogueLru = new();
     private readonly int maxCachedCatalogues;
@@ -166,6 +169,7 @@ public sealed class SeededCampaign
         MultiSystemCampaign simulation,
         Dictionary<string, SectorAddress> activeSectors,
         Dictionary<string, CivilizationKnowledgeState> knowledge,
+        Dictionary<string, ScopedPlanetaryEntityRecord> planetaryEntities,
         int maxCachedCatalogues)
     {
         this.manifest = manifest;
@@ -175,6 +179,7 @@ public sealed class SeededCampaign
         this.simulation = simulation;
         this.activeSectors = activeSectors;
         this.knowledge = knowledge;
+        this.planetaryEntities = planetaryEntities;
         this.maxCachedCatalogues = maxCachedCatalogues;
     }
 
@@ -215,7 +220,8 @@ public sealed class SeededCampaign
             var solCiv = CivilizationKnowledgeState.CreateDefault();
             knowledgeMap[solCiv.ObserverId] = solCiv;
         }
-        return new(manifest, sectors, builder, backbones, sim, new(StringComparer.Ordinal), knowledgeMap, maxCachedCatalogues);
+        return new(manifest, sectors, builder, backbones, sim, new(StringComparer.Ordinal), knowledgeMap,
+            new(StringComparer.Ordinal), maxCachedCatalogues);
     }
 
     /// <summary>
@@ -394,6 +400,129 @@ public sealed class SeededCampaign
         }
     }
 
+    public ImmutableArray<ScopedPlanetaryEntityRecord> GetPlanetaryEntities(SystemId systemId, string bodyId)
+    {
+        lock (gate)
+        {
+            return [.. planetaryEntities.Values
+                .Where(e => string.Equals(e.SystemId, systemId.Value, StringComparison.Ordinal)
+                    && string.Equals(e.BodyId, bodyId, StringComparison.Ordinal))
+                .OrderBy(e => e.PlacedAtTicks)
+                .ThenBy(e => e.Id, StringComparer.Ordinal)];
+        }
+    }
+
+    public ScopedPlanetaryEntityRecord PlacePlanetaryEntity(
+        SystemId systemId,
+        string bodyId,
+        PlanetaryGeography.PlanetaryWorld world,
+        PlanetaryEntityKind kind,
+        GeodeticPosition location,
+        double headingRadians,
+        double? depthMetres = null,
+        string? label = null)
+    {
+        var evaluation = ValidatePlanetaryPlacement(systemId, bodyId, world, kind, location, headingRadians, depthMetres);
+        if (!evaluation.IsValid || evaluation.SpatialRegion is null)
+            throw new ArgumentException(evaluation.Reason);
+
+        var archetype = PlanetaryEntityArchetypes.Get(kind);
+        var datumId = world.Shape?.DatumId ?? $"{bodyId}-datum";
+        var id = $"surface-{Guid.NewGuid():N}";
+        var record = new ScopedPlanetaryEntityRecord(
+            id,
+            systemId.Value,
+            bodyId,
+            datumId,
+            kind,
+            string.IsNullOrWhiteSpace(label) ? archetype.Label : label.Trim(),
+            archetype.DefaultDimensions,
+            evaluation.ResolvedLocation,
+            headingRadians,
+            evaluation.DepthMetres,
+            simulation.AtTicks);
+
+        lock (gate)
+            planetaryEntities[id] = record;
+        return record;
+    }
+
+    public ScopedPlanetaryEntityRecord RepositionPlanetaryEntity(
+        SystemId systemId,
+        string bodyId,
+        string entityId,
+        PlanetaryGeography.PlanetaryWorld world,
+        GeodeticPosition location,
+        double headingRadians,
+        double? depthMetres = null)
+    {
+        ScopedPlanetaryEntityRecord existing;
+        lock (gate)
+        {
+            if (!planetaryEntities.TryGetValue(entityId, out existing!)
+                || !string.Equals(existing.SystemId, systemId.Value, StringComparison.Ordinal)
+                || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
+                throw new KeyNotFoundException("Placed planetary entity was not found on this body.");
+        }
+
+        var evaluation = ValidatePlanetaryPlacement(systemId, bodyId, world, existing.Kind, location, headingRadians,
+            depthMetres ?? existing.DepthMetres, excludeEntityId: entityId);
+        if (!evaluation.IsValid || evaluation.SpatialRegion is null)
+            throw new ArgumentException(evaluation.Reason);
+
+        var updated = existing with
+        {
+            Location = evaluation.ResolvedLocation,
+            HeadingRadians = headingRadians,
+            DepthMetres = evaluation.DepthMetres,
+        };
+        lock (gate)
+            planetaryEntities[entityId] = updated;
+        return updated;
+    }
+
+    public bool RemovePlanetaryEntity(SystemId systemId, string bodyId, string entityId)
+    {
+        lock (gate)
+        {
+            if (!planetaryEntities.TryGetValue(entityId, out var existing)
+                || !string.Equals(existing.SystemId, systemId.Value, StringComparison.Ordinal)
+                || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
+                return false;
+            return planetaryEntities.Remove(entityId);
+        }
+    }
+
+    public PlanetaryPlacementEvaluation ValidatePlanetaryPlacement(
+        SystemId systemId,
+        string bodyId,
+        PlanetaryGeography.PlanetaryWorld world,
+        PlanetaryEntityKind kind,
+        GeodeticPosition location,
+        double headingRadians,
+        double? depthMetres = null,
+        string? excludeEntityId = null)
+    {
+        var existingEntries = BuildSpatialEntries(systemId, bodyId, world.Shape);
+        return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres,
+            existingEntries, excludeEntityId);
+    }
+
+    public ImmutableArray<PlanetarySpatialEntry> BuildSpatialEntries(SystemId systemId, string bodyId, BodyReferenceShape? shape)
+    {
+        if (shape is null || !shape.SupportsGeodeticCoordinates())
+            return [];
+        var list = GetPlanetaryEntities(systemId, bodyId);
+        var entries = ImmutableArray.CreateBuilder<PlanetarySpatialEntry>(list.Length);
+        foreach (var item in list)
+        {
+            var region = PlanetarySpatialIndex.RegionForEntity(shape, item.Kind, item.Location, item.HeadingRadians,
+                item.Dimensions, item.DepthMetres);
+            entries.Add(new(item.Id, item.Kind, region));
+        }
+        return entries.ToImmutable();
+    }
+
     public SeededCampaignCheckpoint ExportCheckpoint()
     {
         lock (gate)
@@ -408,6 +537,12 @@ public sealed class SeededCampaign
                 var sector = activeSectors.TryGetValue(definition.Id.Value, out var s) ? s : default;
                 deltas.Add(new(definition.Id.Value, sector, ticks, ships));
             }
+            var entities = planetaryEntities.Count == 0
+                ? default
+                : ImmutableArray.CreateRange(planetaryEntities.Values
+                    .OrderBy(e => e.SystemId, StringComparer.Ordinal)
+                    .ThenBy(e => e.BodyId, StringComparer.Ordinal)
+                    .ThenBy(e => e.Id, StringComparer.Ordinal));
             return new(
                 SeededCampaignCheckpoint.CurrentFormatVersion,
                 manifest,
@@ -416,7 +551,8 @@ public sealed class SeededCampaign
                 simulation.Interruption,
                 deltas.ToImmutable(),
                 simulation.AllEvents(),
-                [.. knowledge.Values.OrderBy(k => k.ObserverId, StringComparer.Ordinal)]);
+                [.. knowledge.Values.OrderBy(k => k.ObserverId, StringComparer.Ordinal)],
+                entities);
         }
     }
 
@@ -519,7 +655,20 @@ public sealed class SeededCampaign
             checkpoint.AtTicks, checkpoint.LastEventSequence, checkpoint.Interruption,
             restoredContexts, checkpoint.Events);
 
-        var campaign = new SeededCampaign(checkpoint.Manifest, sectors, builder, backbones, sim, sectorMap, knowledgeMap, maxCachedCatalogues);
+        var restoredEntities = new Dictionary<string, ScopedPlanetaryEntityRecord>(StringComparer.Ordinal);
+        if (!checkpoint.PlanetaryEntities.IsDefaultOrEmpty)
+        {
+            foreach (var item in checkpoint.PlanetaryEntities)
+            {
+                if (item is null || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.SystemId)
+                    || string.IsNullOrWhiteSpace(item.BodyId) || !Enum.IsDefined(item.Kind)
+                    || !restoredEntities.TryAdd(item.Id, item))
+                    throw new InvalidDataException("Invalid or duplicate planetary entity entry in seeded checkpoint.");
+            }
+        }
+
+        var campaign = new SeededCampaign(checkpoint.Manifest, sectors, builder, backbones, sim, sectorMap, knowledgeMap,
+            restoredEntities, maxCachedCatalogues);
         campaign.cataloguesMaterialized = materialized;
         return campaign;
     }

@@ -3,24 +3,76 @@ import type { LabObject, Position } from '../lab'
 import type { ClockSnapshot } from '../SimulationClock'
 import type { TerrainDisplay } from './planetGeography'
 
+export const mvpFixtureKinds = [
+  { kind: 'tankCompany', label: 'Tank Company', color: 0xe5b85a, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
+  { kind: 'navalShip', label: 'Naval Ship', color: 0x5ec6f2, domain: 'Ocean (eligible fluid)', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
+  { kind: 'submarine', label: 'Submarine', color: 0x3a82c4, domain: 'Submerged (Water/Brine)', allowDepth: true, defaultDepthMetres: 120, minDepthMetres: 20, maxDepthMetres: 6000 },
+  { kind: 'surfaceFacility', label: 'Surface Facility', color: 0x6be2a8, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
+  { kind: 'subterraneanFacility', label: 'Subterranean Facility', color: 0xc48bf2, domain: 'Underground (Land)', allowDepth: true, defaultDepthMetres: 80, minDepthMetres: 10, maxDepthMetres: 10000 },
+] as const
+
 export const fixtureKinds = [
-  { kind: 'installation', label: 'Installation', color: 0x87e4bd },
-  { kind: 'groundVehicle', label: 'Ground vehicle', color: 0xefc46b },
-  { kind: 'atmosphericVehicle', label: 'Atmospheric vehicle', color: 0x9cbaff },
+  ...mvpFixtureKinds,
+  { kind: 'installation', label: 'Installation', color: 0x87e4bd, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
+  { kind: 'groundVehicle', label: 'Ground vehicle', color: 0xefc46b, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
+  { kind: 'atmosphericVehicle', label: 'Atmospheric vehicle', color: 0x9cbaff, domain: 'Atmosphere', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
 ] as const
 
 export type FixtureKind = typeof fixtureKinds[number]['kind']
+export type MvpFixtureKind = typeof mvpFixtureKinds[number]['kind']
 export type Coordinate = { latitudeDegrees: number; longitudeDegrees: number }
+
+export type PlanetarySpatialRegion = {
+  centerLatitudeDegrees: number
+  centerLongitudeDegrees: number
+  centerHeightKm: number
+  headingDegrees: number
+  lengthMetres: number
+  widthMetres: number
+  heightMetres: number
+  bottomHeightKm: number
+  topHeightKm: number
+  footprintRadiusMetres: number
+  minLatitudeDegrees: number
+  maxLatitudeDegrees: number
+  minLongitudeDegrees: number
+  maxLongitudeDegrees: number
+  bodyFixedCenterKm: Position
+  boundingRadiusKm: number
+}
+
+export type PlanetaryPlacementEvaluation = {
+  isValid: boolean
+  reason: string
+  kind: string
+  domain: string
+  depthMetres: number
+  surfaceElevationMetres: number | null
+  liquidSurfaceMetres: number | null
+  liquidDepthMetres: number | null
+  waterCoverage: string
+  liquid: string | null
+  biomeId: string | null
+  biomeName: string | null
+  spatialRegion: PlanetarySpatialRegion | null
+  overlapping2dEntityIds: string[]
+  overlapping3dEntityIds: string[]
+}
 
 export type PlanetaryEntity = Coordinate & {
   id: string
   kind: FixtureKind
+  label?: string
   heightKm: number
+  depthMetres?: number
   terrainRelative?: boolean
   headingDegrees: number
   dimensions: { lengthMetres: number; widthMetres: number; heightMetres: number }
   speedKmPerSecond: number
   bodyFixedState: { positionKm: Position; velocityKmPerSecond: Position }
+  spatialRegion?: PlanetarySpatialRegion | null
+  overlapping2dEntityIds?: string[]
+  overlapping3dEntityIds?: string[]
   movement: {
     destinationLatitudeDegrees: number
     destinationLongitudeDegrees: number

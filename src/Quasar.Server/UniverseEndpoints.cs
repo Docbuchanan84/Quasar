@@ -148,6 +148,7 @@ internal static class UniverseEndpoints
                     sample.Water,
                     sample.Geology,
                     sample.Atmosphere,
+                    sample.Biome,
                     canonical.NearbyRiverName,
                 });
             }));
@@ -275,6 +276,59 @@ internal static class UniverseEndpoints
                     request.SystemId, level, request.LocalBodyId,
                     SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
             }));
+
+        api.MapGet("/system/planetary/entities", (string systemId, string bodyId,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetPlanetaryEntities(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ)));
+            }));
+
+        api.MapPost("/system/planetary/validate", (ValidatePlanetaryPlacementRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.ValidatePlanetaryPlacement(observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.Kind, request.LatitudeDegrees, request.LongitudeDegrees,
+                    request.HeadingDegrees ?? 0, request.DepthMetres, request.ExcludeEntityId));
+            }));
+
+        api.MapPost("/system/planetary/place", (PlacePlanetaryEntityRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.PlacePlanetaryEntity(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.Kind, request.LatitudeDegrees, request.LongitudeDegrees,
+                        request.HeadingDegrees ?? 0, request.DepthMetres, request.Label),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/system/planetary/reposition", (RepositionPlanetaryEntityRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RepositionPlanetaryEntity(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.EntityId, request.LatitudeDegrees, request.LongitudeDegrees,
+                    request.HeadingDegrees ?? 0, request.DepthMetres));
+            }));
+
+        api.MapPost("/system/planetary/remove", (RemovePlanetaryEntityRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RemovePlanetaryEntity(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.EntityId));
+            }));
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
@@ -386,6 +440,34 @@ internal static class UniverseEndpoints
 
     private sealed record RecordSurveyRequest(string InstanceId, long Revision, string SystemId, string Level,
         string? ObserverId = null, string? LocalBodyId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record ValidatePlanetaryPlacementRequest(string SystemId, string BodyId, string Kind,
+        double LatitudeDegrees, double LongitudeDegrees, double? HeadingDegrees = null, double? DepthMetres = null,
+        string? ExcludeEntityId = null, string? Mode = null, string? ObserverId = null,
+        int? SectorX = null, int? SectorY = null, int? SectorZ = null);
+
+    private sealed record PlacePlanetaryEntityRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string Kind, double LatitudeDegrees, double LongitudeDegrees, double? HeadingDegrees = null,
+        double? DepthMetres = null, string? Label = null, string? Mode = null, string? ObserverId = null,
+        int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RepositionPlanetaryEntityRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string EntityId, double LatitudeDegrees, double LongitudeDegrees, double? HeadingDegrees = null,
+        double? DepthMetres = null, string? Mode = null, string? ObserverId = null,
+        int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RemovePlanetaryEntityRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string EntityId, string? Mode = null, string? ObserverId = null,
+        int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);
     }

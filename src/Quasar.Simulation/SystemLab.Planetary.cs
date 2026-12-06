@@ -3,7 +3,17 @@ using System.Text.Json.Serialization;
 
 namespace Quasar.Simulation;
 
-public enum PlanetaryEntityKind { Installation, GroundVehicle, AtmosphericVehicle }
+public enum PlanetaryEntityKind
+{
+    Installation,
+    GroundVehicle,
+    AtmosphericVehicle,
+    TankCompany,
+    NavalShip,
+    Submarine,
+    SurfaceFacility,
+    SubterraneanFacility,
+}
 
 public sealed record PlanetaryDimensions(double LengthMetres, double WidthMetres, double HeightMetres);
 
@@ -17,11 +27,12 @@ public sealed record PlanetaryMovementOrder(GeodeticPosition Destination, double
 public sealed record PlanetaryEntityDefinition(string Id, string BodyId, string DatumId, PlanetaryEntityKind Kind,
     PlanetaryDimensions Dimensions, GeodeticPosition Anchor, double HeadingRadians, long AnchorAtTicks,
     PlanetaryMovementOrder? Order = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool TerrainRelative = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool TerrainRelative = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double DepthMetres = 0);
 
 public sealed record PlanetaryEntitySample(string Id, string BodyId, PlanetaryEntityKind Kind, PlanetaryDimensions Dimensions,
     GeodeticPosition Location, double HeadingRadians, CelestialState BodyFixedState, PlanetaryMovementOrder? ActiveOrder,
-    long? ArrivalTicks, bool TerrainRelative = false);
+    long? ArrivalTicks, bool TerrainRelative = false, double DepthMetres = 0, PlanetarySpatialRegion? SpatialRegion = null);
 
 public sealed record PlanetaryEntityKinematics(PlanetaryEntitySample Entity, CelestialState InertialState);
 
@@ -36,25 +47,21 @@ public sealed partial class SystemLab
 
     public void ConfigureGeography(PlanetarySurveyPacks? packs) => Geography = Geography.WithPacks(packs);
 
-    public string PlacePlanetaryEntity(string bodyId, PlanetaryEntityKind kind, GeodeticPosition position, double headingRadians, bool terrainRelative = false)
+    public string PlacePlanetaryEntity(string bodyId, PlanetaryEntityKind kind, GeodeticPosition position, double headingRadians,
+        bool terrainRelative = false, double depthMetres = 0)
     {
         var (shape, datum) = RequirePlanetaryPlacement(bodyId, kind);
-        var dimensions = kind switch
-        {
-            PlanetaryEntityKind.Installation => new PlanetaryDimensions(20, 20, 8),
-            PlanetaryEntityKind.GroundVehicle => new PlanetaryDimensions(6, 3, 2.5),
-            PlanetaryEntityKind.AtmosphericVehicle => new PlanetaryDimensions(12, 10, 4),
-            _ => throw new ArgumentException("Unknown fixture type.")
-        };
+        var dimensions = PlanetaryEntityArchetypes.Get(kind).DefaultDimensions;
         var id = $"planetary-{Guid.NewGuid():N}";
         var definition = new PlanetaryEntityDefinition(id, bodyId, datum, kind, dimensions,
             ValidateLocation(kind, position, terrainRelative), NormalizeHeading(headingRadians), ElapsedTicks,
-            TerrainRelative: terrainRelative);
+            TerrainRelative: terrainRelative, DepthMetres: depthMetres);
         AddPlanetaryFixture(new(definition, shape));
         return id;
     }
 
-    public void RepositionPlanetaryEntity(string bodyId, string entityId, GeodeticPosition position, double headingRadians, bool terrainRelative = false)
+    public void RepositionPlanetaryEntity(string bodyId, string entityId, GeodeticPosition position, double headingRadians,
+        bool terrainRelative = false, double depthMetres = 0)
     {
         var current = RequirePlanetaryFixture(bodyId, entityId);
         var definition = current.Definition;
@@ -64,17 +71,31 @@ public sealed partial class SystemLab
             HeadingRadians = NormalizeHeading(headingRadians),
             AnchorAtTicks = ElapsedTicks,
             Order = null,
-            TerrainRelative = terrainRelative
+            TerrainRelative = terrainRelative,
+            DepthMetres = depthMetres,
         };
         planetaryFixtures[bodyId][entityId] = new(next, current.Shape);
+    }
+
+    public bool RemovePlanetaryEntity(string bodyId, string entityId) =>
+        planetaryFixtures.TryGetValue(bodyId, out var items) && items.Remove(entityId);
+
+    public PlanetaryPlacementEvaluation ValidatePlanetaryPlacement(string bodyId, PlanetaryEntityKind kind,
+        GeodeticPosition location, double headingRadians, double? depthMetres = null, string? excludeEntityId = null)
+    {
+        var world = Geography.Resolve(bodyId);
+        var existing = PlanetaryEntitiesAt(bodyId, ElapsedTicks)
+            .Where(e => e.SpatialRegion is not null)
+            .Select(e => new PlanetarySpatialEntry(e.Id, e.Kind, e.SpatialRegion!));
+        return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres, existing, excludeEntityId);
     }
 
     public void OrderPlanetaryMovement(string bodyId, string entityId, double latitudeRadians, double longitudeRadians,
         double referenceSpeedKmPerSecond, ImmutableArray<double> terrainProfileKm = default)
     {
         var current = RequirePlanetaryFixture(bodyId, entityId);
-        if (current.Definition.Kind == PlanetaryEntityKind.Installation)
-            throw new ArgumentException("An installation cannot move.");
+        if (!PlanetaryEntityArchetypes.Get(current.Definition.Kind).CanMove)
+            throw new ArgumentException("This fixture cannot move.");
         var sample = current.Sample(ElapsedTicks);
         if (sample.Kind == PlanetaryEntityKind.GroundVehicle && sample.TerrainRelative && terrainProfileKm.IsDefault)
             throw new ArgumentException("A terrain-relative ground vehicle requires a prepared terrain profile.");
@@ -111,9 +132,8 @@ public sealed partial class SystemLab
         if (!celestialPositions.Bodies.TryGetValue(bodyId, out var body)) throw new KeyNotFoundException("Unknown celestial body.");
         var capability = kind switch
         {
-            PlanetaryEntityKind.Installation or PlanetaryEntityKind.GroundVehicle => BodyPlacementCapabilities.Ground,
             PlanetaryEntityKind.AtmosphericVehicle => BodyPlacementCapabilities.Atmospheric,
-            _ => throw new ArgumentException("Unknown fixture type.")
+            _ => BodyPlacementCapabilities.Ground,
         };
         if (body.Physical is not { } physical || (physical.Placement & capability) == 0
             || physical.Shape?.Observation?.Value is not { DatumId: { } datum } shape)
@@ -246,8 +266,10 @@ public sealed partial class SystemLab
                 * radiansPerSecond) : angle;
             var location = !moving ? Definition.Order!.Destination : travelled == 0 ? Definition.Anchor : LocationOnLeg(travelled);
             var (state, heading) = StateOnLeg(travelled, location, moving);
+            var region = PlanetarySpatialIndex.RegionForEntity(Shape, Definition.Kind, location, heading, Definition.Dimensions, Definition.DepthMetres);
             return new(Definition.Id, Definition.BodyId, Definition.Kind, Definition.Dimensions, location,
-                heading, state, moving ? Definition.Order : null, moving ? arrivalTicks : null, Definition.TerrainRelative);
+                heading, state, moving ? Definition.Order : null, moving ? arrivalTicks : null, Definition.TerrainRelative,
+                Definition.DepthMetres, region);
         }
 
         public double ArcKm => angle * Math.Sqrt(Shape.EquatorialRadiusKm * Shape.PolarRadiusKm);

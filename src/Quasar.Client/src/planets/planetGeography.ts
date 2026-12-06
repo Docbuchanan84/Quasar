@@ -67,6 +67,13 @@ export type GeographyPoint = Coordinate & SourceEvidence & {
     constituents?: { species: string; fraction: number; basis: string; partialPressurePa: number | null;
       densityKgPerCubicMetre: number | null }[]
   }) | null
+  biome?: (SourceEvidence & {
+    biomeId: string
+    name: string
+    category: string
+    localTemperatureK: number | null
+    moistureIndex: number | null
+  }) | null
 }
 
 export type InspectionLocation = Coordinate & { heightKm: number; depthKm?: number }

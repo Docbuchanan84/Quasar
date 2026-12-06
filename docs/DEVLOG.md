@@ -1,5 +1,48 @@
 # Development log
 
+## 2026-12-05 — Planetary Surface Placement MVP (5 archetypes + 2D/3D spatial regions), Biomes, Multi-Fluid Hydrography & Resource Realism
+
+- **Planetary placement archetypes & 2D/3D spatial index (`PlanetarySurfacePlacement.cs`, `SystemLab.Planetary.cs`, `SeededCampaign.cs`):**
+  - Added the 5 data-driven MVP placement archetypes (`TankCompany`, `NavalShip`,
+    `Submarine`, `SurfaceFacility`, `SubterraneanFacility`) while keeping legacy
+    fixture kinds backward-compatible.
+  - Enforced authoritative domain rules via `PlanetaryPlacementValidator`:
+    solid land for tanks/facilities/subterranean facilities, eligible ocean
+    fluids (`Water`, `Brine`, `Methane`, `Ethane`) + draft for ships, submerged
+    `Water`/`Brine` above the seabed for submarines, and player-configured
+    burial depth (`10–10,000 m`) for subterranean facilities.
+  - Added authoritative `PlanetarySpatialRegion` (oriented 2D footprint + 3D
+    vertical slab + body-fixed ECEF bounding sphere) and `PlanetarySpatialIndex`
+    (exact 2D OBB SAT overlap, 3D volume overlap, point & radius queries) so
+    downstream systems can detect surface, submerged, and underground entities.
+  - Persisted sparse `ScopedPlanetaryEntityRecord` entries in
+    `SeededCampaignCheckpoint` (backward-compatible with existing SQLite saves)
+    and wired full Seeded + Legacy placement, validation, and removal APIs
+    (`UniverseSession.Planetary.cs`, `UniverseEndpoints.cs`, `LabSession.Planetary.cs`,
+    `PlanetaryEndpoints.cs`).
+- **Surface fidelity: biomes, multi-fluid hydrography, rivers & resources (`PlanetaryBiomes.cs`, `PlanetaryBackbone.cs`, `PlanetaryGeology.cs`, `PlanetaryLocalGeography.cs`):**
+  - Added separated `IPlanetaryBiomeProvider` / `PlanetaryBiomeClassifier`
+    covering marine, exotic hydrocarbon/brine seas, cryospheric, vegetated,
+    arid, alpine, volcanic, barren, and atmospheric regimes, exposed in point
+    queries and tiles (`BiomeIds`) with a new **Biomes** map layer.
+  - Encoded surface liquid chemistry (`Water`, `Brine`, `Methane`, `Ethane`) in
+    `BackboneCell.Flags` (0 bytes extra memory), generating Titan-like
+    cryo-hydrocarbon seas on dense-atmosphere frozen worlds and tracing real
+    downhill Priority-Flood river polylines (`ExtractMappedRivers`).
+  - Added C1-smooth tectonic mountain ridges in `PlanetaryBackboneBuilder` and
+    province-coupled geological resource occurrences (`iron-oxide-ore`,
+    `sulfide-ore`, `titanium-ilmenite`, `rare-earth-elements`, `hydrocarbons`,
+    `water-ice`).
+- **Finely pointed 2D/3D placement UI (`ContextualWorkspaces.tsx`, `PlanetWorkspace.tsx`, `PlanetMap2d.tsx`, `PlanetMap3d.tsx`, `terrainTiles.ts`):**
+  - Added live-validated Surface Placement directly in Planetary Details for
+    both Seeded campaigns and Legacy Sol (tap/click map picking, numeric
+    lat/lon/heading/depth controls, 2D oriented footprint boxes at zoom up to
+    2048×, distinct 2D/3D archetype icons, overlap badges, and removal).
+- **Architecture documentation:** Created
+  [`docs/PLANETARY_SURFACE_SYSTEMS.md`](PLANETARY_SURFACE_SYSTEMS.md) detailing
+  subsystem separation and extension hooks for upcoming hydrography, terrain,
+  biome, and resource work.
+
 ## 2026-12-05 — Fix 3D globe north-up UV orientation, deep-zoom orbit-line alignment, and seeded station icons
 
 - **3D globe & 2D North-Polar orientation (`MultiscaleMap3d.tsx`, `planetArtCanvas.ts`):**

@@ -3,17 +3,78 @@ import { Application, Container, Graphics, ImageSource, Sprite, Texture } from '
 import { MapGesture, wheelPixels } from '../mapGestures'
 import { PlanetMapControls, type MapAction } from './PlanetMapControls'
 import { projectCoordinate, unprojectCoordinate, wrapLongitude } from './planetProjection'
-import { fixtureKinds, type FixtureKind, type PlanetMapProps } from './planetary'
+import { fixtureKinds, type FixtureKind, type PlanetaryEntity, type PlanetMapProps } from './planetary'
 import { tileBounds, type TerrainVisual } from './terrainTiles'
 
 const markerColor = (kind: FixtureKind) => fixtureKinds.find((fixture) => fixture.kind === kind)?.color ?? 0xffffff
 
-function drawMarker(graphics: Graphics, kind: FixtureKind, x: number, y: number, selected: boolean) {
-  if (selected) graphics.circle(x, y, 13).stroke({ color: 0xf8ffff, width: 1.5 })
-  if (kind === 'installation') graphics.rect(x - 5, y - 5, 10, 10)
-  else if (kind === 'groundVehicle') graphics.circle(x, y, 6)
-  else graphics.poly([x, y - 8, x + 7, y + 5, x - 7, y + 5])
-  graphics.fill(markerColor(kind)).stroke({ color: 0x08131c, width: 1.5 })
+function drawEntityFootprint(
+  graphics: Graphics,
+  entity: PlanetaryEntity,
+  x: number,
+  y: number,
+  sizePx: number,
+  equatorialRadiusKm: number,
+  selected: boolean,
+) {
+  const region = entity.spatialRegion
+  if (!region) return
+  const cosLat = Math.max(0.08, Math.cos((entity.latitudeDegrees * Math.PI) / 180))
+  const pxPerKmLat = sizePx / (Math.PI * Math.max(1, equatorialRadiusKm))
+  const pxPerKmLon = pxPerKmLat / cosLat
+  const halfLKm = region.lengthMetres / 2000
+  const halfWKm = region.widthMetres / 2000
+  const approxSpanPx = Math.hypot(halfLKm * pxPerKmLon, halfWKm * pxPerKmLat) * 2
+  if (approxSpanPx < 4 && !selected) return
+
+  const hRad = (region.headingDegrees * Math.PI) / 180
+  const sinH = Math.sin(hRad)
+  const cosH = Math.cos(hRad)
+  // Forward = (+sinH east, +cosH north), Right = (+cosH east, -sinH north); screen Y is south-down (-north)
+  const corners: [number, number][] = [
+    [halfLKm, halfWKm],
+    [halfLKm, -halfWKm],
+    [-halfLKm, -halfWKm],
+    [-halfLKm, halfWKm],
+  ]
+  const pts: number[] = []
+  for (const [f, r] of corners) {
+    const eastKm = f * sinH + r * cosH
+    const northKm = f * cosH - r * sinH
+    pts.push(x + eastKm * pxPerKmLon, y - northKm * pxPerKmLat)
+  }
+  const color = markerColor(entity.kind)
+  const has3dOverlap = (entity.overlapping3dEntityIds?.length ?? 0) > 0
+  graphics
+    .poly(pts)
+    .fill({ color, alpha: selected ? 0.24 : 0.14 })
+    .stroke({ color: has3dOverlap ? 0xff9b54 : color, width: selected ? 1.8 : 1.2, alpha: 0.9 })
+}
+
+function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: number, selected: boolean) {
+  const { kind } = entity
+  const color = markerColor(kind)
+  const has3dOverlap = (entity.overlapping3dEntityIds?.length ?? 0) > 0
+  if (has3dOverlap) graphics.circle(x, y, 11).stroke({ color: 0xff9b54, width: 1.4, alpha: 0.9 })
+  if (selected) graphics.circle(x, y, 13.5).stroke({ color: 0xf8ffff, width: 1.6 })
+
+  if (kind === 'surfaceFacility' || kind === 'installation') {
+    graphics.rect(x - 5.5, y - 5.5, 11, 11).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+  } else if (kind === 'subterraneanFacility') {
+    graphics.rect(x - 6, y - 6, 12, 12).stroke({ color, width: 1.6 })
+    graphics.rect(x - 3.5, y - 3.5, 7, 7).fill(color).stroke({ color: 0x08131c, width: 1.2 })
+  } else if (kind === 'tankCompany') {
+    graphics.poly([x, y - 7.5, x + 7.5, y, x, y + 7.5, x - 7.5, y]).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+  } else if (kind === 'navalShip') {
+    graphics.poly([x, y - 8, x + 6, y + 6, x, y + 3, x - 6, y + 6]).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+  } else if (kind === 'submarine') {
+    graphics.roundRect(x - 7, y - 4, 14, 8, 4).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+    graphics.circle(x, y, 2).fill(0x08131c)
+  } else if (kind === 'groundVehicle') {
+    graphics.circle(x, y, 6).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+  } else {
+    graphics.poly([x, y - 8, x + 7, y + 5, x - 7, y + 5]).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+  }
 }
 
 export default function PlanetMap2d(props: PlanetMapProps) {
@@ -150,8 +211,9 @@ export default function PlanetMap2d(props: PlanetMapProps) {
             const point = projectCoordinate(entity)
             const sx = cx + point.x * size
             const sy = y + point.y * size
-            if (sx < -15 || sx > width + 15) continue
-            drawMarker(graphics, entity.kind, sx, sy, selectedId === entity.id)
+            if (sx < -40 || sx > width + 40) continue
+            drawEntityFootprint(graphics, entity, sx, sy, size, current.current.datum.equatorialRadiusKm, selectedId === entity.id)
+            drawMarker(graphics, entity, sx, sy, selectedId === entity.id)
             markers.push({ id: entity.id, x: sx, y: sy })
           }
           if (target) {
@@ -185,7 +247,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         panX = wrapLongitude((panX + dx / size) * 360) / 360
         panY = Math.max(-0.25, Math.min(0.25, panY + dy / size))
       }
-      const changeZoom = (factor: number) => { zoom = Math.max(1, Math.min(96, zoom * factor)) }
+      const changeZoom = (factor: number) => { zoom = Math.max(1, Math.min(2048, zoom * factor)) }
       action.current = (control) => {
         if (control === 'reset') {
           zoom = 1

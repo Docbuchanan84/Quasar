@@ -213,10 +213,17 @@ export default function PlanetMap3d(props: PlanetMapProps) {
         for (const entity of entities) {
           let marker = markers.get(entity.id)
           if (!marker) {
-            if (entity.kind === 'installation') marker = MeshBuilder.CreateBox(entity.id, { size: 0.065 }, scene)
-            else if (entity.kind === 'atmosphericVehicle')
-              marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 0, size: 0.048 }, scene)
-            else marker = MeshBuilder.CreateSphere(entity.id, { diameter: 0.07, segments: 8 }, scene)
+            if (entity.kind === 'installation' || entity.kind === 'surfaceFacility' || entity.kind === 'subterraneanFacility') {
+              marker = MeshBuilder.CreateBox(entity.id, { size: entity.kind === 'subterraneanFacility' ? 0.058 : 0.068 }, scene)
+            } else if (entity.kind === 'atmosphericVehicle' || entity.kind === 'tankCompany') {
+              marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 1, size: 0.044 }, scene)
+            } else if (entity.kind === 'navalShip') {
+              marker = MeshBuilder.CreateBox(entity.id, { width: 0.036, height: 0.082, depth: 0.036 }, scene)
+            } else if (entity.kind === 'submarine') {
+              marker = MeshBuilder.CreateCylinder(entity.id, { diameter: 0.034, height: 0.074, tessellation: 8 }, scene)
+            } else {
+              marker = MeshBuilder.CreateSphere(entity.id, { diameter: 0.07, segments: 8 }, scene)
+            }
             marker.metadata = { entityId: entity.id }
             marker.renderingGroupId = 1
             markers.set(entity.id, marker)

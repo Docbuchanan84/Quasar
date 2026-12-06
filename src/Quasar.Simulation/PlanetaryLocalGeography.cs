@@ -71,7 +71,8 @@ public sealed record CanonicalGeographyTile(
     string Source,
     string? VerticalDatum,
     double TileSpacingKm,
-    long EstimatedBytes)
+    long EstimatedBytes,
+    string?[]? BiomeIds = null)
 {
     /// <summary>Canonical geodetic coordinate for a vertex on the equirectangular display tile grid.</summary>
     public static GeodeticPosition PointAtVertex(int level, int x, int y, int side, int row, int column)
@@ -206,6 +207,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         var hydro = new string?[length];
         var geology = new string?[length];
         var resources = new string?[length];
+        var biomes = new string?[length];
 
         for (var row = 0; row < side; row++)
         {
@@ -215,6 +217,8 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
                 var surface = world.SampleSurface(point, spacingKm);
                 var water = world.SampleWater(point, surface);
                 var unit = world.SampleGeologyUnit(point, surface, water);
+                var atmo = world.SampleAtmosphere(point, surface);
+                var biome = PlanetaryBiomeClassifier.Default.Classify(world.Body, point, surface, water, atmo, world.Seed);
                 var index = row * side + column;
                 relief[index] = Metres(surface.NamedElevationKm);
                 var datumOffset = surface.NamedElevationKm - surface.EllipsoidHeightKm;
@@ -223,6 +227,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
                 hydro[index] = HydroName(water.Coverage);
                 geology[index] = unit?.Name;
                 resources[index] = unit is null ? null : world.SampleTileResource(point, surface, water);
+                biomes[index] = biome.BiomeId;
             }
         }
 
@@ -238,7 +243,8 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             description.Source,
             description.VerticalDatum,
             spacingKm,
-            estimatedBytes);
+            estimatedBytes,
+            biomes);
 
         static double? Metres(double? heightKm) => heightKm is { } value ? Math.Round(value * 1000.0, 1) : null;
     }

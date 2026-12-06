@@ -1,4 +1,4 @@
-export type TerrainLayer = 'imagery' | 'elevation' | 'relief' | 'water' | 'geology' | 'resources'
+export type TerrainLayer = 'imagery' | 'biomes' | 'elevation' | 'relief' | 'water' | 'geology' | 'resources'
 
 export type TileAddress = { level: number; x: number; y: number }
 
@@ -11,6 +11,7 @@ export type TerrainTile = TileAddress & {
   riverLines?: number[][][] | null
   geologyUnits?: (string | null)[] | null
   resourceMaterials?: (string | null)[] | null
+  biomeIds?: (string | null)[] | null
   worldVersion?: string | null
   source?: string | null
   verticalDatum?: string | null
@@ -174,6 +175,45 @@ const resourcePalette = [
   [246, 207, 87], [156, 218, 250], [255, 146, 103], [188, 244, 159], [238, 168, 240],
 ]
 
+const biomeColors: Record<string, [number, number, number]> = {
+  'temperate-ocean': [32, 102, 154],
+  'abyssal-ocean': [16, 46, 88],
+  'polar-ocean': [44, 118, 158],
+  'sea-ice': [200, 226, 242],
+  'hydrocarbon-sea': [144, 104, 52],
+  'hydrocarbon-lake': [168, 122, 62],
+  'hydrocarbon-channel': [182, 134, 72],
+  'brine-sea': [48, 138, 146],
+  'freshwater-lake': [64, 162, 204],
+  'river-corridor': [82, 186, 218],
+  'polar-ice-sheet': [226, 236, 244],
+  'tundra': [132, 152, 128],
+  'boreal-forest': [52, 98, 72],
+  'temperate-forest': [58, 128, 74],
+  'temperate-grassland': [122, 158, 86],
+  'wetland-basin': [66, 142, 118],
+  'savanna': [168, 158, 84],
+  'tropical-rainforest': [32, 108, 56],
+  'hot-desert': [204, 174, 118],
+  'cold-desert': [168, 156, 134],
+  'alpine-mountain': [156, 152, 148],
+  'cryo-ice-plains': [174, 206, 226],
+  'tectonic-ice-ridges': [136, 172, 198],
+  'cryo-barrens': [142, 162, 178],
+  'volcanic-basalt': [108, 76, 68],
+  'volcanic-highlands': [136, 74, 56],
+  'lava-plains': [186, 84, 42],
+  'dusty-lowlands': [172, 114, 76],
+  'arid-barrens': [152, 102, 74],
+  'cratered-highlands': [156, 160, 166],
+  'regolith-barrens': [114, 118, 124],
+  'atmospheric-envelope': [122, 152, 192],
+}
+
+export function biomeCellColor(biomeId: string): [number, number, number] {
+  return biomeColors[biomeId] ?? (categoryColor(biomeId, geologyPalette) as [number, number, number])
+}
+
 function categoryColor(value: string, palette: number[][]) {
   let hash = 0
   for (let i = 0; i < value.length; i++) hash = Math.imul(hash, 31) + value.charCodeAt(i) | 0
@@ -295,7 +335,7 @@ export function makeTerrainVisual(
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = textureSize
   const context = canvas.getContext('2d')!
-  const { side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres, resourceMaterials } = tile
+  const { side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres, resourceMaterials, biomeIds } = tile
   const cells = side - 1
   const bounds = tileBounds(tile)
   const renderProceduralImagery = style.layer === 'imagery' && !imageryTheme?.hasStaticPhoto
@@ -328,6 +368,17 @@ export function makeTerrainVisual(
             imageryTheme,
           )
           alpha = 248
+        } else if (style.layer === 'biomes' && biomeIds?.[i]) {
+          const base = biomeCellColor(biomeIds[i])
+          if (a != null && b != null && c != null && d != null) {
+            const eastGradient = (b + c - a - d) / (2 * eastWestDistance)
+            const northGradient = (a + b - c - d) / (2 * northSouthDistance)
+            const shade = 0.78 + 0.34 * Math.min(1, Math.max(0, ((eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)) * 0.72))
+            rgb = [clampByte(base[0] * shade), clampByte(base[1] * shade), clampByte(base[2] * shade)]
+          } else {
+            rgb = base
+          }
+          alpha = 240
         } else if (style.layer === 'water') {
           const waterClass = hydrologyClasses?.[i]?.toLowerCase() ?? ''
           const liquid = liquidSurfacesMetres?.[i]
