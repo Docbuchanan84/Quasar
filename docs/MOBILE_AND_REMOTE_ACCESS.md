@@ -1,6 +1,10 @@
 # iPhone play and remote access
 
-## Current validation
+## Current acceptance gate — 5 December 2026
+
+Main now includes Universe Generation 0.1, Unified Game Interface 0.1, seeded spacecraft operations, save forks, and procedural 2D/3D planets. The unified milestone passed 449 .NET and 45 client tests plus lint, formatting and production build at its recorded revision; later changes include focused regressions. No fresh physical-device validation or deployed revision is independently established here. Test the actual iPhone 17 Pro Safari in portrait/landscape: multiscale zoom and switching, tap/long-press selection, Details, planetary globe/terrain, save forks and checkpoint loads, spacecraft orders and clock, developer tools, reconnect and backgrounding. Record browser/iOS versions and release revision. Earlier phone 2D and Lock Screen evidence below remains valid for its historical scope, not blanket acceptance of the new build.
+
+## Earlier confirmed validation — November 2026
 
 The owner supplied an iPhone Lock Screen screenshot on 11 November 2026
 showing Quasar’s alert for Pathfinder arriving at Earth and the game pausing.
