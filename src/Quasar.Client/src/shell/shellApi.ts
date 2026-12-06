@@ -1,4 +1,4 @@
-import type { Campaign } from '../campaigns.ts'
+import type { Campaign, CheckpointList } from '../campaigns.ts'
 import {
   observerHeaders,
   UniverseApiError,
@@ -32,6 +32,8 @@ export type StoredCampaignEntryView = {
   readonly updatedUtc: string | null
   readonly headSequence: number | null
   readonly error: string | null
+  readonly latestCheckpointLabel?: string | null
+  readonly checkpointCount?: number
 }
 
 export type LegacyFamilyShellView = {
@@ -125,6 +127,8 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 export const shellApi = {
   getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
+  listCheckpoints: (campaignId: string, signal?: AbortSignal) =>
+    getJson<CheckpointList>(`/api/campaigns/${encodeURIComponent(campaignId)}/checkpoints`, signal),
   setForeground: (family: CampaignFamily, campaignId: string) =>
     postJson<ShellForegroundSelection>('/api/shell/foreground', { family, campaignId }),
   queryGalaxyBounds: (

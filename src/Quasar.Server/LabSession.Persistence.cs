@@ -99,6 +99,16 @@ public sealed partial class LabSession
         }
     }
 
+    internal SystemLabState ExportActiveStateForSwitch()
+    {
+        lock (gate)
+        {
+            if (running)
+                throw new InvalidOperationException("Stop time processing before saving as a new campaign.");
+            return RequireWorld().ExportState();
+        }
+    }
+
     internal CampaignCapture? CaptureDirtySave(bool periodic, AutosaveSettings options)
     {
         lock (gate)

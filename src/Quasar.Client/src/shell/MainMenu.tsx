@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import ArrivalNotifications from '../ArrivalNotifications.tsx'
+import { checkpointName, formatSaveDate, type Checkpoint } from '../campaigns.ts'
 import { formatTime } from '../lab.ts'
 import type { CampaignFamily } from '../map-multiscale/types.ts'
-import type { ShellStateView } from './shellApi.ts'
+import { shellApi, type ShellStateView } from './shellApi.ts'
 
 type MenuSection = 'overview' | 'new' | 'load' | 'settings' | 'credits'
 
@@ -16,7 +17,7 @@ export type MainMenuProps = {
   readonly onContinue: () => void
   readonly onCreateSeeded: (name: string, presetId: string, seedHex: string) => void
   readonly onCreateLegacy: (name: string) => void
-  readonly onLoadCampaign: (family: CampaignFamily, campaignId: string) => void
+  readonly onLoadCampaign: (family: CampaignFamily, campaignId: string, checkpointId?: string) => void
   readonly onOpenTools: () => void
   readonly onRefresh: () => void
 }
@@ -46,9 +47,50 @@ export default function MainMenu({
   const [campaignName, setCampaignName] = useState('New Frontier')
   const [presetId, setPresetId] = useState('dev-small')
   const [seedHex, setSeedHex] = useState('')
+  const [expandedCampaignId, setExpandedCampaignId] = useState<string | null>(null)
+  const [checkpointsByCampaign, setCheckpointsByCampaign] = useState<Record<string, Checkpoint[]>>({})
+  const [checkpointsLoadingId, setCheckpointsLoadingId] = useState<string | null>(null)
+  const [checkpointsError, setCheckpointsError] = useState<Record<string, string>>({})
 
   const cont = shellState?.continueTarget
   const stored = shellState?.storedCampaigns ?? []
+
+  const fetchCheckpoints = async (campaignId: string) => {
+    setCheckpointsLoadingId(campaignId)
+    setCheckpointsError((prev) => {
+      if (!prev[campaignId]) return prev
+      const next = { ...prev }
+      delete next[campaignId]
+      return next
+    })
+    try {
+      const result = await shellApi.listCheckpoints(campaignId)
+      setCheckpointsByCampaign((prev) => ({ ...prev, [campaignId]: result.checkpoints }))
+    } catch (err) {
+      setCheckpointsError((prev) => ({
+        ...prev,
+        [campaignId]: err instanceof Error ? err.message : 'Could not load checkpoints.',
+      }))
+    } finally {
+      setCheckpointsLoadingId((current) => (current === campaignId ? null : current))
+    }
+  }
+
+  const toggleCheckpoints = (campaignId: string) => {
+    if (expandedCampaignId === campaignId) {
+      setExpandedCampaignId(null)
+      return
+    }
+    setExpandedCampaignId(campaignId)
+    void fetchCheckpoints(campaignId)
+  }
+
+  const handleRefreshAll = () => {
+    onRefresh()
+    if (expandedCampaignId) {
+      void fetchCheckpoints(expandedCampaignId)
+    }
+  }
 
   const handleCreateSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -263,8 +305,8 @@ export default function MainMenu({
                     />
                   </label>
                   <p className="muted" style={{ margin: 0, fontSize: '0.78rem' }}>
-                    Starts with Sol surveyed and active in a continuous 3D star region. Seeded multi-system flight
-                    orders are planned for a subsequent milestone.
+                    Starts with Sol surveyed and active in a continuous 3D star region, with Pathfinder in Earth orbit,
+                    full flight controls, continuous host clock, and Developer Tools vessel spawning.
                   </p>
                 </>
               ) : (
@@ -287,7 +329,7 @@ export default function MainMenu({
             <>
               <div className="shell-row">
                 <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Stored Campaigns</h2>
-                <button type="button" className="shell-btn" onClick={onRefresh} disabled={busy}>
+                <button type="button" className="shell-btn" onClick={handleRefreshAll} disabled={busy}>
                   Refresh
                 </button>
               </div>
@@ -296,32 +338,97 @@ export default function MainMenu({
                   No saved campaigns found in host storage.
                 </p>
               ) : (
-                <ul className="nav-tree-list" style={{ gap: '0.4rem' }}>
-                  {stored.map((item) => (
-                    <li key={`${item.family}:${item.id}`} className="shell-notice">
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem' }}>
-                        <div>
-                          <span className={`shell-badge ${item.family}`}>
-                            {item.family === 'seeded' ? 'Seeded Universe' : 'Legacy Sol'}
-                          </span>{' '}
-                          <strong>{item.displayName}</strong>
-                        </div>
-                        <span className="menu-action-sub">
-                          {item.error
-                            ? item.error
-                            : `Last saved: ${item.updatedUtc ? new Date(item.updatedUtc).toLocaleString() : 'Unknown'} · seq ${item.headSequence ?? 0}`}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="shell-btn primary"
-                        disabled={busy || Boolean(item.error)}
-                        onClick={() => onLoadCampaign(item.family, item.id)}
+                <ul className="nav-tree-list" style={{ gap: '0.45rem' }}>
+                  {stored.map((item) => {
+                    const isExpanded = expandedCampaignId === item.id
+                    const cpCount = item.checkpointCount ?? 0
+                    const checkpoints = checkpointsByCampaign[item.id]
+                    const cpError = checkpointsError[item.id]
+                    const cpLoading = checkpointsLoadingId === item.id
+                    return (
+                      <li
+                        key={`${item.family}:${item.id}`}
+                        className="shell-notice menu-campaign-card"
                       >
-                        Load
-                      </button>
-                    </li>
-                  ))}
+                        <div className="menu-campaign-header">
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.18rem', minWidth: 0 }}>
+                            <div>
+                              <span className={`shell-badge ${item.family}`}>
+                                {item.family === 'seeded' ? 'Seeded Universe' : 'Legacy Sol'}
+                              </span>{' '}
+                              <strong>{item.displayName}</strong>
+                            </div>
+                            <span className="menu-action-sub">
+                              {item.error
+                                ? item.error
+                                : `Last saved: ${item.updatedUtc ? new Date(item.updatedUtc).toLocaleString() : 'Unknown'} · #${item.headSequence ?? 0}${item.latestCheckpointLabel ? ` (“${item.latestCheckpointLabel}”)` : ''}`}
+                            </span>
+                          </div>
+                          <div className="menu-campaign-actions">
+                            {!item.error && (
+                              <button
+                                type="button"
+                                className="shell-btn"
+                                disabled={busy}
+                                aria-expanded={isExpanded}
+                                onClick={() => toggleCheckpoints(item.id)}
+                              >
+                                {isExpanded ? 'Hide Saves' : `Saves${cpCount > 0 ? ` (${cpCount})` : ''}`}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="shell-btn primary"
+                              disabled={busy || Boolean(item.error)}
+                              onClick={() => onLoadCampaign(item.family, item.id)}
+                            >
+                              Load
+                            </button>
+                          </div>
+                        </div>
+
+                        {isExpanded && (
+                          <div className="menu-checkpoint-drawer">
+                            {cpLoading && (
+                              <span className="menu-action-sub">Loading checkpoints…</span>
+                            )}
+                            {cpError && (
+                              <span className="menu-action-sub" style={{ color: '#ffb8b8' }}>
+                                {cpError}
+                              </span>
+                            )}
+                            {!cpLoading && !cpError && checkpoints && checkpoints.length === 0 && (
+                              <span className="menu-action-sub">No checkpoints found for this campaign.</span>
+                            )}
+                            {!cpLoading && !cpError && checkpoints && checkpoints.length > 0 && (
+                              <ul className="menu-checkpoint-list">
+                                {checkpoints.map((cp) => (
+                                  <li key={cp.id} className="menu-checkpoint-row">
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.1rem', minWidth: 0 }}>
+                                      <span className="menu-checkpoint-title">
+                                        <strong>#{cp.sequence}</strong> · {checkpointName(cp)}
+                                      </span>
+                                      <span className="menu-action-sub">
+                                        {formatTime(cp.simulationTicks)} · {formatSaveDate(cp.createdUtc)}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="shell-btn"
+                                      disabled={busy}
+                                      onClick={() => onLoadCampaign(item.family, item.id, cp.id)}
+                                    >
+                                      Load
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
                 </ul>
               )}
             </>

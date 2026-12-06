@@ -275,7 +275,9 @@ export function useVersionedLabSession<T extends SessionVersion & { running: boo
           text:
             route === 'new'
               ? 'Campaign created. Time is paused.'
-              : 'Campaign loaded. Time is paused.',
+              : route === 'save-as'
+                ? 'Saved as new campaign. Time is paused.'
+                : 'Campaign loaded. Time is paused.',
         })
       }
       return true

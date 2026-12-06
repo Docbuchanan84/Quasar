@@ -385,8 +385,19 @@ export const universeApi = {
       revision,
       label,
     }),
-  loadCampaign: (instanceId: string, revision: number, campaignId: string) =>
-    postJson<UniverseStatus>('/api/universe/campaigns/load', { instanceId, revision, campaignId }),
+  saveAsCampaign: (instanceId: string, revision: number, displayName: string) =>
+    postJson<UniverseStatus>('/api/universe/campaigns/save-as', {
+      instanceId,
+      revision,
+      displayName,
+    }),
+  loadCampaign: (instanceId: string, revision: number, campaignId: string, checkpointId?: string) =>
+    postJson<UniverseStatus>('/api/universe/campaigns/load', {
+      instanceId,
+      revision,
+      campaignId,
+      ...(checkpointId ? { checkpointId } : {}),
+    }),
   queryGalaxy: (
     mode: UniverseMode,
     observerId: string,

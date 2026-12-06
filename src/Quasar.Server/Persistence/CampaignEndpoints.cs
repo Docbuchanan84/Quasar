@@ -47,6 +47,13 @@ internal static class CampaignEndpoints
             Respond(logger, () => Results.Json(lifecycle.Save(version, "Manual save"), statusCode: 201)));
         api.MapPost("/save-named", (NamedSaveRequest request, CampaignLifecycle lifecycle, ILogger<CampaignLifecycle> logger) =>
             Respond(logger, () => Results.Json(lifecycle.Save(request.Version, request.Label), statusCode: 201)));
+        api.MapPost("/save-as", (NewCampaignRequest request, CampaignLifecycle lifecycle, ShellForegroundTracker foreground, ILogger<CampaignLifecycle> logger) =>
+            Respond(logger, () =>
+            {
+                var created = lifecycle.SaveAs(request.Version, request.DisplayName);
+                if (created.Campaign is { } info) foreground.Set("legacy", info.Id);
+                return Results.Json(created, statusCode: 201);
+            }));
         api.MapPost("/load", (LoadCheckpointRequest request, CampaignLifecycle lifecycle, ShellForegroundTracker foreground, ILogger<CampaignLifecycle> logger) =>
             Respond(logger, () =>
             {

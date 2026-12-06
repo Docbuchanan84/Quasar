@@ -127,8 +127,15 @@
   margin: 0;
 }
 .geography-inspection summary {
-  padding: 6px 0;
+  padding: 10px 4px;
+  line-height: 1.4;
   cursor: pointer;
+  font-weight: 600;
+  color: #b8ddf5;
+}
+.geography-point details {
+  scroll-margin-bottom: 6rem;
+  padding-bottom: 0.35rem;
 }
 .geography-point-form input {
   width: 100%;

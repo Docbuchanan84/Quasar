@@ -1,5 +1,27 @@
 # Development log
 
+## 2026-12-05 — Save As New campaigns, loadable checkpoints in Main Menu, and mobile footer clearance
+
+- Added **Save As New** alongside **Save Checkpoint** for both Seeded Universe
+  (`POST /api/universe/campaigns/save-as`, `UniverseSession.SaveAsNewCampaign`)
+  and Legacy Sol (`POST /api/campaigns/save-as`, `CampaignLifecycle.SaveAs`) so
+  players can either record a named checkpoint inside the active campaign or
+  fork the current simulation state into a separate stored campaign entry.
+- Extended `/api/shell/state` (`StoredCampaignEntryView`) with
+  `latestCheckpointLabel` and `checkpointCount`, updated
+  `POST /api/universe/campaigns/load` to accept an optional `checkpointId`, and
+  added an expandable **Saves (N)** checkpoint drawer on each campaign card in
+  Main Menu → Load Campaign (`MainMenu.tsx`) so players can inspect and load
+  any named checkpoint or recovery autosave directly.
+- Added HTTP integration test
+  `SaveAsCreatesSeparateCampaignAndCheckpointsAreDiscoverableAndLoadable` in
+  `tests/Quasar.Simulation.Tests/ShellAndMultiscaleApiTests.cs`.
+- Fixed fixed mobile bottom navigation bar (`.mobile-bottom-nav`) overlapping
+  bottom content in full-page workspaces (such as the `Geology and resources`
+  dropdown in planetary Details) by adding safe-area-aware bottom clearance on
+  `.shell-page` and `main.map-workbench` under `@media (max-width: 960px)` in
+  `shell.css` and comfortable disclosure padding/scroll margins in `planets.css`.
+
 ## 2026-12-05 — Smooth high-zoom planetary contours, compact filterable/sortable navigator, PC viewport lock, and inspector previews
 
 - Fixed squared-off/stair-stepped contours at higher zoom levels on generated

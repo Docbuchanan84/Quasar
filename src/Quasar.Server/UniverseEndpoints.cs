@@ -29,10 +29,18 @@ internal static class UniverseEndpoints
                 session.SaveNamed(request.Version, request.Label),
                 statusCode: StatusCodes.Status201Created)));
 
+        api.MapPost("/campaigns/save-as", (SaveAsSeededRequest request, UniverseSession session, ShellForegroundTracker foreground) =>
+            Handle(() =>
+            {
+                var created = session.SaveAsNewCampaign(request.Version, request.DisplayName);
+                if (created.Campaign is { } info) foreground.Set("seeded", info.Id);
+                return Results.Json(created, statusCode: StatusCodes.Status201Created);
+            }));
+
         api.MapPost("/campaigns/load", (LoadSeededRequest request, UniverseSession session, ShellForegroundTracker foreground) =>
             Handle(() =>
             {
-                var loaded = session.LoadCampaign(request.Version, request.CampaignId);
+                var loaded = session.LoadCampaign(request.Version, request.CampaignId, request.CheckpointId);
                 if (loaded.Campaign is { } info) foreground.Set("seeded", info.Id);
                 return Results.Ok(loaded);
             }));
@@ -329,7 +337,12 @@ internal static class UniverseEndpoints
         public SessionVersion Version => new(InstanceId, Revision);
     }
 
-    private sealed record LoadSeededRequest(string InstanceId, long Revision, Guid CampaignId)
+    private sealed record SaveAsSeededRequest(string InstanceId, long Revision, string DisplayName)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record LoadSeededRequest(string InstanceId, long Revision, Guid CampaignId, Guid? CheckpointId = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);
     }

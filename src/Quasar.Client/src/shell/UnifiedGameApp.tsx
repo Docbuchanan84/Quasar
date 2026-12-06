@@ -1023,7 +1023,7 @@ export default function UnifiedGameApp() {
     }
   }
 
-  const handleLoadCampaign = async (family: CampaignFamily, campaignId: string) => {
+  const handleLoadCampaign = async (family: CampaignFamily, campaignId: string, checkpointId?: string) => {
     setBusy(true)
     setBannerError(null)
     setSelectedRef(null)
@@ -1031,7 +1031,7 @@ export default function UnifiedGameApp() {
     setSailDraft(null)
     try {
       if (family === 'seeded') {
-        if (shellState?.seeded.hasCampaign && shellState.seeded.campaign?.id === campaignId) {
+        if (!checkpointId && shellState?.seeded.hasCampaign && shellState.seeded.campaign?.id === campaignId) {
           await shellApi.setForeground('seeded', campaignId)
           navigate({ view: 'campaign-map', family: 'seeded', campaignId })
         } else if (shellState) {
@@ -1039,18 +1039,21 @@ export default function UnifiedGameApp() {
             shellState.seeded.instanceId,
             shellState.seeded.revision,
             campaignId,
+            checkpointId,
           )
           setSeededStatus(loaded)
           await refreshShell()
           navigate({ view: 'campaign-map', family: 'seeded', campaignId })
         }
       } else {
-        if (shellState?.legacy.hasCampaign && shellState.legacy.campaign?.id === campaignId) {
+        if (!checkpointId && shellState?.legacy.hasCampaign && shellState.legacy.campaign?.id === campaignId) {
           await shellApi.setForeground('legacy', campaignId)
           navigate({ view: 'campaign-map', family: 'legacy', campaignId })
         } else {
           const expectedInst = legacyStatus?.instanceId ?? shellState?.legacy.instanceId ?? ''
-          const ok = await legacyCampaignAction({ route: 'continue', campaignId }, expectedInst)
+          const ok = checkpointId
+            ? await legacyCampaignAction({ route: 'load', campaignId, checkpointId }, expectedInst)
+            : await legacyCampaignAction({ route: 'continue', campaignId }, expectedInst)
           if (ok) {
             await refreshShell()
             navigate({ view: 'campaign-map', family: 'legacy', campaignId })
@@ -1073,17 +1076,59 @@ export default function UnifiedGameApp() {
       if (activeFamily === 'seeded' && seededStatus?.hasCampaign) {
         const saved = await universeApi.saveCampaign(seededStatus.instanceId, seededStatus.revision, label)
         setBannerNotice(`Saved checkpoint #${saved.sequence} ("${saved.label}").`)
+        setCampaignMenuOpen(false)
         await refreshShell()
       } else if (activeFamily === 'legacy') {
         const expectedInst = legacyStatus?.instanceId ?? shellState?.legacy.instanceId ?? ''
         const ok = await legacyCampaignAction({ route: 'save-named', label }, expectedInst)
         if (ok) {
-          setBannerNotice(`Saved "${label}".`)
+          setBannerNotice(`Saved checkpoint "${label}".`)
+          setCampaignMenuOpen(false)
           await refreshShell()
         }
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Save failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveAsNewCampaign = async () => {
+    if (!activeFamily) return
+    setBusy(true)
+    setBannerError(null)
+    try {
+      const displayName = saveLabel.trim() || `${campaignName} Copy`
+      if (activeFamily === 'seeded' && seededStatus?.hasCampaign) {
+        const created = await universeApi.saveAsCampaign(
+          seededStatus.instanceId,
+          seededStatus.revision,
+          displayName,
+        )
+        setSeededStatus(created)
+        setBannerNotice(`Saved new campaign "${created.campaign?.displayName ?? displayName}".`)
+        setCampaignMenuOpen(false)
+        await refreshShell()
+        if (created.campaign) {
+          navigate({ view: 'campaign-map', family: 'seeded', campaignId: created.campaign.id }, true)
+        }
+      } else if (activeFamily === 'legacy') {
+        const expectedInst = legacyStatus?.instanceId ?? shellState?.legacy.instanceId ?? ''
+        const ok = await legacyCampaignAction({ route: 'save-as', displayName }, expectedInst)
+        if (ok) {
+          const nextShell = await shellApi.getState()
+          setShellState(nextShell)
+          const newId = nextShell.legacy.campaign?.id
+          setBannerNotice(`Saved new campaign "${displayName}".`)
+          setCampaignMenuOpen(false)
+          if (newId) {
+            navigate({ view: 'campaign-map', family: 'legacy', campaignId: newId }, true)
+          }
+        }
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'Save As failed.')
     } finally {
       setBusy(false)
     }
@@ -1704,22 +1749,46 @@ export default function UnifiedGameApp() {
             </div>
 
             {activeFamily && (
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <input
-                  className="shell-input"
-                  aria-label="Save checkpoint label"
-                  value={saveLabel}
-                  onChange={(e) => setSaveLabel(e.target.value)}
-                  placeholder="Checkpoint label"
-                />
-                <button
-                  type="button"
-                  className="shell-btn primary"
-                  disabled={busy}
-                  onClick={() => void handleSaveCampaign()}
-                >
-                  Save
-                </button>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '0.22rem', fontSize: '0.78rem', color: '#8fb1ca' }}>
+                  Save name / checkpoint label
+                  <input
+                    className="shell-input"
+                    aria-label="Save name or checkpoint label"
+                    value={saveLabel}
+                    onChange={(e) => setSaveLabel(e.target.value)}
+                    placeholder="Enter save name…"
+                  />
+                </label>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="shell-btn primary"
+                    style={{ flex: 1 }}
+                    disabled={busy}
+                    onClick={() => void handleSaveCampaign()}
+                  >
+                    Save Checkpoint
+                  </button>
+                  <button
+                    type="button"
+                    className="shell-btn"
+                    style={{ flex: 1 }}
+                    disabled={busy || isActiveCampaignRunning}
+                    title={
+                      isActiveCampaignRunning
+                        ? 'Stop time processing before saving as a new campaign'
+                        : 'Create a separate stored campaign from the current simulation state'
+                    }
+                    onClick={() => void handleSaveAsNewCampaign()}
+                  >
+                    Save As New
+                  </button>
+                </div>
+                <span className="muted" style={{ fontSize: '0.72rem', lineHeight: 1.35 }}>
+                  Save Checkpoint adds a restore point to this campaign. Save As New creates a separate save in Load
+                  Campaign.{isActiveCampaignRunning ? ' Pause time to use Save As New.' : ''}
+                </span>
               </div>
             )}
 

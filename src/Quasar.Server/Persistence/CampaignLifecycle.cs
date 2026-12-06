@@ -51,6 +51,16 @@ public sealed class CampaignLifecycle(LabSession session, ICampaignStore store, 
         return Recover(info.Id);
     });
 
+    public CampaignSessionStatus SaveAs(SessionVersion expected, string displayName) => Switch(expected, () =>
+    {
+        var trimmed = displayName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(trimmed))
+            throw new ArgumentException("Campaign display name is required.", nameof(displayName));
+        var state = session.ExportActiveStateForSwitch();
+        var info = store.CreateCampaign(trimmed, GameBuild, state);
+        return Recover(info.Id);
+    });
+
     public CampaignSessionStatus Load(SessionVersion expected, Guid campaignId, Guid checkpointId) => Switch(expected, () =>
     {
         var info = store.GetCampaign(campaignId);

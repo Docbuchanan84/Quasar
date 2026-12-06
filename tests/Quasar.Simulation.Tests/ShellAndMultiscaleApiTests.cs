@@ -187,6 +187,123 @@ public sealed class ShellAndMultiscaleApiTests : IDisposable
         Assert.Equal(JsonValueKind.Array, events.GetProperty("items").ValueKind);
     }
 
+    [Fact]
+    public async Task SaveAsCreatesSeparateCampaignAndCheckpointsAreDiscoverableAndLoadable()
+    {
+        await using var host = await StartHost();
+
+        var created = await host.PostJson("/api/universe/campaigns/new", new
+        {
+            displayName = "Original Frontier",
+            presetId = "dev-small",
+            seedHex = "00112233445566778899aabbccddeeff",
+            activateSol = true
+        }, HttpStatusCode.Created);
+        var originalId = created.GetProperty("campaign").GetProperty("id").GetString()!;
+
+        var adv1 = await host.PostJson("/api/universe/clock/advance", new
+        {
+            instanceId = created.GetProperty("instanceId").GetString(),
+            revision = created.GetProperty("revision").GetInt64(),
+            deltaSeconds = 3600L
+        });
+        var status1 = adv1.GetProperty("status");
+        var ticks1 = long.Parse(status1.GetProperty("atTicks").GetString()!);
+        Assert.Equal(3600L * TimeSpan.TicksPerSecond, ticks1);
+
+        var cpBefore = await host.PostJson("/api/universe/campaigns/save", new
+        {
+            instanceId = status1.GetProperty("instanceId").GetString(),
+            revision = status1.GetProperty("revision").GetInt64(),
+            label = "Before Jump"
+        }, HttpStatusCode.Created);
+        var cpBeforeId = cpBefore.GetProperty("id").GetString()!;
+
+        var adv2 = await host.PostJson("/api/universe/clock/advance", new
+        {
+            instanceId = status1.GetProperty("instanceId").GetString(),
+            revision = status1.GetProperty("revision").GetInt64(),
+            deltaSeconds = 7200L
+        });
+        var status2 = adv2.GetProperty("status");
+
+        await host.PostJson("/api/universe/campaigns/save", new
+        {
+            instanceId = status2.GetProperty("instanceId").GetString(),
+            revision = status2.GetProperty("revision").GetInt64(),
+            label = "After Jump"
+        }, HttpStatusCode.Created);
+
+        // /api/shell/state surfaces latest checkpoint label and count.
+        var shell1 = await host.GetJson("/api/shell/state");
+        var stored1 = shell1.GetProperty("storedCampaigns").EnumerateArray().ToList();
+        var originalEntry = Assert.Single(stored1, s => s.GetProperty("id").GetString() == originalId);
+        Assert.Equal("After Jump", originalEntry.GetProperty("latestCheckpointLabel").GetString());
+        Assert.Equal(3, originalEntry.GetProperty("checkpointCount").GetInt32());
+
+        // /api/campaigns/{id}/checkpoints lists all three checkpoints newest-first.
+        var checkpointList = await host.GetJson($"/api/campaigns/{originalId}/checkpoints");
+        var checkpoints = checkpointList.GetProperty("checkpoints").EnumerateArray().ToList();
+        Assert.Equal(3, checkpoints.Count);
+        Assert.Equal("After Jump", checkpoints[0].GetProperty("label").GetString());
+        Assert.Equal("Before Jump", checkpoints[1].GetProperty("label").GetString());
+
+        // Loading the earlier named checkpoint restores its simulation time.
+        var reloaded = await host.PostJson("/api/universe/campaigns/load", new
+        {
+            instanceId = status2.GetProperty("instanceId").GetString(),
+            revision = status2.GetProperty("revision").GetInt64(),
+            campaignId = originalId,
+            checkpointId = cpBeforeId
+        });
+        Assert.Equal(ticks1, long.Parse(reloaded.GetProperty("atTicks").GetString()!));
+
+        // Seeded Save As New creates a separate stored campaign entry preserving current state.
+        var forked = await host.PostJson("/api/universe/campaigns/save-as", new
+        {
+            instanceId = reloaded.GetProperty("instanceId").GetString(),
+            revision = reloaded.GetProperty("revision").GetInt64(),
+            displayName = "Forked Frontier"
+        }, HttpStatusCode.Created);
+        var forkedId = forked.GetProperty("campaign").GetProperty("id").GetString()!;
+        Assert.NotEqual(originalId, forkedId);
+        Assert.Equal(ticks1, long.Parse(forked.GetProperty("atTicks").GetString()!));
+
+        var shell2 = await host.GetJson("/api/shell/state");
+        var stored2 = shell2.GetProperty("storedCampaigns").EnumerateArray().ToList();
+        Assert.Equal(2, stored2.Count);
+        var forkedEntry = Assert.Single(stored2, s => s.GetProperty("id").GetString() == forkedId);
+        Assert.Equal("Forked Frontier", forkedEntry.GetProperty("displayName").GetString());
+        Assert.Equal("Forked Frontier", forkedEntry.GetProperty("latestCheckpointLabel").GetString());
+        Assert.Equal(1, forkedEntry.GetProperty("checkpointCount").GetInt32());
+
+        // Legacy Save As New also creates a distinct stored legacy campaign.
+        var legacyStatus = await host.GetJson("/api/campaigns/status");
+        var legacyCreated = await host.PostJson("/api/campaigns/new", new
+        {
+            instanceId = legacyStatus.GetProperty("instanceId").GetString(),
+            revision = legacyStatus.GetProperty("revision").GetInt64(),
+            displayName = "Sol Original"
+        }, HttpStatusCode.Created);
+        var legacyOriginalId = legacyCreated.GetProperty("campaign").GetProperty("id").GetString()!;
+
+        var legacyForked = await host.PostJson("/api/campaigns/save-as", new
+        {
+            instanceId = legacyCreated.GetProperty("instanceId").GetString(),
+            revision = legacyCreated.GetProperty("revision").GetInt64(),
+            displayName = "Sol Copy"
+        }, HttpStatusCode.Created);
+        var legacyForkedId = legacyForked.GetProperty("campaign").GetProperty("id").GetString()!;
+        Assert.NotEqual(legacyOriginalId, legacyForkedId);
+
+        var shell3 = await host.GetJson("/api/shell/state");
+        var stored3 = shell3.GetProperty("storedCampaigns").EnumerateArray().ToList();
+        Assert.Equal(4, stored3.Count);
+        Assert.Contains(stored3, s => s.GetProperty("id").GetString() == legacyForkedId
+            && s.GetProperty("displayName").GetString() == "Sol Copy"
+            && s.GetProperty("family").GetString() == "legacy");
+    }
+
     private async Task<TestHost> StartHost()
     {
         var app = QuasarHost.Build([
