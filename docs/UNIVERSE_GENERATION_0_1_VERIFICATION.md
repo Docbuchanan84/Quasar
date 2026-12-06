@@ -1,5 +1,7 @@
 # Universe Generation 0.1 verification report (Phase K)
 
+**Scope:** This is the recorded Phase K benchmark and verification report, not a fresh benchmark of PR #116. Later merged changes introduce the unified game interface and seeded vessel operations; current physical iPhone acceptance and hosted-revision verification remain open. See [project plan](PROJECT_PLAN.md) and [development log](DEVLOG.md).
+
 Issue [#85](https://github.com/Docbuchanan84/Quasar/issues/85) verifies
 determinism, 10 / 100 / 1,000 / 10,000 system scale behavior, scientific
 invariants, Sol legacy compatibility, backup/rollback recovery, and milestone
