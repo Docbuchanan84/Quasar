@@ -72,12 +72,14 @@ export type GlobalObjectRef =
       readonly systemId: string
       readonly bodyId: string | null
       readonly installationId: string
+      readonly sectorHint?: SectorAddress
     }
   | {
       readonly kind: 'surface-vehicle'
       readonly systemId: string
       readonly bodyId: string
       readonly vehicleId: string
+      readonly sectorHint?: SectorAddress
     }
 
 export type CampaignObjectRef = CampaignRef & { readonly target: GlobalObjectRef }

@@ -4,23 +4,222 @@ import type { ClockSnapshot } from '../SimulationClock'
 import type { TerrainDisplay } from './planetGeography'
 
 export const mvpFixtureKinds = [
-  { kind: 'tankCompany', label: 'Tank Company', color: 0xe5b85a, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
-  { kind: 'navalShip', label: 'Naval Ship', color: 0x5ec6f2, domain: 'Ocean (eligible fluid)', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
-  { kind: 'submarine', label: 'Submarine', color: 0x3a82c4, domain: 'Submerged (Water/Brine)', allowDepth: true, defaultDepthMetres: 120, minDepthMetres: 20, maxDepthMetres: 6000 },
-  { kind: 'surfaceFacility', label: 'Surface Facility', color: 0x6be2a8, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
-  { kind: 'subterraneanFacility', label: 'Subterranean Facility', color: 0xc48bf2, domain: 'Underground (Land)', allowDepth: true, defaultDepthMetres: 80, minDepthMetres: 10, maxDepthMetres: 10000 },
+  { kind: 'tankCompany', label: 'Tank Company', color: 0xe5b85a, domain: 'Land', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 14 },
+  { kind: 'navalShip', label: 'Naval Ship', color: 0x5ec6f2, domain: 'Ocean / Sea (eligible fluid)', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
+  { kind: 'submarine', label: 'Submarine', color: 0x3a82c4, domain: 'Submerged (eligible fluid)', allowDepth: true, allowAltitude: false, defaultDepthMetres: 120, minDepthMetres: 20, maxDepthMetres: 6000, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
+  { kind: 'atmosphericCraft', label: 'Atmospheric Craft', color: 0x7cd9ff, domain: 'Atmosphere (density-bound)', allowDepth: false, allowAltitude: true, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 6, minAltitudeKm: 0.05, maxAltitudeKm: 45, defaultQuantity: 1 },
+  { kind: 'surfaceFacility', label: 'Surface Facility', color: 0x6be2a8, domain: 'Land', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
+  { kind: 'subterraneanFacility', label: 'Subterranean Facility', color: 0xc48bf2, domain: 'Underground (Land)', allowDepth: true, allowAltitude: false, defaultDepthMetres: 80, minDepthMetres: 10, maxDepthMetres: 10000, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
 ] as const
 
 export const fixtureKinds = [
   ...mvpFixtureKinds,
-  { kind: 'installation', label: 'Installation', color: 0x87e4bd, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
-  { kind: 'groundVehicle', label: 'Ground vehicle', color: 0xefc46b, domain: 'Land', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
-  { kind: 'atmosphericVehicle', label: 'Atmospheric vehicle', color: 0x9cbaff, domain: 'Atmosphere', allowDepth: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0 },
+  { kind: 'installation', label: 'Installation', color: 0x87e4bd, domain: 'Land', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
+  { kind: 'groundVehicle', label: 'Ground vehicle', color: 0xefc46b, domain: 'Land', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
+  { kind: 'atmosphericVehicle', label: 'Atmospheric vehicle', color: 0x9cbaff, domain: 'Atmosphere', allowDepth: false, allowAltitude: true, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 6, minAltitudeKm: 0.05, maxAltitudeKm: 45, defaultQuantity: 1 },
 ] as const
 
 export type FixtureKind = typeof fixtureKinds[number]['kind']
 export type MvpFixtureKind = typeof mvpFixtureKinds[number]['kind']
 export type Coordinate = { latitudeDegrees: number; longitudeDegrees: number }
+
+export type PlanetaryPlacementDomain =
+  | 'LandSurface'
+  | 'OceanSurface'
+  | 'SubmergedLiquid'
+  | 'SubterraneanLand'
+  | 'Atmospheric'
+
+export type PlanetaryPropulsionCategory =
+  | 'Stationary'
+  | 'TrackedArmor'
+  | 'WheeledGround'
+  | 'SurfaceDisplacement'
+  | 'Submersible'
+  | 'FixedWingAtmospheric'
+  | 'HoverAtmospheric'
+
+export type PlanetaryOperationalState =
+  | 'Stationary'
+  | 'Holding'
+  | 'MovingDirect'
+  | 'FollowingRoute'
+  | 'Loitering'
+  | 'Blocked'
+  | 'EnvironmentalLimit'
+
+export type PlanetaryRouteMode = 'Auto' | 'Manual'
+export type PlanetaryLiquidName = 'water' | 'brine' | 'methane' | 'ethane'
+
+export type PlanetaryMobilityProfile = {
+  domain: PlanetaryPlacementDomain
+  propulsion: PlanetaryPropulsionCategory
+  maxSpeedMps: number
+  cruiseSpeedMps: number
+  creepSpeedMps: number
+  minAirspeedMps: number
+  accelerationMps2: number
+  decelerationMps2: number
+  turnRateDegPerSec: number
+  maxSlopeDegrees: number
+  minDraftMetres: number
+  minDepthMetres: number
+  maxDepthMetres: number
+  verticalRateMps: number
+  minAtmosphereDensityKgPerM3: number
+  referenceAtmosphereDensityKgPerM3: number
+  maxAltitudeKm: number
+  minAglMetres: number
+  canHover: boolean
+  canCrossRivers: boolean
+  eligibleLiquids: PlanetaryLiquidName[]
+  profileName: string
+}
+
+export type PlanetaryNotificationPreferences = {
+  interruptOnArrival: boolean
+  interruptOnWaypoint: boolean
+  interruptOnObstruction: boolean
+  interruptOnVerticalComplete: boolean
+  recordEvents: boolean
+}
+
+export type PlanetaryWaypoint = {
+  id: string
+  latitudeDegrees: number
+  longitudeDegrees: number
+  isUserWaypoint: boolean
+  speedMps?: number | null
+  depthMetres?: number | null
+  altitudeKm?: number | null
+}
+
+export type PlanetaryRouteSegmentSummary = {
+  fromIndex: number
+  toIndex: number
+  distanceKm: number
+  effectiveSpeedMps: number
+  durationSeconds: number
+  isValid: boolean
+  reason: string | null
+  modifiers: string[]
+}
+
+export type PlanetaryRoutePlan = {
+  isValid: boolean
+  reason: string
+  mode: PlanetaryRouteMode
+  waypoints: PlanetaryWaypoint[]
+  segments: PlanetaryRouteSegmentSummary[]
+  totalDistanceKm: number
+  totalDurationSeconds: number
+  blockingLatitudeDegrees?: number | null
+  blockingLongitudeDegrees?: number | null
+  expandedNodes: number
+  budgetExhausted: boolean
+}
+
+export type PlanetaryActiveRoute = {
+  mode: PlanetaryRouteMode
+  waypoints: PlanetaryWaypoint[]
+  nextWaypointIndex: number
+  segmentStartTicks: string
+  segmentEndTicks: string
+  segmentStartLocation: { latitudeRadians: number; longitudeRadians: number; heightKm: number }
+  segmentStartSpeedMps: number
+  segmentTargetSpeedMps: number
+  segmentEffectiveSpeedMps: number
+  segmentDistanceKm: number
+  segmentHeadingRadians: number
+  totalRemainingDistanceKm: number
+  estimatedArrivalTicks: string
+}
+
+export type PlanetaryDirectOrder = {
+  orderedHeadingRadians: number
+  orderedSpeedMps: number
+  anchorTicks: string
+  anchorLocation: { latitudeRadians: number; longitudeRadians: number; heightKm: number }
+  startSpeedMps: number
+  effectiveSpeedMps: number
+  validThroughTicks: string
+  obstacleTicks?: string | null
+  obstacleLocation?: { latitudeRadians: number; longitudeRadians: number; heightKm: number } | null
+  obstacleReason?: string | null
+}
+
+export type PlanetaryVerticalTransition = {
+  startTicks: string
+  endTicks: string
+  startValue: number
+  targetValue: number
+  isDepthMetres: boolean
+}
+
+export type PlanetaryMobilityModifier = {
+  factor: string
+  multiplier: number
+  detail: string
+}
+
+export type PlanetaryMobilityEvaluation = {
+  isTraversable: boolean
+  effectiveMaxSpeedMps: number
+  speedMultiplier: number
+  traversalCostFactor: number
+  surfaceElevationMetres: number | null
+  liquidSurfaceMetres: number | null
+  liquidDepthMetres: number | null
+  groundClearanceMetres: number | null
+  localGravityMps2: number | null
+  localAtmosphereDensityKgPerM3: number | null
+  effectiveMinAirspeedMps: number | null
+  dynamicCeilingKm: number | null
+  slopeDegrees: number | null
+  waterCoverage: string
+  liquid: string | null
+  biomeId: string | null
+  biomeName: string | null
+  reason: string
+  modifiers: PlanetaryMobilityModifier[]
+}
+
+export type TerrestrialTreeEntry = {
+  id: string
+  systemId: string
+  bodyId: string
+  kind: FixtureKind
+  domain: PlanetaryPlacementDomain
+  label: string
+  quantity: number
+  operationalState: PlanetaryOperationalState
+  ownerId: string
+  parentOrganizationId: string | null
+}
+
+export type BodyTerrestrialSummary = {
+  bodyId: string
+  groundUnits: number
+  surfaceVessels: number
+  submarines: number
+  atmosphericCraft: number
+  facilities: number
+  activeOrders: number
+  totalEntities: number
+}
+
+export type SystemTerrestrialSummary = {
+  systemId: string
+  groundUnits: number
+  surfaceVessels: number
+  submarines: number
+  atmosphericCraft: number
+  facilities: number
+  activeOrders: number
+  totalEntities: number
+  byBody: BodyTerrestrialSummary[]
+  entries: TerrestrialTreeEntry[]
+}
 
 export type PlanetarySpatialRegion = {
   centerLatitudeDegrees: number
@@ -73,6 +272,18 @@ export type PlanetaryEntity = Coordinate & {
   spatialRegion?: PlanetarySpatialRegion | null
   overlapping2dEntityIds?: string[]
   overlapping3dEntityIds?: string[]
+  quantity?: number
+  currentSpeedMps?: number
+  orderedSpeedMps?: number
+  orderedHeadingDegrees?: number | null
+  targetDepthMetres?: number | null
+  targetAltitudeKm?: number | null
+  aglMetres?: number | null
+  operationalState?: PlanetaryOperationalState
+  statusReason?: string | null
+  mobilityProfile?: PlanetaryMobilityProfile | null
+  activeRoute?: PlanetaryActiveRoute | null
+  directOrder?: PlanetaryDirectOrder | null
   movement: {
     destinationLatitudeDegrees: number
     destinationLongitudeDegrees: number
@@ -130,6 +341,8 @@ export type PlanetMapProps = {
   selectedId: string
   target: Coordinate | null
   choosingPoint: boolean
+  draftWaypoints?: readonly PlanetaryWaypoint[]
+  draftPreview?: PlanetaryRoutePlan | null
   onSelect: (id: string) => void
   onPoint: (coordinate: Coordinate) => void
 }

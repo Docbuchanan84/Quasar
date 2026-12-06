@@ -103,13 +103,89 @@ public sealed class PlanetaryBackboneTests
         // Tiny budget forces evictions while keeping canonical output bit-identical after rebuild.
         var oneBackboneBytes = results[0].EstimatedRetainedBytes;
         var bounded = new PlanetaryBackboneCache(maxBytes: oneBackboneBytes * 2);
-        var firstSample = bounded.GetOrBuild(manifest, descriptors[0]).SampleCanonicalSurface(new(0.2, -0.5, 0));
+        var firstSample = bounded.GetOrBuild(manifest, descriptors[0], BackboneTopologyKind.CubedSphere, 32).SampleCanonicalSurface(new(0.2, -0.5, 0));
         foreach (var d in descriptors)
-            _ = bounded.GetOrBuild(manifest, d);
+            _ = bounded.GetOrBuild(manifest, d, BackboneTopologyKind.CubedSphere, 32);
         Assert.True(bounded.Evictions > 0);
         Assert.True(bounded.ReservedBytes <= bounded.MaxBytes);
-        var rebuiltSample = bounded.GetOrBuild(manifest, descriptors[0]).SampleCanonicalSurface(new(0.2, -0.5, 0));
+        var rebuiltSample = bounded.GetOrBuild(manifest, descriptors[0], BackboneTopologyKind.CubedSphere, 32).SampleCanonicalSurface(new(0.2, -0.5, 0));
         Assert.Equal(firstSample, rebuiltSample);
+    }
+
+    [Fact]
+    public void V2RiversEmitTileNormalizedClippedPolylinesWithStrahlerOrderAndThinChannels()
+    {
+        var manifest = UniversePresets.CreateManifest(SeedA, UniversePresets.DevMedium);
+        var sectors = new GalacticSectorRegistry(manifest);
+        var builder = new SystemCatalogueBuilder(manifest);
+        var wetCat = sectors.FindInSphere(new(default, sectors.GenerationRadiusParsecs), limit: 400).Items
+            .Where(s => !s.IsAuthored)
+            .Select(builder.Build)
+            .First(c => c.Descriptors.Values.Any(d => d.EnvironmentClass == PlanetaryEnvironmentClass.WetTerrestrial));
+        var wetDesc = wetCat.Descriptors.Values.First(d => d.EnvironmentClass == PlanetaryEnvironmentClass.WetTerrestrial);
+
+        var backbone = PlanetaryBackboneBuilder.Build(manifest, wetDesc);
+        Assert.Equal(6 * PlanetaryBackboneBuilder.DefaultCubedSphereFaceSize * PlanetaryBackboneBuilder.DefaultCubedSphereFaceSize, backbone.CellCount);
+        Assert.True(backbone.VerifyAcyclicDrainage());
+
+        // Check tile-normalized [0..1] clipped river polylines across level-0 tiles.
+        var totalLines = 0;
+        for (var tx = 0; tx < 2; tx++)
+        {
+            var west = -180.0 + tx * 180.0;
+            var (lines, orders, widthsKm) = backbone.ExtractMappedRiverFeatures(west, -90.0, west + 180.0, 90.0);
+            if (lines is null) continue;
+            Assert.NotNull(orders);
+            Assert.NotNull(widthsKm);
+            Assert.Equal(lines.Length, orders!.Length);
+            Assert.Equal(lines.Length, widthsKm!.Length);
+            for (var i = 0; i < lines.Length; i++)
+            {
+                Assert.True(lines[i].Length >= 2);
+                Assert.InRange(orders[i], 1, 5);
+                Assert.InRange(widthsKm[i], 0.3, 4.5);
+                foreach (var pt in lines[i])
+                {
+                    Assert.InRange(pt[0], -1e-4, 1.0 + 1e-4);
+                    Assert.InRange(pt[1], -1e-4, 1.0 + 1e-4);
+                }
+            }
+            totalLines += lines.Length;
+        }
+        Assert.True(totalLines > 0, "Expected generated wet terrestrial world to produce clipped vector river polylines.");
+
+        // River backbone cells must NOT flood the entire ~110-220 km cell with HydroClass = River.
+        var riverCells = Enumerable.Range(0, backbone.CellCount)
+            .Where(i => backbone.GetCell(i).HydroClass == (byte)PlanetaryWaterCoverage.River)
+            .Take(20)
+            .ToArray();
+        Assert.NotEmpty(riverCells);
+        var dryNearRiverCount = 0;
+        foreach (var cellIdx in riverCells)
+        {
+            var center = backbone.CellCenterGeodetic(cellIdx);
+            // Offset ~30 km east/north (still well inside the same backbone cell on a terrestrial world).
+            var offset = new GeodeticPosition(center.LatitudeRadians + 0.006, center.LongitudeRadians + 0.006, 0);
+            var sample = backbone.SampleCanonicalSurface(offset);
+            if (sample.HydroClass == (byte)PlanetaryWaterCoverage.Dry)
+                dryNearRiverCount++;
+        }
+        Assert.True(dryNearRiverCount > 0, "Expected surrounding terrain inside river backbone cells to remain dry land rather than a solid water blob.");
+    }
+
+    [Fact]
+    public void LegacyV1ManifestPinBuildsCleanlyWithV2Engine()
+    {
+        var manifest = UniversePresets.CreateManifest(SeedA, UniversePresets.DevSmall);
+        var v1Manifest = new UniverseManifest(
+            manifest.Seed,
+            manifest.Region,
+            manifest.GenerationEpochTicks,
+            manifest.IdentityVersion,
+            [.. manifest.Stages.Select(s => s.Name == PlanetaryBackboneBuilder.StageName ? new GenerationStagePin(s.Name, 1u, s.Inputs) : s)]);
+
+        var campaign = SeededCampaign.Create(v1Manifest);
+        Assert.NotNull(campaign);
     }
 
     [Fact]

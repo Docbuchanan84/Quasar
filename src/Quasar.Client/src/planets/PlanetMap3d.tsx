@@ -15,8 +15,169 @@ import { MapGesture } from '../mapGestures'
 import { createSpaceCamera, scaleCameraPan, stopCamera } from '../spaceCamera'
 import { PlanetMapControls, type MapAction } from './PlanetMapControls'
 import { globeCoordinate, globePoint, globeRayHit, wrapLongitude } from './planetProjection'
-import { fixtureKinds, type PlanetMapProps } from './planetary'
+import { fixtureKinds, type Coordinate, type PlanetaryEntity, type PlanetaryRoutePlan, type PlanetaryWaypoint, type PlanetMapProps } from './planetary'
+import { destinationCoordinate, sampleGreatCircleArc } from './terrestrialMapGeometry'
 import { tileBounds, type TerrainView, type TerrainVisual } from './terrainTiles'
+
+const MAX_3D_MINOR_SEGMENTS = 6000
+
+function projectTileVectorPoint(
+  u: number,
+  v: number,
+  bounds: { west: number; east: number; north: number; south: number },
+  polarRatio: number,
+  lift: number,
+): Vector3 {
+  const p = globePoint({
+    latitudeDegrees: bounds.north + v * (bounds.south - bounds.north),
+    longitudeDegrees: bounds.west + u * (bounds.east - bounds.west),
+  }, polarRatio, lift)
+  return new Vector3(p.x, p.y, p.z)
+}
+
+function makeTerrainVectorLines(scene: Scene, visuals: TerrainVisual[], polarRatio: number): Mesh[] {
+  const coastLines: Vector3[][] = []
+  const riverLines: Vector3[][] = []
+  const majorLines: Vector3[][] = []
+  const minorLines: Vector3[][] = []
+  let bathymetry = false
+
+  for (const visual of visuals) {
+    const bounds = tileBounds(visual.tile)
+    const { vectors } = visual
+    if (vectors.showCoastlines && vectors.coastlines.length > 0) {
+      const segs = vectors.coastlines
+      for (let i = 0; i < segs.length; i += 4) {
+        coastLines.push([
+          projectTileVectorPoint(segs[i], segs[i + 1], bounds, polarRatio, 0.0024),
+          projectTileVectorPoint(segs[i + 2], segs[i + 3], bounds, polarRatio, 0.0024),
+        ])
+      }
+    }
+    if (vectors.showRivers && vectors.rivers.length > 0) {
+      const minOrder = visual.tile.level >= 2 ? 1 : 2
+      for (const river of vectors.rivers) {
+        if (river.order < minOrder || river.points.length < 4) continue
+        const poly: Vector3[] = []
+        for (let p = 0; p < river.points.length; p += 2) {
+          poly.push(projectTileVectorPoint(river.points[p], river.points[p + 1], bounds, polarRatio, 0.0026))
+        }
+        riverLines.push(poly)
+      }
+    }
+    if (vectors.showContours) {
+      bathymetry = vectors.bathymetry
+      const majors = vectors.majorContours
+      for (let i = 0; i < majors.length; i += 4) {
+        majorLines.push([
+          projectTileVectorPoint(majors[i], majors[i + 1], bounds, polarRatio, 0.0028),
+          projectTileVectorPoint(majors[i + 2], majors[i + 3], bounds, polarRatio, 0.0028),
+        ])
+      }
+      if (minorLines.length < MAX_3D_MINOR_SEGMENTS) {
+        const minors = vectors.minorContours
+        for (let i = 0; i < minors.length && minorLines.length < MAX_3D_MINOR_SEGMENTS; i += 4) {
+          minorLines.push([
+            projectTileVectorPoint(minors[i], minors[i + 1], bounds, polarRatio, 0.0025),
+            projectTileVectorPoint(minors[i + 2], minors[i + 3], bounds, polarRatio, 0.0025),
+          ])
+        }
+      }
+    }
+  }
+
+  const meshes: Mesh[] = []
+  const build = (name: string, lines: Vector3[][], hex: string, alpha = 1) => {
+    if (lines.length === 0) return
+    const system = MeshBuilder.CreateLineSystem(name, { lines, useVertexAlpha: false }, scene)
+    system.isPickable = false
+    system.color = Color3.FromHexString(hex)
+    system.alpha = alpha
+    meshes.push(system)
+  }
+
+  build('terrain-contours-minor', minorLines, bathymetry ? '#5c95c4' : '#bbaa86', 0.55)
+  build('terrain-contours-major', majorLines, bathymetry ? '#96d8f5' : '#ede3c4', 0.86)
+  build('terrain-coastlines', coastLines, '#a6daf0', 0.88)
+  build('terrain-rivers', riverLines, '#6fd2f5', 0.92)
+  return meshes
+}
+
+function makeOrderLines3d(
+  scene: Scene,
+  entities: readonly PlanetaryEntity[],
+  selectedId: string,
+  draftWaypoints: readonly PlanetaryWaypoint[] | undefined,
+  draftPreview: PlanetaryRoutePlan | null | undefined,
+  polarRatio: number,
+  equatorialRadiusKm: number,
+): Mesh[] {
+  const activeLines: Vector3[][] = []
+  const draftValidLines: Vector3[][] = []
+  const draftInvalidLines: Vector3[][] = []
+
+  const toVec3 = (coord: Coordinate, lift: number) => {
+    const p = globePoint(coord, polarRatio, lift)
+    return new Vector3(p.x, p.y, p.z)
+  }
+
+  for (const entity of entities) {
+    const isAir = entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle'
+    const lift = isAir
+      ? 0.012 + Math.min(0.03, Math.max(0, entity.heightKm) / Math.max(100, equatorialRadiusKm) * 2.5)
+      : 0.008
+    if (entity.activeRoute && entity.activeRoute.waypoints.length > 0) {
+      const startIdx = Math.max(0, entity.activeRoute.nextWaypointIndex)
+      let prev: Coordinate = entity
+      for (let i = startIdx; i < entity.activeRoute.waypoints.length; i++) {
+        const wp = entity.activeRoute.waypoints[i]
+        const arc = sampleGreatCircleArc(prev, wp, 3.5)
+        activeLines.push(arc.map((pt) => toVec3(pt, lift)))
+        prev = wp
+      }
+    } else if (entity.directOrder) {
+      const headingDeg = (entity.directOrder.orderedHeadingRadians * 180) / Math.PI
+      const obs = entity.directOrder.obstacleLocation
+      const endCoord: Coordinate = obs
+        ? { latitudeDegrees: (obs.latitudeRadians * 180) / Math.PI, longitudeDegrees: (obs.longitudeRadians * 180) / Math.PI }
+        : destinationCoordinate(entity, headingDeg, Math.max(20, Math.min(1200, (entity.directOrder.effectiveSpeedMps * 3600) / 1000)), equatorialRadiusKm)
+      const arc = sampleGreatCircleArc(entity, endCoord, 3.5)
+      activeLines.push(arc.map((pt) => toVec3(pt, lift)))
+    }
+  }
+
+  const selectedEntity = entities.find((e) => e.id === selectedId)
+  const previewWps = draftPreview && draftPreview.waypoints.length > 0 ? draftPreview.waypoints : draftWaypoints
+  if (selectedEntity && previewWps && previewWps.length > 0) {
+    const isAir = selectedEntity.kind === 'atmosphericCraft' || selectedEntity.kind === 'atmosphericVehicle'
+    const lift = isAir ? 0.018 : 0.011
+    let prev: Coordinate = selectedEntity
+    for (let i = 0; i < previewWps.length; i++) {
+      const wp = previewWps[i]
+      const seg = draftPreview?.segments[i]
+      const valid = seg ? seg.isValid : (draftPreview ? draftPreview.isValid : true)
+      const arc = sampleGreatCircleArc(prev, wp, 3.5).map((pt) => toVec3(pt, lift))
+      if (valid) draftValidLines.push(arc)
+      else draftInvalidLines.push(arc)
+      prev = wp
+    }
+  }
+
+  const meshes: Mesh[] = []
+  const build = (name: string, lines: Vector3[][], hex: string, alpha = 1) => {
+    if (lines.length === 0) return
+    const system = MeshBuilder.CreateLineSystem(name, { lines, useVertexAlpha: false }, scene)
+    system.isPickable = false
+    system.color = Color3.FromHexString(hex)
+    system.alpha = alpha
+    system.renderingGroupId = 1
+    meshes.push(system)
+  }
+  build('terrestrial-active-routes', activeLines, '#87f0ff', 0.92)
+  build('terrestrial-draft-valid', draftValidLines, '#7ef2c8', 0.95)
+  build('terrestrial-draft-invalid', draftInvalidLines, '#ff6b6b', 0.98)
+  return meshes
+}
 
 function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: number) {
   const bounds = tileBounds(visual.tile)
@@ -198,14 +359,26 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       target.isPickable = false
       target.renderingGroupId = 1
       let terrainMeshes: Mesh[] = []
+      let terrainVectorMeshes: Mesh[] = []
+      let orderLineMeshes: Mesh[] = []
       let activeVisuals: TerrainVisual[] | undefined
+      let activeCanvases: HTMLCanvasElement[] = []
       const syncMarkers = () => {
-        const { entities, selectedId, target: point, terrain } = current.current
+        const { entities, selectedId, target: point, terrain, draftWaypoints, draftPreview } = current.current
         if (terrain.visuals !== activeVisuals) {
           activeVisuals = terrain.visuals
-          for (const patch of terrainMeshes) patch.dispose(false, true)
-          terrainMeshes = activeVisuals.map((visual) => makeTerrainPatch(scene, visual, polarRatio))
+          const sameRasters = activeVisuals.length === activeCanvases.length
+            && activeVisuals.every((item, idx) => item.canvas === activeCanvases[idx])
+          if (!sameRasters) {
+            activeCanvases = activeVisuals.map((item) => item.canvas)
+            for (const patch of terrainMeshes) patch.dispose(false, true)
+            terrainMeshes = activeVisuals.map((visual) => makeTerrainPatch(scene, visual, polarRatio))
+          }
+          for (const lineMesh of terrainVectorMeshes) lineMesh.dispose(false, true)
+          terrainVectorMeshes = makeTerrainVectorLines(scene, activeVisuals, polarRatio)
         }
+        for (const lineMesh of orderLineMeshes) lineMesh.dispose(false, true)
+        orderLineMeshes = makeOrderLines3d(scene, entities, selectedId, draftWaypoints, draftPreview, polarRatio, datum.equatorialRadiusKm)
         const ids = new Set(entities.map((entity) => entity.id))
         for (const [id, marker] of markers) {
           if (!ids.has(id)) { marker.dispose(); markers.delete(id) }
@@ -215,7 +388,9 @@ export default function PlanetMap3d(props: PlanetMapProps) {
           if (!marker) {
             if (entity.kind === 'installation' || entity.kind === 'surfaceFacility' || entity.kind === 'subterraneanFacility') {
               marker = MeshBuilder.CreateBox(entity.id, { size: entity.kind === 'subterraneanFacility' ? 0.058 : 0.068 }, scene)
-            } else if (entity.kind === 'atmosphericVehicle' || entity.kind === 'tankCompany') {
+            } else if (entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle') {
+              marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 0, size: 0.044 }, scene)
+            } else if (entity.kind === 'tankCompany') {
               marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 1, size: 0.044 }, scene)
             } else if (entity.kind === 'navalShip') {
               marker = MeshBuilder.CreateBox(entity.id, { width: 0.036, height: 0.082, depth: 0.036 }, scene)
@@ -232,8 +407,11 @@ export default function PlanetMap3d(props: PlanetMapProps) {
           marker.material = selected ? highlight : materials.get(entity.kind) ?? highlight
           marker.scaling.setAll(selected ? 1.25 : 1)
           const { x, y, z } = entity.bodyFixedState.positionKm
-          // Lift enlarged markers by a display-only offset so they are clear of the grid.
-          const scale = 1 / datum.equatorialRadiusKm + 0.04 / Math.hypot(x, y, z)
+          const isAir = entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle'
+          // Lift enlarged markers by a display-only offset so they stay clear of the grid;
+          // aircraft get a subtle additional atmospheric elevation band without looking orbital.
+          const displayLift = isAir ? 0.052 + Math.min(0.025, Math.max(0, entity.heightKm) * 0.0008) : 0.04
+          const scale = 1 / datum.equatorialRadiusKm + displayLift / Math.max(1e-6, Math.hypot(x, y, z))
           marker.position.set(x * scale, y * scale, z * scale)
         }
         target.setEnabled(!!point)

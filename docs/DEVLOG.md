@@ -1,5 +1,96 @@
 # Development log
 
+## 2026-12-06 — Terrestrial Operations V1 (Issue #124)
+
+- **Authoritative terrestrial operations & world-agnostic mobility (`PlanetaryOperations.cs`, `PlanetaryEnvironmentalMobility.cs`, `PlanetaryRouting.cs`, `PlanetaryOperationsEngine.cs`, `PlanetarySurfacePlacement.cs`, `SeededCampaign.cs`):**
+  - Added data-driven `PlanetaryMobilityProfile`, `PlanetaryNotificationPreferences`, `PlanetaryWaypoint`, `PlanetaryRoutePlan`, `PlanetaryActiveRoute`, `PlanetaryDirectOrder`, `PlanetaryVerticalTransition`, and `AtmosphericCraft` archetype with three bundled airframe presets (`Fixed-Wing Aircraft`, `VTOL / Rotary Craft`, `Thin-Atmosphere High-Lift`) alongside `TankCompany` (aggregate quantity 14), `NavalShip`, `Submarine`, `SurfaceFacility`, and `SubterraneanFacility`.
+  - Implemented deterministic, world-agnostic environmental mobility derived directly from body geography, hydrology, biome, atmosphere, and gravity providers: ground biome/slope/gravity/river rules; surface naval fluid-density buoyancy draft and fluid drag across `water`/`brine`/`methane`/`ethane`; submarine hydrostatic crush depth and seabed clearance; atmospheric density-gravity stall speed, dynamic ceiling, AGL floor, vacuum rejection, and pressure-level gas-giant flight.
+  - Built geodesic routing (`PlanetaryGeodesics`, pole & ±180° antimeridian invariant): bounded tangent-frame spherical A\* (`3,500`-node cap + string-pulling) for `Auto` mode, strict barrier validation without silent detouring for `Manual` mode, and 6-hour / 1,800 km binary-search direct-heading obstacle lookahead preventing barrier tunneling across large time jumps.
+  - Integrated closed-form piecewise kinematics and causal terrestrial event boundaries (`terrestrial-arrival`, `terrestrial-waypoint`, `terrestrial-obstruction`, `terrestrial-vertical-complete`) into `SeededCampaign.AdvanceTo`, incrementally synchronizing per-body `PlanetarySpatialTree` indexes and persisting sparse, backward-compatible checkpoints.
+- **Scoped server API & observer authority (`UniverseSession.Planetary.cs`, `UniverseSession.Spacecraft.cs`, `UniverseSession.cs`, `UniverseEndpoints.cs`):**
+  - Added `/api/universe/system/planetary/summary`, `/configure`, `/route/preview`, and `/order`, extended `/validate`, `/place`, and `/reposition`, and attached observer-gated `TerrestrialSummary` to body and system definitions without leaking any terrestrial markers or coordinates into `/api/universe/system/snapshot`.
+- **CMO-inspired client controls, 2D/3D surface symbology, object tree & info cards (`TerrestrialOpsPanel.tsx`, `terrestrialMapGeometry.ts`, `PlanetMap2d.tsx`, `PlanetMap3d.tsx`, `ContextualWorkspaces.tsx`, `ObjectNavigator.tsx`, `UniversalInspector.tsx`, `UnifiedGameApp.tsx`, `planets.css`):**
+  - Added desktop (`F2`/`F3` shortcuts) and touch-friendly operational controls inside Celestial Body Workspace: live KPI & environmental modifier readouts, Direct Control (speed presets/exact input, heading slider, depth/altitude control, mid-course speed/vertical updates, Hold/Loiter/Cancel), Course Plotting (`Auto` vs `Manual`, map-tap waypoints, per-waypoint speed/vertical overrides, live validated preview), per-unit interrupt toggles, and a collapsible Developer Unit & Facility Creation drawer with airframe presets and custom mobility overrides.
+  - Upgraded 2D PixiJS and 3D Babylon.js planetary views with domain symbology, live heading vectors, pooled DOM unit tags, committed routes, and dashed/color-coded draft previews (user vs generated waypoints, invalid leg highlights, blocking markers).
+  - Nested terrestrial entities under their parent bodies in `ObjectNavigator` (opening the parent body workspace with that entity pre-selected) and added observer-scoped terrestrial presence summaries (`Unsurveyed` vs `None` vs counts) to Planet and System inspector cards.
+- **Tests, benchmark & docs (`TerrestrialOperationsTests.cs`, `TerrestrialOperationsHttpTests.cs`, `TerrestrialWorkloadBenchmarkTests.cs`, `map-coordinates.test.mjs`, `docs/TERRESTRIAL_OPERATIONS.md`):**
+  - Verified world-agnostic mobility (wet terrestrial, Sol Mars thin atmosphere, Sol Mercury vacuum, Titan-like cryogenic methane sea), strict Manual vs Auto A\* routing, antimeridian/polar geodesics, zero-tunneling obstacle lookahead, large-jump vs small-step causality + checkpoint round-trip, legacy record compatibility, HTTP revision/observer/snapshot isolation, and client antimeridian/tag geometry.
+  - Multi-body workload benchmark (`300` moving units across `3` wet worlds): `24 × 15-min` advances (`6 h` total) + spatial tree sync in `444.86 ms` (`18.54 ms/step`), `9` bounded Auto A\* routes in `3.61 ms` (`0.40 ms/route`), `300` sparse system summaries in `14.51 ms`.
+
+## 2026-12-06 — Procedural Planetary Surface Fidelity v2 & Hybrid Ever-Scaling Vector Rendering
+
+- **Authoritative v2 procedural surface engine (`PlanetaryBackbone.cs`, `PlanetaryLocalGeography.cs`, `PlanetaryGeography.cs`, `PlanetaryEnvironmentProviders.cs`, `SeededCampaign.cs`, `PlanetaryGeographyEndpoints.cs`):**
+  - Bumped `planetary-environment` to **v2** (retaining restore compatibility with v1 manifests so existing local saves upgrade smoothly) and raised default cubed-sphere backbone resolution to **`6 × 64²` (24,576 cells, 576.2 KiB/planet)** using the globally shared immutable `PlanetaryGridTopology`.
+  - Replaced plain 3-octave value noise with zero-allocation C²-continuous 3D quintic Perlin gradient noise, two-scale 3D spherical domain warping (producing natural peninsulas, bays, fjords, and island arcs/archipelagos), tectonic cordillera belts, and a fast 2×2×2 lattice Voronoi multi-scale impact crater field for airless, dry, and frozen worlds (`0.0` pole error, `0.0` antimeridian seam error, and strict cross-LOD `HydroClass` invariance).
+  - Eliminated coarse cubed-sphere water/ice/geology square artifacts: inland lakes (`InlandLiquid`) smooth against continuous basin spill elevations, polar/sea ice uses continuous climate+elevation fields, geology/resource provinces use continuous domain-warped fields, and rivers no longer flood entire backbone cells.
+  - Fixed `ExtractMappedRivers` / added `ExtractMappedRiverFeatures` to clip Strahler multi-order (`1..5`) Chaikin-smoothed, continuously meandering river polylines (with 6-step binary-search coastline mouth snapping and authoritative `RiverWidthsKm`) via Liang–Barsky into tile-normalized `[0..1, 0..1]` coordinates, backed by an O(1) CSR cell-to-segment spatial index for gentle river valley incision (`>85%` of cells skip with zero loop work) and an 8-neighbor `FlagNearLake` fast path eliminating squared lake corners.
+- **2D PixiJS hybrid ever-scaling vector renderer (`terrainTiles.ts`, `planetGeography.ts`, `PlanetMap2d.tsx`, `planets.css`):**
+  - Decoupled clean raster terrain underlays (`128 × 128` 4× sub-cell bilinear shoreline/ice/hillshade rendering = 64 KiB VRAM/tile, 4× smaller GPU footprint than the old 256×256 bitmaps) from cached vector geometry (`coastlineSegments`, `extractTerrainVectors`) so toggling contours or stepping contour intervals reuses GPU textures with zero pixel regeneration; masked underwater contours out of oceans and lakes unless `Liquid depth` is checked.
+  - Lifted coastlines/lake shorelines, Strahler multi-order rivers (scaled to physical `RiverWidthsKm` with rounded caps/joins and progressively revealing fine tributaries on zoom), and major/minor contours into batched live screen-space PixiJS `Graphics` strokes that stay hairline-sharp at every zoom level.
+  - Replaced blurry rasterized contour text with a pooled 20-element screen-space DOM label overlay using GPU-composited `translate3d`, greedy de-overlap, and a bottom-left safe zone clearing the zoom controls.
+- **3D Babylon.js globe vector overlays (`PlanetMap3d.tsx`):**
+  - Added GPU-texture reuse across contour updates and 2–4 batched `MeshBuilder.CreateLineSystem` vector overlays (coastlines, rivers, major/minor contours with a 6,000-segment mobile cap) draped cleanly onto the 3D ellipsoid.
+- **Performance & verification (`PlanetaryBackboneTests.cs`, `map-coordinates.test.mjs`, `Benchmark-PlanetaryBackbone.cs`):**
+  - Release-mode benchmark (`CubedSphere res=64`, 24,576 cells, `576.2 KiB` retained, `0.0` pole/seam error, acyclic drainage): `4,000` surface samples in `7.36 ms` (dry + 2-scale craters, `1.84 µs/sample`), `14.24 ms` (frozen), `14.74 ms` (wet including first-sample river network build).
+  - Verified full `scripts/Verify.ps1` suite (`472` xUnit tests, `0` warnings/errors, `oxlint`, renderer check, all client coordinate/vector/map tests, Vite production build) and live desktop browser inspection on generated `WetTerrestrial` world `QS-DB4FEA0E A III` in both 2D Surface (overview + 4× zoom) and 3D Globe with zero console or network errors. Physical iPhone 17 Pro Safari validation remains an explicit owner check.
+
+## 2026-12-06 — Celestial Body Workspace map-first layout, 2D full-viewport infinite wrap, smooth zoom contours, and subsurface geology chart
+
+- **Map-first Celestial Body Workspace (`ContextualWorkspaces.tsx`):**
+  - Moved the 2D/3D planetary surface map panel (`SeededBodyGeographyPanel`) directly underneath the Celestial Body Workspace title and navigation bar (`Back to Map`, `Focus on Map`, `Open in New Window`) above the body summary facts card, and streamlined its heading so the interactive map appears immediately on phone and desktop viewports.
+- **Full-viewport 2D planetary map with letterbox zoom-out & seamless horizontal wrap (`PlanetMap2d.tsx`, `planetProjection.ts`):**
+  - Added `computeMap2dFrame`, `computeMap2dMinZoom`, and `clampMap2dPanY` so the default 2D view (`zoom = 1` / `Reset view`) fills 100% of the viewport height with zero black bars while horizontal world copies wrap continuously across the entire viewport width.
+  - Lowered `minZoom` below `1` so pinching or zooming out smoothly reveals the full 360° map with top/bottom letterbox bars, anchored pinch/wheel zooming around the gesture midpoint/cursor, clamped vertical panning to prevent pole detachment, removed the artificial vertical ±180° border seam, and dynamically pooled horizontal copies for Civilization-style infinite east-west scrolling at any aspect ratio.
+- **Smooth zoom-responsive contour intervals (`terrainTiles.ts`, `planetGeography.ts`, `PlanetGeographyInspector.tsx`):**
+  - Added `contourStepNearest` and `minimumContourStep` and updated `automaticContourStep` to scale smoothly with screen resolution (`fullMapPixels`) and local single-tile relief, stepping naturally into finer contour intervals (`200 m -> 100 m -> 50 m -> 20 m -> 10 m -> 5 m`) with hysteresis and a steep-slope clutter guard.
+  - Wired debounced zoom-settle contour updates in `useTerrainDisplay` (zero mid-gesture canvas rebuilds, zero extra tile fetches) and expanded manual interval options to include `1 m` and `2 m` when local relief permits.
+- **Performant subsurface geology inspector chart (`subsurfaceChartModel.ts`, `SubsurfaceGeologyChart.tsx`, `PlanetGeographyInspector.tsx`, `planets.css`):**
+  - Replaced the text-only strata and resource list with a vector SVG stratigraphic column and mineral enrichment inspector featuring patterned geology fills (`regolith`, `sediment`, `silicate-rock`, `basalt`, `water-ice`), mineral enrichment tracks, auto-fitted depth scale with `Fit zones` / `Full` depth toggle, collision-resolved survey interpretation callouts, and an interactive inspection-depth cursor/slider (memoized static layers so depth scrubbing only transforms the cursor and updates the live readout).
+- **Verification:** Added Node regression tests in `map-coordinates.test.mjs` covering 2D viewport fill/letterbox/wrap geometry, zoom-responsive contour progression, and subsurface chart layout/inspection; verified with `Setup.ps1` and `Verify.ps1` (458 xUnit tests, 0 lint warnings/errors, all client test suites, renderer check, and production build).
+
+## 2026-12-06 — Hierarchical Planetary Spatial Indexing & Shared Cubed-Sphere Grid Topology
+
+- **Hierarchical planetary spatial index (`PlanetarySpatialHierarchy.cs`, `PlanetarySurfacePlacement.cs`):**
+  - Added `PlanetarySpatialTree`: a hybrid sparse 6-face cubed-sphere quadtree
+    with adaptive vertical binary splitting (local 3D across subterranean,
+    aquatic, surface, and atmospheric layers), multi-scale single-owner
+    placement (for 200 m tactical units through 800+ km weather/biome/excavation
+    regions), exact 64-byte cache-line nodes, and outward-rounded 32-byte
+    unit-sphere + altitude bounds (`SpatialBounds4f`) mathematically guaranteed
+    to have zero false negatives across poles, the ±180° antimeridian,
+    cube-face seams, and oblate ellipsoids.
+  - Added a small-N hybrid fast path (`DefaultLinearThreshold = 48`) that avoids
+    allocating any tree nodes on lightly populated worlds while still using
+    cached 32-byte bounds for fast filtering.
+  - Added full point, radius+vertical slab, 2D OBB footprint, 3D OBB volume,
+    3D body-fixed spherical volume (`QuerySphericalVolumeKm`), combined 2D/3D
+    overlap (`FindOverlaps`), and `PlanetaryBackbone` cell (`QueryBackboneCell`)
+    queries with both deterministically ordered `ImmutableArray` APIs and
+    zero-allocation `List<T>` buffer-filling overloads supporting lock-free
+    concurrent readers.
+- **Shared immutable grid topology (`PlanetaryBackbone.cs`):**
+  - Extracted `PlanetaryGridTopology` (keyed by `(BackboneTopologyKind, Resolution)`)
+    so unit-sphere cell directions and 4-neighbor adjacency arrays are shared
+    across all planets instead of duplicated per `PlanetaryBackbone`, cutting
+    per-planet retained backbone memory by 40% (`240.2 KiB -> 144.2 KiB` at
+    `6×32²`; `960.2 KiB -> 576.2 KiB` at `6×64²`).
+- **Session & simulation integration (`SeededCampaign.cs`, `SystemLab.Planetary.cs`, `UniverseSession.Planetary.cs`, `LabSession.Planetary.cs`):**
+  - Maintained sparse, lazily materialized per-body spatial indexes updated
+    incrementally on placement, relocation, removal, and moving-fixture clock
+    advancement (0 bytes for untouched bodies; full save compatibility preserved).
+  - Replaced $O(N^2)$ workspace overlap computation with $O(N \log N)$
+    hierarchical queries and added per-body `ReaderWriterLockSlim` protection
+    in `SeededCampaign` for concurrent readers.
+- **Validation, benchmarks & documentation (`PlanetarySpatialHierarchyTests.cs`, `Benchmark-PlanetarySpatialIndex.cs`, `docs/PLANETARY_SPATIAL_INDEXING.md`):**
+  - Measured 100 to 1,000,000 entities across Uniform, Clustered, Overlapping,
+    and MultiScale distributions: at 1,000,000 uniform entities (`130.23 MB`,
+    `344 ms` build), point queries drop from `13,278 µs -> 1.24 µs` (10,708×),
+    50 km radius from `13,782 µs -> 5.92 µs` (2,328×), overlaps from
+    `16,381 µs -> 0.69 µs` (23,741×), with 0 B/query allocations and
+    `2.53M queries/sec` across 12 logical cores.
+  - Verified full `scripts/Verify.ps1` suite and 0 accuracy mismatches against
+    brute-force reference queries.
+
 ## 2026-12-05 — Fixed-position multiscale map HUD, larger zoom buttons, and preset zoom dropdown
 
 - **Non-shifting bottom HUD (`multiscaleMap.css`, `UnifiedSpaceMap.tsx`):**

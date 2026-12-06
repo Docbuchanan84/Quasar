@@ -60,6 +60,7 @@ import {
   type AppRoute,
   type EngineeringTab,
 } from './routing.ts'
+import type { SystemTerrestrialSummary } from '../planets/planetary.ts'
 import {
   frameFromScopedDefinition,
   shellApi,
@@ -137,6 +138,7 @@ export default function UnifiedGameApp() {
   const [seededSystems, setSeededSystems] = useState<GalaxySystemSummary[]>([])
   const [seededDefinition, setSeededDefinition] = useState<ScopedSystemDefinitionWithFrame | null>(null)
   const [seededSnapshot, setSeededSnapshot] = useState<ScopedSystemSnapshot | null>(null)
+  const [seededTerrestrialSummary, setSeededTerrestrialSummary] = useState<SystemTerrestrialSummary | null>(null)
   const [seededEvents, setSeededEvents] = useState<readonly ScopedCampaignEventView[]>([])
   const [loadingScope, setLoadingScope] = useState(false)
   const galaxyReqRef = useRef(0)
@@ -318,6 +320,7 @@ export default function UnifiedGameApp() {
     setSeededSystems([])
     setSeededDefinition(null)
     setSeededSnapshot(null)
+    setSeededTerrestrialSummary(null)
     setSeededEvents([])
     setPlotting(null)
     setSailDraft(null)
@@ -490,6 +493,32 @@ export default function UnifiedGameApp() {
         }
       },
     )
+    return () => controller.abort()
+  }, [
+    seededHasCampaign,
+    seededInstanceId,
+    seededRevision,
+    targetSeededSystemId,
+    targetSeededSector,
+    observerMode,
+    observerId,
+  ])
+
+  // Fetch lightweight terrestrial summary for object tree & info cards (no space-map coordinates leaked!)
+  useEffect(() => {
+    if (!seededHasCampaign || !targetSeededSystemId) return
+    const controller = new AbortController()
+    const sector = { x: targetSeededSector.sectorX, y: targetSeededSector.sectorY, z: targetSeededSector.sectorZ }
+    void shellApi
+      .getSystemTerrestrialSummary(observerMode, observerId, targetSeededSystemId, sector, controller.signal)
+      .then(
+        (res) => {
+          if (!controller.signal.aborted) setSeededTerrestrialSummary(res.summary)
+        },
+        () => {
+          if (!controller.signal.aborted) setSeededTerrestrialSummary(null)
+        },
+      )
     return () => controller.abort()
   }, [
     seededHasCampaign,
@@ -1642,6 +1671,7 @@ export default function UnifiedGameApp() {
               family={activeFamily}
               systems={mapSystems}
               activeSystem={activeSystemData}
+              terrestrialSummary={activeFamily === 'seeded' ? seededTerrestrialSummary : null}
               selectedRef={selectedRef}
               onSelectAndFocus={handleSelectAndFocusFromTree}
               onOpenDetails={openDetails}
@@ -1680,6 +1710,7 @@ export default function UnifiedGameApp() {
               systems={mapSystems}
               activeSystem={activeSystemData}
               seededDefinition={seededDefinition}
+              terrestrialSummary={activeFamily === 'seeded' ? seededTerrestrialSummary : null}
               legacy={controlsBundle}
               showAtmospheres={camera.overlays.atmospheres}
               onToggleAtmospheres={() =>
@@ -1711,6 +1742,7 @@ export default function UnifiedGameApp() {
           seededDefinition={seededDefinition}
           seededInstanceId={seededInstanceId}
           seededRevision={seededStatus?.revision ?? 0}
+          seededAtTicks={seededStatus?.atTicks}
           seededRunning={Boolean(seededStatus?.running)}
           onSeededRevisionBump={(nextRev) =>
             setSeededStatus((prev) => (prev ? { ...prev, revision: nextRev, dirty: true } : prev))

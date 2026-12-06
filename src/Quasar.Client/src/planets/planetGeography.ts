@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { planetPath, type Coordinate } from './planetary'
 import {
-  automaticContourStep, contourStepAtLeast, contourValues, makeTerrainVisual, tileKey, visibleTerrainPlan,
+  automaticContourStep, extractTerrainVectors, makeTerrainRasterCanvas, minimumContourStep, tileKey, visibleTerrainPlan,
   type TerrainImageryTheme, type TerrainPlan, type TerrainStyle, type TerrainTile, type TerrainView, type TerrainVisual, type TileAddress,
 } from './terrainTiles'
 
@@ -191,8 +191,11 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
   const visible = useVisibleDocument()
   const [results, setResults] = useState<TileResult>()
   const [plan, setPlan] = useState(initialPlan)
+  const [viewPixels, setViewPixels] = useState(840)
   const [retry, setRetry] = useState(0)
   const cache = useRef(new Map<string, TerrainTile>())
+  const latestPixels = useRef(840)
+  const zoomTimer = useRef<number | null>(null)
   const target = endpoint ?? defaultEndpoint(bodyId)
   const scope = target.cacheScope ?? target.baseUrl
   const version = metadata?.version
@@ -205,7 +208,25 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
     if (!enabled) return
     const next = visibleTerrainPlan(view, maximumLevel)
     setPlan((previous) => previous.key === next.key ? previous : next)
-  }, [enabled, maximumLevel])
+    if (Number.isFinite(view.fullMapPixels) && view.fullMapPixels > 0) {
+      latestPixels.current = view.fullMapPixels
+      if (zoomTimer.current !== null) window.clearTimeout(zoomTimer.current)
+      zoomTimer.current = window.setTimeout(() => {
+        zoomTimer.current = null
+        const cur = latestPixels.current
+        setViewPixels((prev) => (prev > 0 && Math.abs(cur - prev) / prev < 0.08 ? prev : cur))
+        setResults((prior) => {
+          if (!prior || !prior.tiles.length) return prior
+          const nextInterval = automaticContourStep(prior.tiles, sourceFloor, prior.autoInterval, selection.bathymetry, cur)
+          return nextInterval === prior.autoInterval ? prior : { ...prior, autoInterval: nextInterval }
+        })
+      }, 110)
+    }
+  }, [enabled, maximumLevel, selection.bathymetry, sourceFloor])
+
+  useEffect(() => () => {
+    if (zoomTimer.current !== null) window.clearTimeout(zoomTimer.current)
+  }, [])
 
   useEffect(() => {
     if (!online || !visible || !enabled || !version) return
@@ -244,42 +265,46 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
           key: requested,
           tiles,
           error: tiles.length < plan.tiles.length ? 'Some map tiles are unavailable.' : null,
-          autoInterval: automaticContourStep(tiles, sourceFloor, prior?.autoInterval ?? 0, selection.bathymetry),
+          autoInterval: automaticContourStep(tiles, sourceFloor, prior?.autoInterval ?? 0, selection.bathymetry, latestPixels.current),
         }))
       })
     }, 90)
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [bodyId, enabled, online, plan, requested, retry, scope, selection.bathymetry, sourceFloor, version, visible]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sourceMinimum = contourStepAtLeast(sourceFloor ?? 1)
-  const minContour = useMemo(() => {
-    let minimum = Infinity
-    let maximum = -Infinity
-    for (const tile of results?.tiles ?? []) {
-      for (const number of contourValues(tile, selection.bathymetry)) {
-        if (number == null) continue
-        minimum = Math.min(minimum, number)
-        maximum = Math.max(maximum, number)
-      }
-    }
-    // Apply one lower bound to the entire cohort so simplification cannot sever a shared contour.
-    return contourStepAtLeast(Math.max(sourceMinimum, (maximum - minimum) / 200))
-  }, [results, selection.bathymetry, sourceMinimum])
+  const minContour = useMemo(
+    () => minimumContourStep(results?.tiles ?? [], sourceFloor, selection.bathymetry, viewPixels),
+    [results, selection.bathymetry, sourceFloor, viewPixels],
+  )
   const intervalMetres = Math.max(minContour, manualInterval ?? results?.autoInterval ?? 100)
   const { layer, contours, bathymetry } = selection
   const sameVersion = results?.key.startsWith(`${scope}:${version}:`)
   const envClass = imageryTheme?.environmentClass
   const surfTemp = imageryTheme?.surfaceTemperatureK
   const hasPhoto = imageryTheme?.hasStaticPhoto
-  const visuals = useMemo(() => enabled && sameVersion && results?.tiles
-    ? results.tiles.map((tile) =>
-        makeTerrainVisual(
+  // Decoupled raster underlay memoization: toggling contours or stepping contour intervals
+  // reuses existing raster canvases and GPU textures with zero pixel regeneration.
+  const rasters = useMemo(() => enabled && sameVersion && results?.tiles
+    ? results.tiles.map((tile) => ({
+        tile,
+        canvas: makeTerrainRasterCanvas(
           tile,
-          { layer, contours, bathymetry, intervalMetres },
+          layer,
           equatorialRadiusKm,
           { environmentClass: envClass, surfaceTemperatureK: surfTemp, hasStaticPhoto: hasPhoto },
-        ))
-    : [], [bathymetry, contours, enabled, envClass, equatorialRadiusKm, hasPhoto, intervalMetres, layer, results, sameVersion, surfTemp])
+        ),
+      }))
+    : [], [enabled, envClass, equatorialRadiusKm, hasPhoto, layer, results, sameVersion, surfTemp])
+
+  const visuals = useMemo(() => rasters.map(({ tile, canvas }) => ({
+    tile,
+    canvas,
+    vectors: extractTerrainVectors(
+      tile,
+      { layer, contours, bathymetry, intervalMetres },
+      { environmentClass: envClass, surfaceTemperatureK: surfTemp, hasStaticPhoto: hasPhoto },
+    ),
+  })), [bathymetry, contours, envClass, hasPhoto, intervalMetres, layer, rasters, surfTemp])
   return {
     display: { enabled, visuals, reportView } satisfies TerrainDisplay, intervalMetres, minContour,
     loading: enabled && results?.key !== requested,

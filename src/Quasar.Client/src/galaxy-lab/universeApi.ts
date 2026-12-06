@@ -7,6 +7,7 @@ import type {
   Trajectory,
 } from '../lab'
 import type { GeographyEndpoint } from '../planets/planetGeography'
+import type { BodyTerrestrialSummary, SystemTerrestrialSummary } from '../planets/planetary'
 
 export type UniverseMode = 'civilization' | 'omniscient'
 
@@ -178,6 +179,7 @@ export type ScopedBodyDefinition = {
   tidallyLocked?: boolean | null
   rotationPeriodHours?: number | null
   atmosphereCompositionSummary?: string | null
+  terrestrialSummary?: BodyTerrestrialSummary | null
 }
 
 export type ScopedBelt = {
@@ -212,6 +214,7 @@ export type ScopedSystemDefinition = {
   primaryBodyId: string | null
   bodies: ScopedBodyDefinition[]
   belts: ScopedBelt[]
+  terrestrialSummary?: SystemTerrestrialSummary | null
 }
 
 export type ScopedSystemSnapshot = {

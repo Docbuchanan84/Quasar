@@ -1,9 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import type { MapStarSystemItem, MapSystemData, MapSystemObject } from '../map-multiscale/mapDataTypes.ts'
 import { objectRefKey, type CampaignFamily, type GlobalObjectRef } from '../map-multiscale/types.ts'
+import type { SystemTerrestrialSummary, TerrestrialTreeEntry } from '../planets/planetary.ts'
+import { operationalStateLabel } from '../planets/terrestrialMapGeometry.ts'
 
 type SystemFilter = 'all' | 'wet' | 'planets' | 'active'
-type ObjectFilter = 'all' | 'spacecraft' | 'planet' | 'moon' | 'belt'
+type ObjectFilter = 'all' | 'spacecraft' | 'terrestrial' | 'planet' | 'moon' | 'belt'
 type SystemSort = 'distance' | 'name' | 'planets' | 'active'
 type ObjectSort = 'orbit' | 'name' | 'radius' | 'kind'
 
@@ -14,10 +16,52 @@ export type ObjectNavigatorProps = {
   readonly family: CampaignFamily
   readonly systems: readonly MapStarSystemItem[]
   readonly activeSystem: MapSystemData | null
+  readonly terrestrialSummary?: SystemTerrestrialSummary | null
   readonly selectedRef: GlobalObjectRef | null
   readonly onSelectAndFocus: (ref: GlobalObjectRef) => void
   readonly onOpenDetails: (ref: GlobalObjectRef) => void
   readonly onExpandSystem?: (system: MapStarSystemItem) => void
+}
+
+function terrestrialDotColor(kind: TerrestrialTreeEntry['kind']): string {
+  switch (kind) {
+    case 'tankCompany':
+    case 'groundVehicle':
+      return '#e5b85a'
+    case 'navalShip':
+      return '#5ec6f2'
+    case 'submarine':
+      return '#3a82c4'
+    case 'atmosphericCraft':
+    case 'atmosphericVehicle':
+      return '#7cd9ff'
+    case 'subterraneanFacility':
+      return '#c48bf2'
+    default:
+      return '#6be2a8'
+  }
+}
+
+function terrestrialEntryRef(
+  entry: TerrestrialTreeEntry,
+  sectorHint?: { readonly x: number; readonly y: number; readonly z: number },
+): GlobalObjectRef {
+  if (entry.kind === 'surfaceFacility' || entry.kind === 'subterraneanFacility' || entry.kind === 'installation') {
+    return {
+      kind: 'installation',
+      systemId: entry.systemId,
+      bodyId: entry.bodyId,
+      installationId: entry.id,
+      sectorHint,
+    }
+  }
+  return {
+    kind: 'surface-vehicle',
+    systemId: entry.systemId,
+    bodyId: entry.bodyId,
+    vehicleId: entry.id,
+    sectorHint,
+  }
 }
 
 function kindDotColor(kind: MapSystemObject['kind']): string {
@@ -65,6 +109,7 @@ export default function ObjectNavigator({
   family,
   systems,
   activeSystem,
+  terrestrialSummary,
   selectedRef,
   onSelectAndFocus,
   onOpenDetails,
@@ -166,6 +211,24 @@ export default function ObjectNavigator({
       o.localId.toLowerCase().includes(query) ||
       o.kind.includes(query)
 
+    const terrestrialByBody = new Map<string, TerrestrialTreeEntry[]>()
+    const matchingTerrestrial: TerrestrialTreeEntry[] = []
+    if (terrestrialSummary && terrestrialSummary.systemId === activeSystem.systemId) {
+      for (const entry of terrestrialSummary.entries) {
+        const matchesEntry =
+          !query ||
+          entry.label.toLowerCase().includes(query) ||
+          entry.kind.toLowerCase().includes(query) ||
+          entry.domain.toLowerCase().includes(query) ||
+          entry.operationalState.toLowerCase().includes(query)
+        if (!matchesEntry) continue
+        matchingTerrestrial.push(entry)
+        const list = terrestrialByBody.get(entry.bodyId) ?? []
+        list.push(entry)
+        terrestrialByBody.set(entry.bodyId, list)
+      }
+    }
+
     const ships =
       objectFilter === 'all' || objectFilter === 'spacecraft'
         ? activeSystem.objects
@@ -188,7 +251,9 @@ export default function ObjectNavigator({
     const childrenByParent = new Map<string, MapSystemObject[]>()
 
     if (objectFilter === 'all') {
-      const bodies = activeSystem.objects.filter((o) => o.kind !== 'spacecraft' && matchesSearch(o))
+      const bodies = activeSystem.objects.filter(
+        (o) => o.kind !== 'spacecraft' && (matchesSearch(o) || terrestrialByBody.has(o.localId)),
+      )
       const bodyIds = new Set(bodies.map((b) => b.localId))
       for (const body of bodies) {
         if (body.parentId && bodyIds.has(body.parentId)) {
@@ -205,22 +270,68 @@ export default function ObjectNavigator({
       }
     } else if (objectFilter === 'planet' || objectFilter === 'moon') {
       roots = activeSystem.objects
-        .filter((o) => o.kind === objectFilter && matchesSearch(o))
+        .filter((o) => o.kind === objectFilter && (matchesSearch(o) || terrestrialByBody.has(o.localId)))
         .sort((a, b) => compareObjects(a, b, objectSort))
     }
 
-    return { roots, childrenByParent, ships, belts }
-  }, [activeSystem, objectFilter, objectSort, query])
+    return { roots, childrenByParent, ships, belts, terrestrialByBody, matchingTerrestrial }
+  }, [activeSystem, terrestrialSummary, objectFilter, objectSort, query])
+
+  const activeSystemSector = useMemo(
+    () => (activeSystem ? systems.find((s) => s.systemId === activeSystem.systemId)?.sectorHint : undefined),
+    [activeSystem, systems],
+  )
+
+  const renderTerrestrialRow = (entry: TerrestrialTreeEntry) => {
+    const ref = terrestrialEntryRef(entry, activeSystemSector)
+    const key = objectRefKey(ref)
+    return (
+      <li key={key} className="nav-tree-row">
+        <span className="nav-tree-toggle nav-tree-leaf" aria-hidden="true">
+          ·
+        </span>
+        <button
+          type="button"
+          className={`nav-tree-item ${selectedKey === key ? 'selected' : ''}`}
+          title={`${entry.label} (${operationalStateLabel(entry.operationalState)}) — tap to open planetary workspace`}
+          onClick={() => onOpenDetails(ref)}
+        >
+          <span className="nav-tree-name">
+            <span className="nav-kind-dot" style={{ background: terrestrialDotColor(entry.kind) }} aria-hidden="true" />
+            <span>
+              {entry.label}
+              {entry.quantity > 1 ? ` ×${entry.quantity}` : ''}
+            </span>
+          </span>
+          <span className="nav-tree-tag">
+            {entry.operationalState === 'MovingDirect' || entry.operationalState === 'FollowingRoute'
+              ? 'moving'
+              : entry.kind === 'atmosphericCraft'
+                ? 'air'
+                : entry.kind === 'navalShip'
+                  ? 'nav'
+                  : entry.kind === 'submarine'
+                    ? 'sub'
+                    : entry.kind === 'tankCompany'
+                      ? 'gnd'
+                      : 'fac'}
+          </span>
+        </button>
+      </li>
+    )
+  }
 
   const renderBranch = (node: MapSystemObject) => {
     const key = objectRefKey(node.ref)
     const children = systemTree?.childrenByParent.get(node.localId) ?? []
+    const terrestrialChildren = systemTree?.terrestrialByBody.get(node.localId) ?? []
+    const hasChildren = children.length > 0 || terrestrialChildren.length > 0
     const isExpanded = !collapsed.has(key)
 
     return (
       <li key={key}>
         <div className="nav-tree-row">
-          {children.length > 0 ? (
+          {hasChildren ? (
             <button
               type="button"
               className="nav-tree-toggle"
@@ -244,11 +355,16 @@ export default function ObjectNavigator({
               <span className="nav-kind-dot" style={{ background: kindDotColor(node.kind) }} aria-hidden="true" />
               <span>{node.name}</span>
             </span>
-            <span className="nav-tree-tag">{node.kind === 'small-body' ? 'body' : node.kind}</span>
+            <span className="nav-tree-tag">
+              {terrestrialChildren.length > 0 ? `${terrestrialChildren.length} surf` : node.kind === 'small-body' ? 'body' : node.kind}
+            </span>
           </button>
         </div>
-        {children.length > 0 && isExpanded && (
-          <ul className="nav-tree-children">{children.map(renderBranch)}</ul>
+        {hasChildren && isExpanded && (
+          <ul className="nav-tree-children">
+            {terrestrialChildren.map(renderTerrestrialRow)}
+            {children.map(renderBranch)}
+          </ul>
         )}
       </li>
     )
@@ -300,6 +416,7 @@ export default function ObjectNavigator({
               [
                 ['all', 'All'],
                 ['spacecraft', 'Ships'],
+                ['terrestrial', 'Surface'],
                 ['planet', 'Planets'],
                 ['moon', 'Moons'],
                 ['belt', 'Belts'],
@@ -374,7 +491,16 @@ export default function ObjectNavigator({
             </ul>
           )}
 
-          {systemTree.ships.length === 0 && systemTree.roots.length === 0 && systemTree.belts.length === 0 && (
+          {objectFilter === 'terrestrial' && systemTree.matchingTerrestrial.length > 0 && (
+            <ul className="nav-tree-list">
+              {systemTree.matchingTerrestrial.map(renderTerrestrialRow)}
+            </ul>
+          )}
+
+          {systemTree.ships.length === 0 &&
+            systemTree.roots.length === 0 &&
+            systemTree.belts.length === 0 &&
+            (objectFilter !== 'terrestrial' || systemTree.matchingTerrestrial.length === 0) && (
             <p className="muted" style={{ margin: '0.15rem 0', fontSize: '0.74rem' }}>
               No matching objects in {activeSystem.displayName}.
             </p>

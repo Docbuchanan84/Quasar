@@ -5,8 +5,39 @@ import { mapRuler } from '../src/mapRuler.ts'
 import { courseDashPaths, projectedDashCount, visibleCourseSegments } from '../src/courseStrokes.ts'
 import { MapMotion } from '../src/mapMotion.ts'
 import { tacticalHeadingAngle } from '../src/shipMapMarker.ts'
-import { globeCoordinate, globePoint, globeRayHit, projectCoordinate, unprojectCoordinate, wrapLongitude } from '../src/planets/planetProjection.ts'
-import { automaticContourStep, contourSegments, contourValues, tileBounds, visibleTerrainPlan } from '../src/planets/terrainTiles.ts'
+import {
+  clampMap2dPanY,
+  computeMap2dFrame,
+  computeMap2dMinZoom,
+  globeCoordinate,
+  globePoint,
+  globeRayHit,
+  projectCoordinate,
+  unprojectCoordinate,
+  wrapLongitude,
+} from '../src/planets/planetProjection.ts'
+import {
+  automaticContourStep,
+  coastlineSegments,
+  contourSegments,
+  contourStepNearest,
+  contourValues,
+  extractTerrainVectors,
+  minimumContourStep,
+  tileBounds,
+  visibleTerrainPlan,
+} from '../src/planets/terrainTiles.ts'
+import {
+  buildSubsurfaceChartLayout,
+  inspectSubsurfaceAtDepth,
+} from '../src/planets/subsurfaceChartModel.ts'
+import {
+  destinationCoordinate,
+  formatEntityTag,
+  operationalStateLabel,
+  sampleGreatCircleArc,
+  splitAntimeridianPolyline,
+} from '../src/planets/terrestrialMapGeometry.ts'
 
 test('planetary reference map wraps the seam and keeps the poles canonical', () => {
   assert.equal(wrapLongitude(180), -180)
@@ -65,6 +96,149 @@ test('bathymetric lines use water depth and auto spacing respects uncertainty', 
   assert.deepEqual(contourValues(tile, true), [-50, null, null, -1000])
   assert.equal(automaticContourStep([tile], 130, 100, false), 200)
   assert.equal(automaticContourStep([tile], 130, 200, true), 200)
+})
+
+test('2D planetary map fills viewport at default zoom, allows letterbox zoom-out, and wraps horizontally infinitely', () => {
+  // Portrait iPhone viewport (360x420): default zoom=1 fills 100% of height (map height = 420, size = 840)
+  const portraitDefault = computeMap2dFrame(360, 420, 1, 0, 0)
+  assert.equal(portraitDefault.size, 840)
+  assert.equal(portraitDefault.size / 2, 420)
+  assert.equal(portraitDefault.maxPanY, 0)
+  assert.ok(portraitDefault.minZoom < 0.5 && Math.abs(portraitDefault.minZoom - 360 / 840) < 1e-12)
+
+  // Zooming out to minZoom fits full 360° horizontally with top/bottom letterbox bars
+  const portraitLetterbox = computeMap2dFrame(360, 420, portraitDefault.minZoom, 0, 0)
+  assert.ok(Math.abs(portraitLetterbox.size - 360) < 1e-9)
+  assert.equal(portraitLetterbox.size / 2, 180)
+  assert.equal(portraitLetterbox.maxPanY, 0)
+
+  // Panning horizontally across ±180° seam wraps smoothly and covers the entire viewport width
+  for (const panX of [-0.49, 0, 0.49, 1.25, -2.3]) {
+    const frame = computeMap2dFrame(1200, 420, 0.72, panX, 0)
+    const leftMost = frame.x + (frame.minCopy - 0.5) * frame.size
+    const rightMost = frame.x + (frame.maxCopy + 0.5) * frame.size
+    assert.ok(leftMost <= 0, `expected leftMost <= 0 for panX=${panX}, got ${leftMost}`)
+    assert.ok(rightMost >= 1200, `expected rightMost >= 1200 for panX=${panX}, got ${rightMost}`)
+  }
+
+  // Zoomed in vertically: vertical pan stays bounded so poles never detach into black bars
+  const zoomed = computeMap2dFrame(360, 420, 2, 0, 1)
+  assert.equal(zoomed.y - zoomed.size / 4, 0)
+  assert.equal(clampMap2dPanY(-1, 420, zoomed.size), -zoomed.maxPanY)
+  assert.ok(computeMap2dMinZoom(1200, 420) <= 0.72)
+})
+
+test('zoom-responsive contour intervals step smoothly into finer detail by default', () => {
+  assert.equal(contourStepNearest(14), 10)
+  assert.equal(contourStepNearest(15), 20)
+  assert.equal(contourStepNearest(31), 20)
+  assert.equal(contourStepNearest(32), 50)
+
+  const makeTile = (level, low, high) => ({
+    level,
+    x: 0,
+    y: 0,
+    side: 2,
+    heightsMetres: [low, (low + high) / 2, (low + high) / 2, high],
+  })
+
+  // Simulate progressive zooming in on a terrestrial planet with decreasing visible tile relief
+  const stages = [
+    [makeTile(0, -4000, 4000), 360],
+    [makeTile(0, -3500, 3500), 840],
+    [makeTile(1, -2500, 3000), 1680],
+    [makeTile(2, -1500, 2500), 3360],
+    [makeTile(3, -800, 1800), 6720],
+    [makeTile(4, -400, 1200), 13440],
+    [makeTile(5, -200, 700), 26880],
+  ]
+  const intervals = []
+  let prev = 0
+  for (const [tile, px] of stages) {
+    prev = automaticContourStep([tile], null, prev, false, px)
+    intervals.push(prev)
+  }
+  // Should strictly refine as the user zooms in and reach fine intervals (<= 10 m) by deep zoom
+  for (let i = 1; i < intervals.length; i++) {
+    assert.ok(intervals[i] <= intervals[i - 1], `expected non-increasing contours: ${intervals.join(', ')}`)
+  }
+  assert.ok(intervals[1] <= 200, `expected default viewport fill contour <= 200 m, got ${intervals[1]}`)
+  assert.ok(intervals[intervals.length - 1] <= 10, `expected deep zoom contour <= 10 m, got ${intervals[intervals.length - 1]}`)
+
+  // Minimum contour step unlocks fine manual options when zoomed into moderate local relief
+  assert.ok(minimumContourStep([makeTile(4, -400, 1200)], null, false, 13440) <= 5)
+  // Uncertainty floor is always respected
+  assert.equal(automaticContourStep([makeTile(5, 0, 100)], 50, 0, false, 26880), 50)
+})
+
+test('subsurface geology chart auto-fits active zones, resolves callout collisions, and inspects depth accurately', () => {
+  const geology = {
+    surfaceUnit: { name: 'Silicate crust', materialId: 'silicate-rock', evidence: 'Synthetic' },
+    maximumDepthKm: 5,
+    depthReference: 'Local ground',
+    strata: [
+      { materialId: 'regolith', topDepthKm: 0, bottomDepthKm: 0.08, bulkDensityKgPerCubicMetre: 1650 },
+      { materialId: 'silicate-rock', topDepthKm: 0.08, bottomDepthKm: 5, bulkDensityKgPerCubicMetre: 2750 },
+    ],
+    occurrences: [
+      {
+        name: 'Refractory highland enrichment',
+        materialId: 'rare-earth-elements',
+        topDepthKm: 0.04,
+        bottomDepthKm: 1.8,
+        gradeMassFraction: 0.032,
+        inPlaceMassKg: null,
+        evidence: 'Synthetic',
+      },
+    ],
+  }
+
+  const fitted = buildSubsurfaceChartLayout(geology, false)
+  assert.equal(fitted.displayMaxDepthM, 2000)
+  assert.equal(fitted.profileMaxDepthM, 5000)
+  assert.equal(fitted.canToggleFullDepth, true)
+  assert.equal(fitted.evidenceLabel, 'Simulated data')
+  assert.equal(fitted.strataBands.length, 2)
+  assert.equal(fitted.enrichmentBands.length, 1)
+  assert.equal(fitted.enrichmentBands[0].terminatesInView, true)
+  // Callouts must be strictly ordered vertically without overlapping
+  for (let i = 1; i < fitted.callouts.length; i++) {
+    assert.ok(
+      fitted.callouts[i].labelY - fitted.callouts[i - 1].labelY >= 30,
+      `callouts overlapped: ${fitted.callouts.map((c) => `${c.title}@${c.labelY}`).join(', ')}`,
+    )
+  }
+
+  const at650 = inspectSubsurfaceAtDepth(fitted, 650)
+  assert.equal(at650.stratum?.materialId, 'silicate-rock')
+  assert.equal(at650.enrichments.length, 1)
+  assert.equal(at650.enrichments[0].name, 'Refractory highland enrichment')
+
+  const at1900 = inspectSubsurfaceAtDepth(fitted, 1900)
+  assert.equal(at1900.stratum?.materialId, 'silicate-rock')
+  assert.equal(at1900.enrichments.length, 0)
+
+  const full = buildSubsurfaceChartLayout(geology, true)
+  assert.equal(full.displayMaxDepthM, 5000)
+  assert.equal(full.canToggleFullDepth, false)
+
+  // Unresolved-depth occurrences stay separate and do not invent fake enrichment bands
+  const unresolvedLayout = buildSubsurfaceChartLayout({
+    ...geology,
+    occurrences: [
+      {
+        name: 'Shallow ice potential',
+        materialId: 'water-ice',
+        topDepthKm: null,
+        bottomDepthKm: null,
+        gradeMassFraction: null,
+        inPlaceMassKg: null,
+        evidence: 'Modelled',
+      },
+    ],
+  })
+  assert.equal(unresolvedLayout.enrichmentBands.length, 0)
+  assert.equal(unresolvedLayout.unresolvedOccurrences.length, 1)
 })
 
 test('2D and 3D renderers agree on canonical tile vertex coordinates and provenance', () => {
@@ -316,4 +490,114 @@ test('scale bars fit in the overlay and show the distance represented by their w
   for (const invalidScale of [0, -1, Infinity, NaN]) {
     assert.equal(mapRuler(invalidScale), null)
   }
+})
+
+test('vector terrain extraction produces sub-cell coastlines, multi-order rivers, and contour label anchors', () => {
+  const tile = {
+    level: 1,
+    x: 0,
+    y: 0,
+    side: 3,
+    heightsMetres: [
+      -200, 100, 600,
+      -100, 200, 800,
+      50, 400, 1100,
+    ],
+    hydrologyClasses: [
+      'ocean', 'dry', 'dry',
+      'ocean', 'dry', 'dry',
+      'dry', 'dry', 'dry',
+    ],
+    liquidSurfacesMetres: [
+      0, null, null,
+      0, null, null,
+      null, null, null,
+    ],
+    riverLines: [
+      [[0.85, 0.85], [0.55, 0.55], [0.22, 0.35]],
+      [[0.75, 0.15], [0.55, 0.55]],
+    ],
+    riverOrders: [4, 1],
+    riverWidthsKm: [2.4, 0.45],
+  }
+
+  // Open water cells must not produce underwater contours unless Liquid depth (bathymetry) is enabled.
+  const openOceanTile = {
+    level: 1,
+    x: 0,
+    y: 0,
+    side: 3,
+    heightsMetres: [-2000, -1500, -1000, -1800, -1200, -800, -1600, -900, -400],
+    bedMetres: [-2000, -1500, -1000, -1800, -1200, -800, -1600, -900, -400],
+    hydrologyClasses: Array(9).fill('ocean'),
+    liquidSurfacesMetres: Array(9).fill(0),
+  }
+  assert.deepEqual(contourValues(openOceanTile, false), Array(9).fill(null))
+  assert.equal(contourSegments(contourValues(openOceanTile, false), 3, 200).length, 0)
+  assert.ok(contourSegments(contourValues(openOceanTile, true), 3, 200).length > 0)
+
+  const coast = coastlineSegments(tile)
+  assert.ok(coast.length >= 4 && coast.length % 4 === 0, 'Expected packed coastline segments [x1,y1,x2,y2,...]')
+  for (const coord of coast) {
+    assert.ok(coord >= 0 && coord <= 1, `Expected normalized coastline coord in [0,1], got ${coord}`)
+  }
+
+  const vectors = extractTerrainVectors(
+    tile,
+    { layer: 'imagery', contours: true, bathymetry: false, intervalMetres: 100 },
+    { environmentClass: 'WetTerrestrial', hasStaticPhoto: false },
+  )
+  assert.equal(vectors.showCoastlines, true)
+  assert.equal(vectors.showRivers, true)
+  assert.equal(vectors.showContours, true)
+  assert.equal(vectors.rivers.length, 2)
+  assert.equal(vectors.rivers[0].order, 4)
+  assert.equal(vectors.rivers[0].widthKm, 2.4)
+  assert.equal(vectors.rivers[1].order, 1)
+  assert.equal(vectors.rivers[1].widthKm, 0.45)
+  assert.equal(vectors.rivers[0].points.length, 6)
+  assert.ok(vectors.majorContours.length > 0, 'Expected major 500 m / 1000 m contour segments')
+  assert.ok(vectors.minorContours.length > 0, 'Expected minor 100 m contour segments')
+  assert.ok(vectors.labels.length >= 1, 'Expected at least one screen-space contour label anchor')
+})
+
+test('terrestrial route geometry handles antimeridian crossings, geodesics, and CMO unit tags', () => {
+  const arc = sampleGreatCircleArc(
+    { latitudeDegrees: 20, longitudeDegrees: 176 },
+    { latitudeDegrees: 20, longitudeDegrees: -176 },
+    2,
+  )
+  assert.ok(arc.length >= 4)
+  const chunks = splitAntimeridianPolyline(arc)
+  assert.equal(chunks.length, 2, 'Expected antimeridian crossing to split into 2 continuous map chunks')
+  for (const chunk of chunks) {
+    for (let i = 1; i < chunk.length; i++) {
+      assert.ok(Math.abs(chunk[i].longitudeDegrees - chunk[i - 1].longitudeDegrees) <= 180)
+    }
+  }
+
+  const dest = destinationCoordinate({ latitudeDegrees: 0, longitudeDegrees: 0 }, 90, 637.1, 6371)
+  assert.ok(Math.abs(dest.latitudeDegrees) < 1e-6)
+  assert.ok(Math.abs(dest.longitudeDegrees - (0.1 * 180) / Math.PI) < 0.01)
+
+  const airTag = formatEntityTag({
+    id: 'air-1',
+    kind: 'atmosphericCraft',
+    label: 'Viper-1',
+    latitudeDegrees: 0,
+    longitudeDegrees: 0,
+    heightKm: 6.5,
+    headingDegrees: 90,
+    dimensions: { lengthMetres: 18, widthMetres: 14, heightMetres: 5 },
+    speedKmPerSecond: 0.21,
+    bodyFixedState: { positionKm: { x: 6371, y: 0, z: 0 }, velocityKmPerSecond: { x: 0, y: 0, z: 0 } },
+    currentSpeedMps: 210,
+    operationalState: 'Loitering',
+    movement: null,
+  })
+  assert.ok(airTag.includes('Viper-1'))
+  assert.ok(airTag.includes('6.5km'))
+  assert.ok(airTag.includes('LOITER'))
+  assert.equal(operationalStateLabel('FollowingRoute'), 'On Route')
+  assert.equal(operationalStateLabel('EnvironmentalLimit'), 'Env. Limit')
 })

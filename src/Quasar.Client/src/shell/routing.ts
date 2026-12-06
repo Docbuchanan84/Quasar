@@ -98,11 +98,21 @@ export function encodeObjectRefParams(ref: GlobalObjectRef, params: URLSearchPar
       params.set('system', ref.systemId)
       params.set('object', ref.installationId)
       if (ref.bodyId) params.set('body', ref.bodyId)
+      if (ref.sectorHint) {
+        params.set('sx', String(ref.sectorHint.x))
+        params.set('sy', String(ref.sectorHint.y))
+        params.set('sz', String(ref.sectorHint.z))
+      }
       break
     case 'surface-vehicle':
       params.set('system', ref.systemId)
       params.set('body', ref.bodyId)
       params.set('object', ref.vehicleId)
+      if (ref.sectorHint) {
+        params.set('sx', String(ref.sectorHint.x))
+        params.set('sy', String(ref.sectorHint.y))
+        params.set('sz', String(ref.sectorHint.z))
+      }
       break
   }
 }
@@ -132,11 +142,11 @@ export function decodeObjectRefParams(params: URLSearchParams): GlobalObjectRef 
       return object ? { kind: 'spacecraft', systemId: system || null, spacecraftId: object } : undefined
     case 'installation':
       return system && object
-        ? { kind: 'installation', systemId: system, bodyId: body || null, installationId: object }
+        ? { kind: 'installation', systemId: system, bodyId: body || null, installationId: object, sectorHint }
         : undefined
     case 'surface-vehicle':
       return system && body && object
-        ? { kind: 'surface-vehicle', systemId: system, bodyId: body, vehicleId: object }
+        ? { kind: 'surface-vehicle', systemId: system, bodyId: body, vehicleId: object, sectorHint }
         : undefined
     default:
       return undefined

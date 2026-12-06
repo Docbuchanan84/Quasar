@@ -9,6 +9,8 @@ export type TerrainTile = TileAddress & {
   liquidSurfacesMetres?: (number | null)[] | null
   hydrologyClasses?: (string | null)[] | null
   riverLines?: number[][][] | null
+  riverOrders?: number[] | null
+  riverWidthsKm?: number[] | null
   geologyUnits?: (string | null)[] | null
   resourceMaterials?: (string | null)[] | null
   biomeIds?: (string | null)[] | null
@@ -38,7 +40,27 @@ export type TerrainImageryTheme = {
   readonly hasStaticPhoto?: boolean
 }
 
-export type TerrainVisual = { tile: TerrainTile; canvas: HTMLCanvasElement }
+export type TerrainVectorLabel = { x: number; y: number; text: string }
+
+export type TerrainRiverVector = { points: Float32Array; order: number; widthKm: number }
+
+export type TerrainVectorData = {
+  coastlines: Float32Array
+  rivers: TerrainRiverVector[]
+  minorContours: Float32Array
+  majorContours: Float32Array
+  labels: TerrainVectorLabel[]
+  showCoastlines: boolean
+  showRivers: boolean
+  showContours: boolean
+  bathymetry: boolean
+}
+
+export type TerrainVisual = {
+  tile: TerrainTile
+  canvas: HTMLCanvasElement
+  vectors: TerrainVectorData
+}
 
 export type TerrainPlan = { level: number; tiles: TileAddress[]; key: string }
 
@@ -82,26 +104,116 @@ export function contourStepAtLeast(value: number) {
   return (value <= magnitude ? 1 : value <= 2 * magnitude ? 2 : value <= 5 * magnitude ? 5 : 10) * magnitude
 }
 
+// Geometrically nearest 1-2-5 step so zoom-driven contour changes step smoothly without jumping 2.5x early.
+export function contourStepNearest(value: number) {
+  const clamped = Math.max(1, value)
+  const magnitude = 10 ** Math.floor(Math.log10(clamped))
+  const normalized = clamped / magnitude
+  const factor = normalized < Math.SQRT2 ? 1 : normalized < Math.sqrt(10) ? 2 : normalized < Math.sqrt(50) ? 5 : 10
+  return factor * magnitude
+}
+
 export function contourValues(tile: TerrainTile, bathymetry: boolean) {
-  if (!bathymetry) return tile.heightsMetres
+  if (!bathymetry) {
+    const hydro = tile.hydrologyClasses
+    if (!hydro) return tile.heightsMetres
+    const { side, heightsMetres, liquidSurfacesMetres } = tile
+    const masked: (number | null)[] = new Array(heightsMetres.length)
+    for (let row = 0; row < side; row++) {
+      for (let col = 0; col < side; col++) {
+        const i = row * side + col
+        const wc = hydro[i]?.toLowerCase() ?? ''
+        if (!isWaterBodyClass(wc)) {
+          masked[i] = heightsMetres[i]
+          continue
+        }
+        // Keep a water vertex only if it borders land (clamped to the water surface so land contours
+        // reach the shoreline cleanly while open oceans and lakes stay contour-free unless Liquid depth is checked).
+        let touchesLand = false
+        for (let dr = -1; dr <= 1 && !touchesLand; dr++) {
+          const nr = row + dr
+          if (nr < 0 || nr >= side) continue
+          for (let dc = -1; dc <= 1; dc++) {
+            const nc = col + dc
+            if (nc < 0 || nc >= side || (dr === 0 && dc === 0)) continue
+            if (!isWaterBodyClass(hydro[nr * side + nc]?.toLowerCase() ?? '')) {
+              touchesLand = true
+              break
+            }
+          }
+        }
+        masked[i] = touchesLand ? (liquidSurfacesMetres?.[i] ?? 0) : null
+      }
+    }
+    return masked
+  }
   return (tile.bedMetres ?? []).map((bed, i) => {
     const surface = tile.liquidSurfacesMetres?.[i]
     return bed != null && surface != null && surface >= bed ? bed - surface : null
   })
 }
 
-export function automaticContourStep(tiles: TerrainTile[], uncertaintyMetres: number | null, previous: number, bathymetry: boolean) {
+function tileElevationStats(tiles: TerrainTile[], bathymetry: boolean) {
   let low = Infinity
   let high = -Infinity
+  let maxTileSpan = 0
   for (const tile of tiles) {
+    let tileLow = Infinity
+    let tileHigh = -Infinity
     for (const value of contourValues(tile, bathymetry)) {
       if (value == null) continue
-      low = Math.min(low, value)
-      high = Math.max(high, value)
+      if (value < tileLow) tileLow = value
+      if (value > tileHigh) tileHigh = value
+    }
+    if (tileHigh >= tileLow) {
+      if (tileLow < low) low = tileLow
+      if (tileHigh > high) high = tileHigh
+      const tileSpan = tileHigh - tileLow
+      if (tileSpan > maxTileSpan) maxTileSpan = tileSpan
     }
   }
+  return { span: high >= low ? high - low : 0, maxTileSpan }
+}
+
+export function minimumContourStep(
+  tiles: TerrainTile[],
+  uncertaintyMetres: number | null,
+  bathymetry: boolean,
+  fullMapPixels?: number,
+) {
+  const sourceMinimum = contourStepAtLeast(uncertaintyMetres ?? 1)
+  const { maxTileSpan } = tileElevationStats(tiles, bathymetry)
+  if (maxTileSpan <= 0) return sourceMinimum
+  const level = tiles[0]?.level ?? 0
+  const tilePixels = fullMapPixels && fullMapPixels > 0 ? fullMapPixels / (2 * 2 ** level) : 256
+  const capacity = 350 * Math.max(1, Math.min(4, tilePixels / 256))
+  return contourStepAtLeast(Math.max(sourceMinimum, maxTileSpan / capacity))
+}
+
+export function automaticContourStep(
+  tiles: TerrainTile[],
+  uncertaintyMetres: number | null,
+  previous: number,
+  bathymetry: boolean,
+  fullMapPixels?: number,
+) {
+  const { span, maxTileSpan } = tileElevationStats(tiles, bathymetry)
   const minimum = contourStepAtLeast(uncertaintyMetres ?? 1)
-  const desired = Math.max(minimum, (high - low) / 16)
+  if (span <= 0) return minimum
+
+  if (fullMapPixels != null && Number.isFinite(fullMapPixels) && fullMapPixels > 0) {
+    const zoomScale = Math.max(0.75, fullMapPixels / 480)
+    const targetLines = 20 * zoomScale ** 0.78
+    const level = tiles[0]?.level ?? 0
+    const tilePixels = fullMapPixels / (2 * 2 ** level)
+    // Keep steep regions crisp without flooding a 256px tile texture.
+    const densityFloor = maxTileSpan / Math.max(60, tilePixels * 0.35)
+    const desired = Math.max(minimum, densityFloor, span / targetLines)
+    if (previous >= minimum && desired >= previous * 0.72 && desired <= previous * 1.38) return previous
+    return Math.max(minimum, contourStepNearest(desired))
+  }
+
+  const desired = Math.max(minimum, span / 16)
   if (previous >= minimum && desired >= previous * 0.52 && desired <= previous * 1.3) return previous
   return contourStepAtLeast(desired)
 }
@@ -322,9 +434,333 @@ export function referenceImageryCellColor(
   return [clampByte(base[0] * shade), clampByte(base[1] * shade), clampByte(base[2] * shade)]
 }
 
-const textureSize = 256
-const labelSize = 11
-const maxLabels = 3
+const rasterSize = 128
+const maxTileLabels = 4
+
+function isWaterBodyClass(waterClass: string): boolean {
+  return waterClass === 'ocean' || waterClass === 'inlandliquid' || waterClass === 'floatingice'
+}
+
+/**
+ * Extracts exact sub-cell marching-squares ocean and inland-lake shoreline segments
+ * in tile-normalized [0..1, 0..1] coordinates as a packed Float32Array [x1, y1, x2, y2, ...].
+ */
+export function coastlineSegments(tile: TerrainTile): Float32Array {
+  const { side, heightsMetres, hydrologyClasses, liquidSurfacesMetres } = tile
+  const divisions = side - 1
+  if (divisions < 1 || !hydrologyClasses) return new Float32Array(0)
+
+  const coords: number[] = []
+  for (let row = 0; row < divisions; row++) {
+    for (let column = 0; column < divisions; column++) {
+      const i = row * side + column
+      const ia = i, ib = i + 1, ic = i + side + 1, id = i + side
+      const wa = isWaterBodyClass(hydrologyClasses[ia]?.toLowerCase() ?? '')
+      const wb = isWaterBodyClass(hydrologyClasses[ib]?.toLowerCase() ?? '')
+      const wc = isWaterBodyClass(hydrologyClasses[ic]?.toLowerCase() ?? '')
+      const wd = isWaterBodyClass(hydrologyClasses[id]?.toLowerCase() ?? '')
+      if ((wa && wb && wc && wd) || (!wa && !wb && !wc && !wd)) continue
+
+      const a = heightsMetres[ia], b = heightsMetres[ib], c = heightsMetres[ic], d = heightsMetres[id]
+      if (a == null || b == null || c == null || d == null) continue
+
+      let levelSum = 0
+      let levelCount = 0
+      if (wa && liquidSurfacesMetres?.[ia] != null) { levelSum += liquidSurfacesMetres[ia]!; levelCount++ }
+      if (wb && liquidSurfacesMetres?.[ib] != null) { levelSum += liquidSurfacesMetres[ib]!; levelCount++ }
+      if (wc && liquidSurfacesMetres?.[ic] != null) { levelSum += liquidSurfacesMetres[ic]!; levelCount++ }
+      if (wd && liquidSurfacesMetres?.[id] != null) { levelSum += liquidSurfacesMetres[id]!; levelCount++ }
+      const waterLevel = levelCount > 0 ? levelSum / levelCount : 0
+
+      // Use elevation relative to waterLevel for sub-cell edge placement, respecting actual corner coverage.
+      const va = wa ? Math.min(a - waterLevel, -0.01) : Math.max(a - waterLevel, 0.01)
+      const vb = wb ? Math.min(b - waterLevel, -0.01) : Math.max(b - waterLevel, 0.01)
+      const vc = wc ? Math.min(c - waterLevel, -0.01) : Math.max(c - waterLevel, 0.01)
+      const vd = wd ? Math.min(d - waterLevel, -0.01) : Math.max(d - waterLevel, 0.01)
+
+      const edges: EdgePoint[] = []
+      const across = (start: number, end: number) => Math.max(0, Math.min(1, -start / (end - start)))
+      if (wa !== wb) edges.push({ x: column + across(va, vb), y: row })
+      if (wb !== wc) edges.push({ x: column + 1, y: row + across(vb, vc) })
+      if (wd !== wc) edges.push({ x: column + across(vd, vc), y: row + 1 })
+      if (wa !== wd) edges.push({ x: column, y: row + across(va, vd) })
+
+      const push = (start: EdgePoint, end: EdgePoint) => {
+        if (start.x === end.x && start.y === end.y) return
+        coords.push(start.x / divisions, start.y / divisions, end.x / divisions, end.y / divisions)
+      }
+      if (edges.length === 2) push(edges[0], edges[1])
+      else if (edges.length === 4) {
+        if (va * vc >= vb * vd) {
+          push(edges[0], edges[1])
+          push(edges[2], edges[3])
+        } else {
+          push(edges[0], edges[3])
+          push(edges[1], edges[2])
+        }
+      }
+    }
+  }
+  return Float32Array.from(coords)
+}
+
+/**
+ * Extracts cached, ever-scaling vector geometry (coastlines, multi-order rivers, contours, and label anchors)
+ * in normalized tile [0..1, 0..1] space for live PixiJS / Babylon rendering.
+ */
+export function extractTerrainVectors(
+  tile: TerrainTile,
+  style: TerrainStyle,
+  imageryTheme?: TerrainImageryTheme,
+): TerrainVectorData {
+  const renderProceduralImagery = style.layer === 'imagery' && !imageryTheme?.hasStaticPhoto
+  const showCoastlines = renderProceduralImagery || style.layer !== 'imagery'
+  const showRivers = (renderProceduralImagery || style.layer === 'water' || style.layer === 'biomes' || style.layer === 'relief')
+    && Boolean(tile.riverLines?.length)
+
+  const coastlines = showCoastlines ? coastlineSegments(tile) : new Float32Array(0)
+  const rivers: TerrainRiverVector[] = []
+  if (showRivers && tile.riverLines?.length) {
+    for (let idx = 0; idx < tile.riverLines.length; idx++) {
+      const line = tile.riverLines[idx]
+      if (!line || line.length < 2) continue
+      const packed = new Float32Array(line.length * 2)
+      for (let p = 0; p < line.length; p++) {
+        packed[p * 2] = line[p][0]
+        packed[p * 2 + 1] = line[p][1]
+      }
+      const order = tile.riverOrders?.[idx] ?? 2
+      const widthKm = tile.riverWidthsKm?.[idx] ?? (0.35 + order * 0.45)
+      rivers.push({ points: packed, order, widthKm })
+    }
+  }
+
+  let minorContours = new Float32Array(0)
+  let majorContours = new Float32Array(0)
+  const labels: TerrainVectorLabel[] = []
+
+  if (style.contours) {
+    const segments = contourSegments(contourValues(tile, style.bathymetry), tile.side, style.intervalMetres)
+    let minorCount = 0
+    let majorCount = 0
+    for (const seg of segments) {
+      if (seg.major) majorCount++
+      else minorCount++
+    }
+    minorContours = new Float32Array(minorCount * 4)
+    majorContours = new Float32Array(majorCount * 4)
+    let mi = 0
+    let ma = 0
+    const seenLevels = new Set<number>()
+    for (const seg of segments) {
+      if (seg.major) {
+        majorContours[ma++] = seg.x1
+        majorContours[ma++] = seg.y1
+        majorContours[ma++] = seg.x2
+        majorContours[ma++] = seg.y2
+        if (labels.length < maxTileLabels && !seenLevels.has(seg.metres)) {
+          const mx = (seg.x1 + seg.x2) * 0.5
+          const my = (seg.y1 + seg.y2) * 0.5
+          if (mx > 0.12 && mx < 0.88 && my > 0.12 && my < 0.88
+            && Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) > 0.012
+            && !labels.some((existing) => Math.abs(existing.x - mx) < 0.24 && Math.abs(existing.y - my) < 0.16)) {
+            seenLevels.add(seg.metres)
+            labels.push({ x: mx, y: my, text: `${seg.metres} m` })
+          }
+        }
+      } else {
+        minorContours[mi++] = seg.x1
+        minorContours[mi++] = seg.y1
+        minorContours[mi++] = seg.x2
+        minorContours[mi++] = seg.y2
+      }
+    }
+  }
+
+  return {
+    coastlines,
+    rivers,
+    minorContours,
+    majorContours,
+    labels,
+    showCoastlines,
+    showRivers,
+    showContours: style.contours,
+    bathymetry: style.bathymetry,
+  }
+}
+
+/**
+ * Renders the clean raster terrain underlay (without baked contours, labels, or rivers)
+ * using fast sub-cell bilinear shoreline/relief interpolation so coastlines align sub-pixel-exact
+ * with live vector overlays while keeping GPU texture memory compact (128x128 = 64 KiB/tile).
+ */
+export function makeTerrainRasterCanvas(
+  tile: TerrainTile,
+  layer: TerrainLayer,
+  equatorialRadiusKm: number,
+  imageryTheme?: TerrainImageryTheme,
+  targetSize = rasterSize,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = targetSize
+  const context = canvas.getContext('2d')!
+  const { side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres, resourceMaterials, biomeIds } = tile
+  const cells = side - 1
+  const bounds = tileBounds(tile)
+  const renderProceduralImagery = layer === 'imagery' && !imageryTheme?.hasStaticPhoto
+  if ((layer === 'imagery' && !renderProceduralImagery) || cells <= 0) return canvas
+
+  const useSubcellInterpolation = renderProceduralImagery || layer === 'elevation' || layer === 'relief' || layer === 'water'
+  const outSide = useSubcellInterpolation ? targetSize : cells
+  const pixelCanvas = outSide === targetSize ? canvas : document.createElement('canvas')
+  if (pixelCanvas !== canvas) pixelCanvas.width = pixelCanvas.height = outSide
+  const pixelContext = pixelCanvas.getContext('2d')!
+  const image = pixelContext.createImageData(outSide, outSide)
+  const data = image.data
+  const northSouthCellDist = equatorialRadiusKm * 1000 * Math.PI / (2 ** tile.level * cells)
+
+  if (useSubcellInterpolation) {
+    const scale = cells / outSide
+    for (let py = 0; py < outSide; py++) {
+      const fy = (py + 0.5) * scale
+      const row = Math.min(cells - 1, Math.floor(fy))
+      const ty = fy - row
+      const latitude = bounds.north - (fy / cells) * (bounds.north - bounds.south)
+      const eastWestCellDist = northSouthCellDist * Math.max(0.03, Math.cos(latitude * Math.PI / 180))
+      const rowOffset = row * side
+      const nextRowOffset = rowOffset + side
+
+      for (let px = 0; px < outSide; px++) {
+        const fx = (px + 0.5) * scale
+        const column = Math.min(cells - 1, Math.floor(fx))
+        const tx = fx - column
+        const ia = rowOffset + column
+        const ib = ia + 1
+        const id = nextRowOffset + column
+        const ic = id + 1
+        const a = heightsMetres[ia], b = heightsMetres[ib], c = heightsMetres[ic], d = heightsMetres[id]
+        if (a == null || b == null || c == null || d == null) continue
+
+        // Bilinearly interpolated height and analytical gradient inside the cell.
+        const topH = a + (b - a) * tx
+        const botH = d + (c - d) * tx
+        const height = topH + (botH - topH) * ty
+        const eastGradient = ((b - a) * (1 - ty) + (c - d) * ty) / eastWestCellDist
+        const northGradient = ((a - d) * (1 - tx) + (b - c) * tx) / northSouthCellDist
+
+        // Sub-cell shoreline classification: smoothly evaluate mixed water/land cells against local water surface.
+        const ca = hydrologyClasses?.[ia]?.toLowerCase() ?? ''
+        const cb = hydrologyClasses?.[ib]?.toLowerCase() ?? ''
+        const cc = hydrologyClasses?.[ic]?.toLowerCase() ?? ''
+        const cd = hydrologyClasses?.[id]?.toLowerCase() ?? ''
+        const wa = isWaterBodyClass(ca), wb = isWaterBodyClass(cb), wc = isWaterBodyClass(cc), wd = isWaterBodyClass(cd)
+
+        let waterClass: string
+        let liquidMetres: number | null | undefined
+        let bedVal: number | null | undefined
+        const iceA = ca.includes('ice') ? 1 : 0
+        const iceB = cb.includes('ice') ? 1 : 0
+        const iceC = cc.includes('ice') ? 1 : 0
+        const iceD = cd.includes('ice') ? 1 : 0
+        const iceFrac = (iceA + (iceB - iceA) * tx) * (1 - ty) + (iceD + (iceC - iceD) * tx) * ty
+        if (wa && wb && wc && wd) {
+          waterClass = iceFrac >= 0.5 ? 'floatingice' : (ca === 'inlandliquid' || cb === 'inlandliquid' ? 'inlandliquid' : 'ocean')
+          liquidMetres = liquidSurfacesMetres?.[ia] ?? liquidSurfacesMetres?.[ib] ?? liquidSurfacesMetres?.[ic] ?? liquidSurfacesMetres?.[id]
+          const ba = bedMetres?.[ia], bb = bedMetres?.[ib], bc = bedMetres?.[ic], bd = bedMetres?.[id]
+          bedVal = ba != null && bb != null && bc != null && bd != null
+            ? (ba + (bb - ba) * tx) * (1 - ty) + (bd + (bc - bd) * tx) * ty
+            : height
+        } else if (!wa && !wb && !wc && !wd) {
+          waterClass = iceFrac >= 0.5 ? 'groundedice' : 'dry'
+          liquidMetres = null
+          bedVal = null
+        } else {
+          let levelSum = 0, levelCount = 0
+          if (wa && liquidSurfacesMetres?.[ia] != null) { levelSum += liquidSurfacesMetres[ia]!; levelCount++ }
+          if (wb && liquidSurfacesMetres?.[ib] != null) { levelSum += liquidSurfacesMetres[ib]!; levelCount++ }
+          if (wc && liquidSurfacesMetres?.[ic] != null) { levelSum += liquidSurfacesMetres[ic]!; levelCount++ }
+          if (wd && liquidSurfacesMetres?.[id] != null) { levelSum += liquidSurfacesMetres[id]!; levelCount++ }
+          const waterLevel = levelCount > 0 ? levelSum / levelCount : 0
+          if (height <= waterLevel) {
+            waterClass = iceFrac >= 0.5 ? 'floatingice' : (wa ? ca : wb ? cb : wc ? cc : cd)
+            liquidMetres = waterLevel
+            bedVal = height
+          } else {
+            waterClass = iceFrac >= 0.5 ? 'groundedice' : 'dry'
+            liquidMetres = null
+            bedVal = null
+          }
+        }
+
+        let rgb: number[] | undefined
+        let alpha = 225
+        if (renderProceduralImagery) {
+          const incidence = Math.min(1, Math.max(0, ((eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)) * 0.72))
+          rgb = referenceImageryCellColor(height, latitude, incidence, waterClass, liquidMetres, bedVal, imageryTheme)
+          alpha = 250
+        } else if (layer === 'water') {
+          if (waterClass.includes('ice')) rgb = [205, 234, 244]
+          else if (isWaterBodyClass(waterClass) || liquidMetres != null) {
+            const depth = bedVal == null || liquidMetres == null ? 0 : Math.max(0, liquidMetres - bedVal)
+            rgb = depth > 500 ? [53, 136, 196] : [89, 197, 222]
+          }
+        } else if (layer === 'elevation') {
+          rgb = elevationColor(height)
+        } else if (layer === 'relief') {
+          const incidence = (eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)
+          const tone = 95 + 110 * Math.min(1, Math.max(0, incidence * 0.72))
+          rgb = [tone, tone + 8, tone + 15]
+          alpha = 183
+        }
+
+        if (!rgb) continue
+        const dest = (py * outSide + px) * 4
+        data[dest] = rgb[0]
+        data[dest + 1] = rgb[1]
+        data[dest + 2] = rgb[2]
+        data[dest + 3] = alpha
+      }
+    }
+  } else {
+    for (let row = 0; row < cells; row++) {
+      const latitude = bounds.north - (row + 0.5) / cells * (bounds.north - bounds.south)
+      const eastWestDistance = northSouthCellDist * Math.max(0.03, Math.cos(latitude * Math.PI / 180))
+      for (let column = 0; column < cells; column++) {
+        const i = row * side + column
+        const a = heightsMetres[i], b = heightsMetres[i + 1], c = heightsMetres[i + side + 1], d = heightsMetres[i + side]
+        let rgb: number[] | undefined
+        let alpha = 225
+        if (layer === 'biomes' && biomeIds?.[i]) {
+          const base = biomeCellColor(biomeIds[i])
+          if (a != null && b != null && c != null && d != null) {
+            const eastGradient = (b + c - a - d) / (2 * eastWestDistance)
+            const northGradient = (a + b - c - d) / (2 * northSouthCellDist)
+            const shade = 0.78 + 0.34 * Math.min(1, Math.max(0, ((eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)) * 0.72))
+            rgb = [clampByte(base[0] * shade), clampByte(base[1] * shade), clampByte(base[2] * shade)]
+          } else {
+            rgb = base
+          }
+          alpha = 240
+        } else if (layer === 'geology' && geologyUnits?.[i]) rgb = categoryColor(geologyUnits[i], geologyPalette)
+        else if (layer === 'resources' && resourceMaterials?.[i]) rgb = categoryColor(resourceMaterials[i], resourcePalette)
+        if (!rgb) continue
+        const destination = (row * cells + column) * 4
+        data[destination] = rgb[0]
+        data[destination + 1] = rgb[1]
+        data[destination + 2] = rgb[2]
+        data[destination + 3] = alpha
+      }
+    }
+  }
+
+  pixelContext.putImageData(image, 0, 0)
+  if (pixelCanvas !== canvas) {
+    context.imageSmoothingEnabled = layer === 'biomes'
+    context.drawImage(pixelCanvas, 0, 0, targetSize, targetSize)
+  }
+  return canvas
+}
 
 export function makeTerrainVisual(
   tile: TerrainTile,
@@ -332,139 +768,7 @@ export function makeTerrainVisual(
   equatorialRadiusKm: number,
   imageryTheme?: TerrainImageryTheme,
 ): TerrainVisual {
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = textureSize
-  const context = canvas.getContext('2d')!
-  const { side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres, resourceMaterials, biomeIds } = tile
-  const cells = side - 1
-  const bounds = tileBounds(tile)
-  const renderProceduralImagery = style.layer === 'imagery' && !imageryTheme?.hasStaticPhoto
-  if ((style.layer !== 'imagery' || renderProceduralImagery) && cells > 0) {
-    const pixelCanvas = document.createElement('canvas')
-    pixelCanvas.width = pixelCanvas.height = cells
-    const pixelContext = pixelCanvas.getContext('2d')!
-    const image = pixelContext.createImageData(cells, cells)
-    const northSouthDistance = equatorialRadiusKm * 1000 * Math.PI / (2 ** tile.level * cells)
-    for (let row = 0; row < cells; row++) {
-      const latitude = bounds.north - (row + 0.5) / cells * (bounds.north - bounds.south)
-      const eastWestDistance = northSouthDistance * Math.max(0.03, Math.cos(latitude * Math.PI / 180))
-      for (let column = 0; column < cells; column++) {
-        const i = row * side + column
-        const a = heightsMetres[i], b = heightsMetres[i + 1], c = heightsMetres[i + side + 1], d = heightsMetres[i + side]
-        let rgb: number[] | undefined
-        let alpha = 225
-        if (renderProceduralImagery && a != null && b != null && c != null && d != null) {
-          const eastGradient = (b + c - a - d) / (2 * eastWestDistance)
-          const northGradient = (a + b - c - d) / (2 * northSouthDistance)
-          const incidence = Math.min(1, Math.max(0, ((eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)) * 0.72))
-          const waterClass = hydrologyClasses?.[i]?.toLowerCase() ?? ''
-          rgb = referenceImageryCellColor(
-            (a + b + c + d) / 4,
-            latitude,
-            incidence,
-            waterClass,
-            liquidSurfacesMetres?.[i],
-            bedMetres?.[i],
-            imageryTheme,
-          )
-          alpha = 248
-        } else if (style.layer === 'biomes' && biomeIds?.[i]) {
-          const base = biomeCellColor(biomeIds[i])
-          if (a != null && b != null && c != null && d != null) {
-            const eastGradient = (b + c - a - d) / (2 * eastWestDistance)
-            const northGradient = (a + b - c - d) / (2 * northSouthDistance)
-            const shade = 0.78 + 0.34 * Math.min(1, Math.max(0, ((eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)) * 0.72))
-            rgb = [clampByte(base[0] * shade), clampByte(base[1] * shade), clampByte(base[2] * shade)]
-          } else {
-            rgb = base
-          }
-          alpha = 240
-        } else if (style.layer === 'water') {
-          const waterClass = hydrologyClasses?.[i]?.toLowerCase() ?? ''
-          const liquid = liquidSurfacesMetres?.[i]
-          if (waterClass.includes('ice')) rgb = [205, 234, 244]
-          else if (waterClass === 'ocean' || waterClass === 'inlandliquid' || waterClass === 'river' || liquid != null) {
-            const bed = bedMetres?.[i]
-            const depth = bed == null || liquid == null ? 0 : liquid - bed
-            rgb = depth > 500 ? [53, 136, 196] : [89, 197, 222]
-          }
-        } else if (style.layer === 'geology' && geologyUnits?.[i]) rgb = categoryColor(geologyUnits[i], geologyPalette)
-        else if (style.layer === 'resources' && resourceMaterials?.[i]) rgb = categoryColor(resourceMaterials[i], resourcePalette)
-        else if (a != null && b != null && c != null && d != null) {
-          if (style.layer === 'elevation') rgb = elevationColor((a + b + c + d) / 4)
-          if (style.layer === 'relief') {
-            const eastGradient = (b + c - a - d) / (2 * eastWestDistance)
-            const northGradient = (a + b - c - d) / (2 * northSouthDistance)
-            const incidence = (eastGradient - northGradient + 1) / Math.hypot(1, eastGradient, northGradient)
-            const tone = 95 + 110 * Math.min(1, Math.max(0, incidence * 0.72))
-            rgb = [tone, tone + 8, tone + 15]
-            alpha = 183
-          }
-        }
-        if (!rgb) continue
-        const destination = (row * cells + column) * 4
-        image.data[destination] = rgb[0]
-        image.data[destination + 1] = rgb[1]
-        image.data[destination + 2] = rgb[2]
-        image.data[destination + 3] = alpha
-      }
-    }
-    pixelContext.putImageData(image, 0, 0)
-    context.imageSmoothingEnabled = style.layer === 'elevation' || style.layer === 'relief' || renderProceduralImagery
-    context.drawImage(pixelCanvas, 0, 0, textureSize, textureSize)
-  }
-  if ((style.layer === 'water' || renderProceduralImagery) && tile.riverLines?.length) {
-    context.beginPath()
-    for (const line of tile.riverLines) {
-      if (line.length < 2) continue
-      context.moveTo(line[0][0] * textureSize, line[0][1] * textureSize)
-      for (const [x, y] of line.slice(1)) context.lineTo(x * textureSize, y * textureSize)
-    }
-    context.strokeStyle = renderProceduralImagery ? 'rgba(96, 178, 214, 0.72)' : '#91cdeb'
-    context.lineWidth = 1.25
-    context.stroke()
-  }
-  if (style.contours) {
-    drawContours(context, contourSegments(contourValues(tile, style.bathymetry), side, style.intervalMetres), style)
-  }
-  return { tile, canvas }
-}
-
-function drawContours(context: CanvasRenderingContext2D, segments: ContourSegment[], style: TerrainStyle) {
-  const labels: Array<{ x: number; y: number }> = []
-  const levels = new Set<number>()
-  for (const major of [false, true]) {
-    context.beginPath()
-    for (const segment of segments) {
-      if (segment.major !== major) continue
-      context.moveTo(segment.x1 * textureSize, segment.y1 * textureSize)
-      context.lineTo(segment.x2 * textureSize, segment.y2 * textureSize)
-    }
-    context.lineWidth = major ? 1.45 : 0.75
-    context.strokeStyle = major ? (style.bathymetry ? '#90d4f2' : '#e9debc') : (style.bathymetry ? '#568bb8' : '#bbaa86')
-    context.stroke()
-  }
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.font = `600 ${labelSize}px system-ui, sans-serif`
-  context.lineJoin = 'round'
-  context.lineWidth = 3
-  for (const segment of segments) {
-    if (!segment.major || levels.has(segment.metres)) continue
-    const x = (segment.x1 + segment.x2) * textureSize / 2
-    const y = (segment.y1 + segment.y2) * textureSize / 2
-    const caption = `${segment.metres} m`
-    const textWidth = context.measureText(caption).width
-    const padding = textWidth / 2 + 2
-    if (x < padding || x > textureSize - padding || y < labelSize || y > textureSize - labelSize) continue
-    if (Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1) * textureSize < 3) continue
-    if (labels.some((label) => Math.abs(label.x - x) < textWidth + 9 && Math.abs(label.y - y) < labelSize + 3)) continue
-    context.strokeStyle = '#18252f'
-    context.fillStyle = '#faf8ee'
-    context.strokeText(caption, x, y)
-    context.fillText(caption, x, y)
-    levels.add(segment.metres)
-    labels.push({ x, y })
-    if (labels.length >= maxLabels) break
-  }
+  const canvas = makeTerrainRasterCanvas(tile, style.layer, equatorialRadiusKm, imageryTheme)
+  const vectors = extractTerrainVectors(tile, style, imageryTheme)
+  return { tile, canvas, vectors }
 }

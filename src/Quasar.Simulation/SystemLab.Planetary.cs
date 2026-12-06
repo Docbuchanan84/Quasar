@@ -13,6 +13,7 @@ public enum PlanetaryEntityKind
     Submarine,
     SurfaceFacility,
     SubterraneanFacility,
+    AtmosphericCraft,
 }
 
 public sealed record PlanetaryDimensions(double LengthMetres, double WidthMetres, double HeightMetres);
@@ -40,6 +41,7 @@ public sealed partial class SystemLab
 {
     // The same single writer that owns spacecraft orders owns these records. The clock only samples them on demand.
     private readonly Dictionary<string, Dictionary<string, PlanetaryFixture>> planetaryFixtures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BodySpatialIndexState> planetarySpatialIndexes = new(StringComparer.Ordinal);
 
     public IPlanetaryBodyQueries PlanetaryBodies => celestialPositions;
     public PlanetaryGeography Geography { get; private set; } = null!;
@@ -74,20 +76,72 @@ public sealed partial class SystemLab
             TerrainRelative = terrainRelative,
             DepthMetres = depthMetres,
         };
-        planetaryFixtures[bodyId][entityId] = new(next, current.Shape);
+        var updated = new PlanetaryFixture(next, current.Shape);
+        planetaryFixtures[bodyId][entityId] = updated;
+        OnPlanetaryFixtureUpserted(bodyId, updated);
     }
 
-    public bool RemovePlanetaryEntity(string bodyId, string entityId) =>
-        planetaryFixtures.TryGetValue(bodyId, out var items) && items.Remove(entityId);
+    public bool RemovePlanetaryEntity(string bodyId, string entityId)
+    {
+        if (!planetaryFixtures.TryGetValue(bodyId, out var items) || !items.Remove(entityId))
+            return false;
+        OnPlanetaryFixtureRemoved(bodyId, entityId, items.Count == 0);
+        return true;
+    }
 
     public PlanetaryPlacementEvaluation ValidatePlanetaryPlacement(string bodyId, PlanetaryEntityKind kind,
         GeodeticPosition location, double headingRadians, double? depthMetres = null, string? excludeEntityId = null)
     {
         var world = Geography.Resolve(bodyId);
-        var existing = PlanetaryEntitiesAt(bodyId, ElapsedTicks)
-            .Where(e => e.SpatialRegion is not null)
-            .Select(e => new PlanetarySpatialEntry(e.Id, e.Kind, e.SpatialRegion!));
-        return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres, existing, excludeEntityId);
+        var spatialIndex = GetPlanetarySpatialIndex(bodyId, ElapsedTicks);
+        return PlanetaryPlacementValidator.Evaluate(world, kind, location, headingRadians, depthMetres, spatialIndex, excludeEntityId);
+    }
+
+    /// <summary>
+    /// Returns a lazily materialized, incrementally maintained hierarchical spatial index for <paramref name="bodyId"/>
+    /// synchronized to <paramref name="atTicks"/>. Returns <see langword="null"/> when the body has no placed fixtures.
+    /// </summary>
+    public PlanetarySpatialTree? GetPlanetarySpatialIndex(string bodyId, long atTicks)
+    {
+        if (!celestialPositions.Bodies.ContainsKey(bodyId) && bodyId != PlanetaryGeography.ShowcaseId)
+            throw new KeyNotFoundException("Unknown celestial body.");
+        if (!planetaryFixtures.TryGetValue(bodyId, out var items) || items.Count == 0)
+            return null;
+
+        if (!planetarySpatialIndexes.TryGetValue(bodyId, out var state))
+        {
+            var shape = items.Values.First().Shape;
+            var tree = new PlanetarySpatialTree(shape, initialCapacity: items.Count);
+            var moving = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var fixture in items.Values)
+            {
+                var sample = fixture.Sample(atTicks);
+                if (sample.SpatialRegion is not null)
+                    tree.Upsert(new(sample.Id, sample.Kind, sample.SpatialRegion));
+                if (fixture.HasLeg)
+                    moving.Add(fixture.Definition.Id);
+            }
+            state = new(tree, moving, atTicks);
+            planetarySpatialIndexes[bodyId] = state;
+            return tree;
+        }
+
+        if (state.SyncedTicks != atTicks)
+        {
+            // Only moving fixtures change position across ticks; stationary fixtures remain untouched in the tree.
+            foreach (var movingId in state.MovingIds)
+            {
+                if (items.TryGetValue(movingId, out var fixture))
+                {
+                    var sample = fixture.Sample(atTicks);
+                    if (sample.SpatialRegion is not null)
+                        state.Tree.Upsert(new(sample.Id, sample.Kind, sample.SpatialRegion));
+                }
+            }
+            state.SyncedTicks = atTicks;
+        }
+
+        return state.Tree;
     }
 
     public void OrderPlanetaryMovement(string bodyId, string entityId, double latitudeRadians, double longitudeRadians,
@@ -109,7 +163,9 @@ public sealed partial class SystemLab
             Order = new(destination, referenceSpeedKmPerSecond, terrainProfileKm)
         };
         var fixture = new PlanetaryFixture(next, current.Shape);
-        planetaryFixtures[bodyId][entityId] = fixture.HasLeg ? fixture : new(next with { Order = null }, current.Shape);
+        var stored = fixture.HasLeg ? fixture : new(next with { Order = null }, current.Shape);
+        planetaryFixtures[bodyId][entityId] = stored;
+        OnPlanetaryFixtureUpserted(bodyId, stored);
     }
 
     public PlanetaryEntitySample[] PlanetaryEntitiesAt(string bodyId, long atTicks)
@@ -152,6 +208,50 @@ public sealed partial class SystemLab
         if (!planetaryFixtures.TryGetValue(definition.BodyId, out var items))
             planetaryFixtures.Add(definition.BodyId, items = new(StringComparer.Ordinal));
         items.Add(definition.Id, fixture);
+        OnPlanetaryFixtureUpserted(definition.BodyId, fixture);
+    }
+
+    private void OnPlanetaryFixtureUpserted(string bodyId, PlanetaryFixture fixture)
+    {
+        if (!planetarySpatialIndexes.TryGetValue(bodyId, out var state))
+            return;
+
+        if (fixture.HasLeg)
+            state.MovingIds.Add(fixture.Definition.Id);
+        else
+            state.MovingIds.Remove(fixture.Definition.Id);
+
+        if (state.SyncedTicks >= fixture.Definition.AnchorAtTicks)
+        {
+            var sample = fixture.Sample(state.SyncedTicks);
+            if (sample.SpatialRegion is not null)
+                state.Tree.Upsert(new(sample.Id, sample.Kind, sample.SpatialRegion));
+        }
+        else
+        {
+            // Force lazy resync at next query time if the cached tick precedes the new anchor.
+            planetarySpatialIndexes.Remove(bodyId);
+        }
+    }
+
+    private void OnPlanetaryFixtureRemoved(string bodyId, string entityId, bool bodyEmpty)
+    {
+        if (!planetarySpatialIndexes.TryGetValue(bodyId, out var state))
+            return;
+        if (bodyEmpty)
+        {
+            planetarySpatialIndexes.Remove(bodyId);
+            return;
+        }
+        state.MovingIds.Remove(entityId);
+        state.Tree.Remove(entityId);
+    }
+
+    private sealed class BodySpatialIndexState(PlanetarySpatialTree tree, HashSet<string> movingIds, long syncedTicks)
+    {
+        public PlanetarySpatialTree Tree { get; } = tree;
+        public HashSet<string> MovingIds { get; } = movingIds;
+        public long SyncedTicks { get; set; } = syncedTicks;
     }
 
     private ImmutableArray<PlanetaryEntityDefinition> ExportPlanetaryEntities() =>
@@ -213,6 +313,7 @@ public sealed partial class SystemLab
         private readonly double radiansPerSecond;
         private readonly long arrivalTicks;
         private readonly Position3 anchorPosition;
+        private readonly PlanetarySpatialRegion anchorRegion;
         public PlanetaryEntityDefinition Definition { get; }
         public BodyReferenceShape Shape { get; }
         public bool HasLeg => angle > 0;
@@ -227,6 +328,8 @@ public sealed partial class SystemLab
                 throw new ArgumentException("Fixture dimensions must be finite and positive.");
             anchorPosition = PlanetaryCoordinates.ToBodyFixed(shape, definition.Anchor);
             new CelestialState(anchorPosition, default).RequireFinite();
+            anchorRegion = PlanetarySpatialIndex.RegionForEntity(shape, definition.Kind, definition.Anchor,
+                definition.HeadingRadians, definition.Dimensions, definition.DepthMetres);
             if (definition.Order is not { } order) return;
             if (definition.Kind == PlanetaryEntityKind.Installation || !Positive(order.ReferenceSpeedKmPerSecond)
                 || !double.IsFinite(order.ReferenceSpeedKmPerSecond * 2)
@@ -259,7 +362,8 @@ public sealed partial class SystemLab
                 throw new InvalidOperationException("This fixture has no retained placement or order at that time.");
             if (!HasLeg)
                 return new(Definition.Id, Definition.BodyId, Definition.Kind, Definition.Dimensions, Definition.Anchor,
-                    Definition.HeadingRadians, new(anchorPosition, default), null, null, Definition.TerrainRelative);
+                    Definition.HeadingRadians, new(anchorPosition, default), null, null, Definition.TerrainRelative,
+                    Definition.DepthMetres, anchorRegion);
 
             var moving = atTicks < arrivalTicks;
             var travelled = moving ? Math.Min(angle, (atTicks - Definition.AnchorAtTicks) / (double)TimeSpan.TicksPerSecond

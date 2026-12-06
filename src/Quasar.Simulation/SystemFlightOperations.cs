@@ -826,6 +826,11 @@ public static class SystemFlightOperations
         "sail-flyby" => $"{shipName} completed its flyby and is continuing on momentum.",
         "sail-course-leg" => $"{shipName} began the next leg of its flyby course.",
         "primary-change" => $"{shipName} changed gravity primary while coasting.",
+        PlanetaryOperationsEngine.EventArrival => $"{shipName} arrived at its destination.",
+        PlanetaryOperationsEngine.EventWaypoint => $"{shipName} reached a plotted waypoint.",
+        PlanetaryOperationsEngine.EventObstruction => $"{shipName} stopped clear of an environmental barrier.",
+        PlanetaryOperationsEngine.EventEnvironmentalLimit => $"{shipName} encountered an environmental operating limit.",
+        PlanetaryOperationsEngine.EventVerticalComplete => $"{shipName} reached its ordered depth or altitude.",
         _ => $"{shipName}: {kind}"
     };
 

@@ -5,7 +5,7 @@ namespace Quasar.Server;
 internal sealed record GeographyTile(int Level, int X, int Y, int Side, double?[] HeightsMetres, double?[] BedMetres,
     double?[] LiquidSurfacesMetres, string?[] HydrologyClasses, string?[] GeologyUnits, string?[] ResourceMaterials,
     double[][][]? RiverLines, string? WorldVersion = null, string? Source = null, string? VerticalDatum = null,
-    double? TileSpacingKm = null, string?[]? BiomeIds = null);
+    double? TileSpacingKm = null, string?[]? BiomeIds = null, int[]? RiverOrders = null, double[]? RiverWidthsKm = null);
 
 internal sealed class PlanetaryGeographyWork : IDisposable
 {
@@ -22,7 +22,7 @@ internal sealed class PlanetaryGeographyWork : IDisposable
         var tile = await service.GetTileAsync(world, level, x, y, scopeKey, cancellationToken);
         return new(tile.Level, tile.X, tile.Y, tile.Side, tile.HeightsMetres, tile.BedMetres,
             tile.LiquidSurfacesMetres, tile.HydrologyClasses, tile.GeologyUnits, tile.ResourceMaterials,
-            tile.RiverLines, tile.WorldVersion, tile.Source, tile.VerticalDatum, tile.TileSpacingKm, tile.BiomeIds);
+            tile.RiverLines, tile.WorldVersion, tile.Source, tile.VerticalDatum, tile.TileSpacingKm, tile.BiomeIds, tile.RiverOrders, tile.RiverWidthsKm);
     }
 
     public void Dispose() => service.Dispose();
