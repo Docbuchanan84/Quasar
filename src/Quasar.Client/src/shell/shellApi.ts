@@ -493,6 +493,7 @@ export type CargoCarrierView = {
   readonly entityId: string
   readonly label: string
   readonly kind: string
+  readonly domain: string
   readonly maxMassKg: number
   readonly storedMassKg: number
   readonly stocks: readonly CommodityStockView[]
@@ -534,6 +535,86 @@ export type InfrastructureLinkView = {
   readonly lengthKm: number
   readonly speedBonusFactor: number
   readonly powerTransferCapacityKw: number
+  readonly throughputKgPerSecond?: number
+  readonly commodityId?: string | null
+  readonly powerDemandKw?: number
+  readonly totalTransferredKg?: number
+}
+
+export type SurfaceToOrbitTransferView = {
+  readonly transferId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly surfaceBodyId: string
+  readonly surfaceFacilityId: string
+  readonly orbitalBodyId: string
+  readonly orbitalFacilityId: string
+  readonly isAscent: boolean
+  readonly commodityId: string
+  readonly massKg: number
+  readonly requiredDeltaVMps: number
+  readonly propellantConsumedKg: number
+  readonly launchedAtTicks: string
+  readonly arrivesAtTicks: string
+  readonly state: string
+  readonly statusMessage: string | null
+}
+
+export type SurfaceToOrbitEstimateView = {
+  readonly isFeasible: boolean
+  readonly reason: string
+  readonly surfaceGravityMps2: number
+  readonly surfacePressureBar: number
+  readonly orbitalVelocityMps: number
+  readonly requiredDeltaVMps: number
+  readonly requiredPropellantKg: number
+  readonly durationSeconds: number
+  readonly maxPayloadKg: number
+}
+
+export type SpacecraftCargoView = {
+  readonly shipId: string
+  readonly systemId: string
+  readonly ownerId: string
+  readonly dockedFacilityId?: string | null
+  readonly cargoHold: {
+    readonly stocks?: readonly CommodityStockView[]
+  }
+}
+
+export type ResupplyPolicyView = {
+  readonly policyId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly sourceFacilityId: string
+  readonly destinationFacilityId: string
+  readonly commodityId: string
+  readonly minStockKg: number
+  readonly targetStockKg: number
+  readonly domain: string
+  readonly preferredCarrierEntityId?: string | null
+  readonly enabled: boolean
+}
+
+export type ScheduledCorridorServiceView = {
+  readonly serviceId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly domain: string
+  readonly originFacilityId: string
+  readonly destinationFacilityId: string
+  readonly commodityId: string
+  readonly vehicleCount: number
+  readonly capacityPerVehicleKg: number
+  readonly roundTripSeconds: number
+  readonly transferSeconds: number
+  readonly active: boolean
+  readonly tripsCompleted: number
+  readonly totalDeliveredKg: number
+  readonly statusMessage: string | null
+  readonly nextDeliveryTicks: string | null
 }
 
 export type BodyLogisticsView = {
@@ -545,6 +626,10 @@ export type BodyLogisticsView = {
   readonly carriers: readonly CargoCarrierView[]
   readonly transportOrders: readonly TransportOrderView[]
   readonly infrastructureLinks: readonly InfrastructureLinkView[]
+  readonly surfaceToOrbitTransfers: readonly SurfaceToOrbitTransferView[]
+  readonly spacecraftCargo: readonly SpacecraftCargoView[]
+  readonly resupplyPolicies: readonly ResupplyPolicyView[]
+  readonly corridorServices: readonly ScheduledCorridorServiceView[]
 }
 
 export type LogisticsMutationView = {
@@ -553,6 +638,11 @@ export type LogisticsMutationView = {
   readonly logistics: BodyLogisticsView
   readonly order?: TransportOrderView | null
   readonly link?: InfrastructureLinkView | null
+  readonly surfaceToOrbit?: SurfaceToOrbitTransferView | null
+  readonly spacecraftCargo?: SpacecraftCargoView | null
+  readonly resupplyPolicy?: ResupplyPolicyView | null
+  readonly corridorService?: ScheduledCorridorServiceView | null
+  readonly transferredKg?: number
 }
 
 export const shellApi = {
@@ -1066,9 +1156,10 @@ export const shellApi = {
       readonly revision: number
       readonly systemId: string
       readonly bodyId: string
-      readonly kind: 'GradedRoad' | 'PowerConduit'
+      readonly kind: 'GradedRoad' | 'PowerConduit' | 'Pipeline' | 'Conveyor'
       readonly fromFacilityId: string
       readonly toFacilityId: string
+      readonly commodityId?: string
       readonly sectorX?: number
       readonly sectorY?: number
       readonly sectorZ?: number
@@ -1076,6 +1167,243 @@ export const shellApi = {
   ) =>
     postJson<LogisticsMutationView>(
       '/api/universe/economy/infrastructure/build',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  estimateSurfaceToOrbit: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    surfaceBodyId: string,
+    payloadMassKg: number,
+    isAscent: boolean,
+    sectorHint?: { readonly x: number; readonly y: number; readonly z: number } | null,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({
+      systemId,
+      surfaceBodyId,
+      payloadMassKg: String(payloadMassKg),
+      isAscent: String(isAscent),
+      mode,
+      observerId,
+    })
+    if (sectorHint) {
+      qs.set('sectorX', String(sectorHint.x))
+      qs.set('sectorY', String(sectorHint.y))
+      qs.set('sectorZ', String(sectorHint.z))
+    }
+    return getJson<SurfaceToOrbitEstimateView>(`/api/universe/economy/spaceport/estimate?${qs}`, signal, observerHeaders(mode))
+  },
+  launchSurfaceToOrbit: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly surfaceBodyId: string
+      readonly surfaceFacilityId: string
+      readonly orbitalBodyId: string
+      readonly orbitalFacilityId: string
+      readonly isAscent: boolean
+      readonly commodityId: string
+      readonly massKg: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/spaceport/transfer',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  dockSpacecraft: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly shipId: string
+      readonly orbitalFacilityId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/spacecraft/dock',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  undockSpacecraft: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly shipId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/spacecraft/undock',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  transferSpacecraftCargo: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly shipId: string
+      readonly commodityId: string
+      readonly massKg: number
+      readonly loadOntoShip: boolean
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/spacecraft/cargo',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  refuelSpacecraftFromDock: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly shipId: string
+      readonly requestedMassKg?: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/spacecraft/refuel',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  setResupplyPolicy: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly sourceFacilityId: string
+      readonly destinationFacilityId: string
+      readonly commodityId: string
+      readonly minStockKg: number
+      readonly targetStockKg: number
+      readonly domain: string
+      readonly preferredCarrierEntityId?: string | null
+      readonly enabled?: boolean
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/resupply/set',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  removeResupplyPolicy: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly policyId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/resupply/remove',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  createCorridorService: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly domain: string
+      readonly originFacilityId: string
+      readonly destinationFacilityId: string
+      readonly commodityId: string
+      readonly vehicleCount: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/corridor/create',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  toggleCorridorService: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly serviceId: string
+      readonly active: boolean
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/corridor/toggle',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  removeCorridorService: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly serviceId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/corridor/remove',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),

@@ -257,6 +257,54 @@ public sealed record PlanetaryMobilityProfile(
         EligibleLiquids: [],
         ProfileName: "Civilian Cargo Rover (15 t)");
 
+    public static readonly PlanetaryMobilityProfile CargoShipDefault = new(
+        Domain: PlanetaryPlacementDomain.OceanSurface,
+        Propulsion: NavalShipDefault.Propulsion,
+        MaxSpeedMps: 14.0,
+        CruiseSpeedMps: 11.5,
+        CreepSpeedMps: 4.0,
+        MinAirspeedMps: 0.0,
+        AccelerationMps2: 0.12,
+        DecelerationMps2: 0.16,
+        TurnRateDegPerSec: 2.2,
+        MaxSlopeDegrees: 0,
+        MinDraftMetres: 6.0,
+        MinDepthMetres: 0,
+        MaxDepthMetres: 0,
+        VerticalRateMps: 0,
+        MinAtmosphereDensityKgPerM3: 0,
+        ReferenceAtmosphereDensityKgPerM3: 0,
+        MaxAltitudeKm: 0,
+        MinAglMetres: 0,
+        CanHover: false,
+        CanCrossRivers: true,
+        EligibleLiquids: PlanetaryEntityArchetypes.AllOceanLiquids,
+        ProfileName: "Civilian Bulk Cargo Ship (500 t)");
+
+    public static readonly PlanetaryMobilityProfile CargoAircraftDefault = new(
+        Domain: PlanetaryPlacementDomain.Atmospheric,
+        Propulsion: PlanetaryPropulsionCategory.FixedWingAtmospheric,
+        MaxSpeedMps: 215.0,
+        CruiseSpeedMps: 170.0,
+        CreepSpeedMps: 85.0,
+        MinAirspeedMps: 48.0,
+        AccelerationMps2: 3.8,
+        DecelerationMps2: 3.5,
+        TurnRateDegPerSec: 8.5,
+        MaxSlopeDegrees: 0,
+        MinDraftMetres: 0,
+        MinDepthMetres: 0,
+        MaxDepthMetres: 0,
+        VerticalRateMps: 14.0,
+        MinAtmosphereDensityKgPerM3: 0.008,
+        ReferenceAtmosphereDensityKgPerM3: 0.020,
+        MaxAltitudeKm: 24.0,
+        MinAglMetres: 120.0,
+        CanHover: false,
+        CanCrossRivers: true,
+        EligibleLiquids: [],
+        ProfileName: "Civilian Cargo Freighter Aircraft (25 t)");
+
     public static readonly PlanetaryMobilityProfile StationarySubterraneanDefault =
         StationaryLandDefault with { Domain = PlanetaryPlacementDomain.SubterraneanLand, ProfileName = "Subterranean Complex" };
 
@@ -264,6 +312,8 @@ public sealed record PlanetaryMobilityProfile(
     {
         PlanetaryEntityKind.TankCompany => TankCompanyDefault,
         PlanetaryEntityKind.CargoRover => CargoRoverDefault,
+        PlanetaryEntityKind.CargoShip => CargoShipDefault,
+        PlanetaryEntityKind.CargoAircraft => CargoAircraftDefault,
         PlanetaryEntityKind.GroundVehicle => TankCompanyDefault with { MaxSpeedMps = 14.0, CruiseSpeedMps = 10.0, ProfileName = "Light Ground Vehicle" },
         PlanetaryEntityKind.NavalShip => NavalShipDefault,
         PlanetaryEntityKind.Submarine => SubmarineDefault,

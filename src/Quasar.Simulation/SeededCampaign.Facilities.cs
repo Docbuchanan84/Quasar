@@ -11,6 +11,10 @@ public sealed partial class SeededCampaign
         ExtractionSite = 2,
         EconomicFacility = 3,
         TransportOrder = 4,
+        SurfaceToOrbitTransfer = 5,
+        ContinuousLink = 6,
+        CorridorService = 7,
+        ResupplyCheck = 8,
     }
 
     private readonly record struct BoundaryKey(ScheduledBoundaryDomain Domain, string Id);
@@ -511,6 +515,10 @@ public sealed partial class SeededCampaign
         var dueExtractors = new HashSet<string>(StringComparer.Ordinal);
         var dueFacilities = new HashSet<string>(StringComparer.Ordinal);
         var dueTransport = new HashSet<string>(StringComparer.Ordinal);
+        var dueSto = new HashSet<string>(StringComparer.Ordinal);
+        var dueContinuousLinks = new HashSet<string>(StringComparer.Ordinal);
+        var dueCorridors = new HashSet<string>(StringComparer.Ordinal);
+        var dueResupply = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var key in dueKeys)
         {
@@ -521,10 +529,14 @@ public sealed partial class SeededCampaign
                 case ScheduledBoundaryDomain.ExtractionSite: dueExtractors.Add(key.Id); break;
                 case ScheduledBoundaryDomain.EconomicFacility: dueFacilities.Add(key.Id); break;
                 case ScheduledBoundaryDomain.TransportOrder: dueTransport.Add(key.Id); break;
+                case ScheduledBoundaryDomain.SurfaceToOrbitTransfer: dueSto.Add(key.Id); break;
+                case ScheduledBoundaryDomain.ContinuousLink: dueContinuousLinks.Add(key.Id); break;
+                case ScheduledBoundaryDomain.CorridorService: dueCorridors.Add(key.Id); break;
+                case ScheduledBoundaryDomain.ResupplyCheck: dueResupply.Add(key.Id); break;
             }
         }
 
-        // 1. Due terrestrial mobility entities (triggers logistics transitions on arrival).
+        // 1. Due terrestrial/maritime/aerial mobility entities (triggers logistics transitions on arrival).
         if (dueEntities.Count > 0)
             AdvanceSpecificPlanetaryEntities(dueEntities, atTicks, surveyPacks, worldCache, pendingEvents);
 
@@ -536,13 +548,29 @@ public sealed partial class SeededCampaign
         if (dueExtractors.Count > 0)
             AdvanceDueExtractionSites(dueExtractors, atTicks, surveyPacks, depositCache, pendingEvents);
 
-        // 4. Due industrial facilities.
+        // 4. Due continuous infrastructure links (pipelines & conveyors).
+        if (dueContinuousLinks.Count > 0)
+            AdvanceDueContinuousLinks(dueContinuousLinks, atTicks);
+
+        // 5. Due industrial facilities.
         if (dueFacilities.Count > 0)
             AdvanceDueFacilities(dueFacilities, atTicks, pendingEvents);
 
-        // 5. Due transport loading/unloading/retry boundaries.
+        // 6. Due transport loading/unloading/retry boundaries.
         if (dueTransport.Count > 0)
             AdvanceDueTransportOrders(dueTransport, atTicks, surveyPacks, worldCache, pendingEvents);
+
+        // 7. Due surface-to-orbit shuttle transfers.
+        if (dueSto.Count > 0)
+            AdvanceDueSurfaceToOrbitTransfers(dueSto, atTicks, pendingEvents);
+
+        // 8. Due scheduled corridor services (analytical batched freight).
+        if (dueCorridors.Count > 0)
+            AdvanceDueCorridorServices(dueCorridors, atTicks, pendingEvents);
+
+        // 9. Due automated demand-driven resupply checks.
+        if (dueResupply.Count > 0)
+            EvaluateDueResupplyPolicies(dueResupply, atTicks, surveyPacks, worldCache, pendingEvents);
 
         if (pendingEvents.Count == 0)
             return false;
@@ -595,6 +623,7 @@ public sealed partial class SeededCampaign
                 var (updated, events) = EconomicSimulationEngine.AdvanceToTick(current, targetTicks, ComputeExternalPowerGridBonusKwLocked(facId));
                 economicFacilities[facId] = updated;
                 ScheduleFacilityLocked(updated);
+                RescheduleContinuousLinksForFacilityLocked(facId);
                 if (!events.IsDefaultOrEmpty)
                     pendingEvents.AddRange(events);
             }
