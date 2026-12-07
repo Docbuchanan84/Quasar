@@ -1,5 +1,16 @@
 # Development log
 
+## 2026-12-06 — Economy Gameplay V1 Technical Audit & Implementation Plan (Issue #128)
+
+- **Comprehensive codebase, persistence, UI, and design-record audit (`origin/main` @ `224fc1f`):**
+  - Audited all 40 modeled Sol bodies + 2 belts across `SolarSystem*.cs`, `SystemCatalogueBuilder.cs`, `PlanetaryEnvironmentProviders.cs`, `PlanetaryBackbone.cs`, `PlanetaryGeology.cs`, `PlanetarySurfacePlacement.cs`, `PlanetaryOperationsEngine.cs`, `SeededCampaign.cs`, `SqliteCampaignStore*.cs`, `UniverseSession*.cs`, and `src/Quasar.Client/`.
+  - Confirmed live read of the owner's shared *Quasar — Game Design Record* (last reconciled 5 December 2026; Tab 2 placeholder empty; no edits made) and reconciled open issues (`#67`, `#69`, `#105`, `#41`, closed `#124`) and open doc PRs (`#117`, `#55`).
+  - Documented concrete code gaps to address during implementation: Sol's empty `Descriptors` map and `AuthoredPlanetaryEnvironmentRegistry` 8-planet limit, missing-pack fallback unavailability on Earth/Mars/Mercury/Venus, triaxial `SupportsGeodeticCoordinates()` hard-block on Titan/Europa/Io/Enceladus, null reserve mass/radius in `BackboneGeologyProvider`, `SeededCampaign.AdvanceTo` `guard < 512` cap and linear entity scan, `UniverseSession` lacking `CampaignLifecycle` autosave/shutdown parity, `TorchDesigner` Legacy-only UI wiring, and the `TerrestrialOpsPanel` `'controls'` vs `'update'` command mismatch.
+- **Durable plan & tracking (`docs/ECONOMY_GAMEPLAY_V1_PLAN.md`, `docs/DECISIONS.md`, `docs/PROJECT_PLAN.md`):**
+  - Authored an 8-phase dependency-ordered technical implementation plan (**A, B, C, D1 [First Playable Luna Loop Gate], D2, E, F, G**) covering all 10 required dimensions per phase, a unified heap-indexed analytical economy scheduler, atomic mass-conserving inventory ledger, benchmark matrix, risk register, and explicit owner decision gates.
+  - Recorded proposals separately from approvals in `docs/DECISIONS.md` and indexed the milestone in `docs/PROJECT_PLAN.md`.
+- **Next step:** Owner review and approval of the material design/architecture decisions in `docs/ECONOMY_GAMEPLAY_V1_PLAN.md` §8 before beginning **Phase A — Sol surface parity**.
+
 ## 2026-12-06 — Global Deployed-Forces Object Hierarchy & 2D/3D Galactic/System Asset Icons
 
 - **Sparse campaign asset directory & galaxy counts (`SeededCampaign.cs`, `UniverseSession.cs`, `UniverseSession.Planetary.cs`, `UniverseEndpoints.cs`):**

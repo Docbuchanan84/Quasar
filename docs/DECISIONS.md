@@ -1,5 +1,42 @@
 # Quasar decision record
 
+## Proposed — Economy Gameplay V1 architecture and phased plan (2026-12-06)
+
+**Status: Proposed (pending owner review; no implementation started).** Full
+audit, contracts, 8-phase roadmap (A, B, C, D1, D2, E, F, G), benchmark
+strategy, and review gates are documented in
+[Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) for
+[issue #128](https://github.com/Docbuchanan84/Quasar/issues/128).
+
+Key proposals awaiting owner review before Phase A implementation:
+- **Primary runtime family:** Target `SeededCampaign` (`/api/universe/*`,
+  checkpoint v2 / `state_format = 1002` with automatic backward-compatible v1
+  restore and zero SQLite schema change), leaving Legacy `SystemLab` (`/api/lab`,
+  v1–v14) intact and adding dirty-only autosave/shutdown parity for
+  `UniverseSession`.
+- **Sol surface parity (Phase A):** Preserve scientific survey packs when
+  installed and use a provenance-tagged `PlanetaryBackbone` v2 fallback when
+  packs are absent and across all applicable Sol moons, dwarf planets, and major
+  asteroids; attach an IAU-style mean-ellipsoid geodetic mapping datum to
+  slightly triaxial bodies (`Titan`, `Europa`, `Io`, `Enceladus`, etc.) while
+  keeping true triaxial axes in physical metadata and placing extreme irregular
+  micro-bodies in explicit `SmallBodyAnchor` mode.
+- **Physical-constraint V1 economy & compact starter catalog:** Recommend a
+  physical-scarcity / Sol Industrialization Authority model without abstract
+  currency/banking in V1 (with optional single-currency budget alternative), a
+  compact ~18–20 commodity catalog across Solid/Liquid/Gas/Refined/Parts, and a
+  **Sol Industrialization (Luna Bootstrap)** starter preset delivering the first
+  playable industrial loop at Phase D1.
+- **Analytical event-driven scheduler & high-volume logistics:** Replace
+  `SeededCampaign.AdvanceTo`'s `guard < 512` loop and linear entity scan with a
+  unified heap-indexed piecewise-analytical scheduler (zero per-second ticking,
+  no external ECS/database), analytic Δv/duration surface-to-orbit spaceport
+  transfers, and Phase D2 benchmarks comparing individual haulers vs. opt-in
+  `ScheduledCorridorService`.
+- **Deferred (unchanged):** Combat/weapons, live campaign migrations, and
+  private Tailscale host deployment remain deferred pending separate explicit
+  owner authorization.
+
 ## Approved — Unified Game Interface 0.1 shell, multiscale map, and host adapters (2026-12-05)
 
 **Status: Approved & Implemented (pending owner device/UX acceptance).** The owner
