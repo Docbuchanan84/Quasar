@@ -1,5 +1,21 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase D1: Core Terrestrial Cargo Logistics, Minimum Infrastructure & First Playable Luna Loop (#133 — Gate 1)
+
+- **Shared domain-agnostic logistics & `CargoRover` archetype (`LogisticsContracts.cs`, `SystemLab.Planetary.cs`, `PlanetaryOperations.cs`, `PlanetarySurfacePlacement.cs`, `EconomyResourceState.cs`):**
+  - Introduced `TransportDomain`, `TransportOrder`, `CargoHoldSpec` (`15 t / 24 m³` multi-form hold at `10 kg/s` loading/unloading), and `InfrastructureLink` (`GradedRoad` `1.35×` corridor speed bonus and `PowerConduit` `500 kW` local grid sharing up to `25 km`).
+  - Added `PlanetaryEntityKind.CargoRover` with `PlanetaryMobilityProfile.CargoRoverDefault`, optional conserved `LocationInventory? CargoHold` on `ScopedPlanetaryEntityRecord`, and non-interrupting default arrival notifications (`InterruptOnArrival = false`, `InterruptOnObstruction = true`) so autonomous logistics fleets loop smoothly across multi-day advances.
+- **Conserved loading/transit/unloading/repeat engine & local power grid (`SeededCampaign.Logistics.cs`, `SeededCampaign.Facilities.cs`, `SeededCampaign.Economy.cs`, `SeededCampaign.cs`, `EconomicSimulationEngine.cs`):**
+  - Implemented the atomic `Reserve -> Load -> Route -> Arrive -> Unload -> Release` state machine inside the unified min-heap (`ScheduledBoundaryDomain.TransportOrder`), reusing validated Auto A* route waypoints across repeat legs (`0` redundant A* searches on repeat trips), retaining cargo safely in `CargoHold` when destination storage is full or orders are cancelled, and automatically pulling delivered construction materials into waiting `ConstructionQueue` projects.
+  - Added cycle-safe `PowerConduit` surplus-power sharing into `EconomicSimulationEngine.SolveFlow` and persisted `TransportOrders` + `InfrastructureLinks` inside `SeededCampaignCheckpoint` v2 (`state_format = 1002`).
+- **Selectable `Sol Industrialization (Luna Bootstrap)` starter preset & UI (`UniverseSession.cs`, `UniverseSession.Logistics.cs`, `UniverseEndpoints.cs`, `MainMenu.tsx`, `planetary.ts`, `PlanetMap2d.tsx`, `PlanetMap3d.tsx`, `LogisticsPanel.tsx`, `ContextualWorkspaces.tsx`, `shellApi.ts`):**
+  - Added `sol-industrialization` preset initializing **Lunar Base Alpha** (600 kW reactor, warehouse, ore smelter, sintering kiln, parts fabricator, construction bay, finite starter supplies), **Tranquillitatis Mine** (active ilmenite extractor on `moon-moon-dep-001`), a starter `PowerConduit` + `GradedRoad` corridor, and **Rover-1 Hauler** with zero debug commands required.
+  - Added `/api/universe/economy/logistics`, `/logistics/haul`, `/logistics/cancel`, and `/infrastructure/build`, distinct 2D/3D civilian hauler markers, and the mobile/desktop `LogisticsPanel`.
+- **Verification & Gate 1 benchmark (`EconomyLunaPlayableLoopTests.cs`, `Benchmark-TerrestrialLogistics.cs`):**
+  - Verified the full zero-debug-spawn **First Playable Luna Industrial Loop** end-to-end over HTTP (bootstrap -> extract ilmenite -> repeat haul via `CargoRover` -> smelt `titanium-alloy` + `steel-alloy` + `oxygen` -> fabricate `structural-frames` -> expand Lunar Base Alpha with a constructed `solar-power-array`), plus anti-double-allocation, safe cancel retention, mid-transit SQLite restore conservation, and `PowerConduit` sharing.
+  - Release benchmark (`Benchmark-TerrestrialLogistics.cs`, 7-day Lunar continuous repeat hauling): `20` haulers -> `1,782` trips / `237.1 t` delivered in `2,385.6 ms` with exactly `20` Auto A* searches; `50` haulers -> `4,541` trips / `237.7 t` delivered in `3,335.4 ms` with exactly `50` Auto A* searches (`0` redundant repeat A* calls — establishing the empirical baseline for Phase D2's `ScheduledCorridorService` A/B comparison).
+- **Next step:** Begin **Phase D2 (#134) — Multi-domain logistics (sea, air, space), terminals and automated corridor services**.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase C: Composable Facilities, Recipes, Inventories & Unified Min-Heap Scheduler (#132)
 
 - **Atomic physical inventory ledger & composable industrial facilities (`InventoryLedger.cs`, `IndustrialFacilities.cs`, `ProductionRecipes.cs`):**

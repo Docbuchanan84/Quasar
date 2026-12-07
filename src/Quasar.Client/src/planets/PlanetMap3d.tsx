@@ -390,6 +390,8 @@ export default function PlanetMap3d(props: PlanetMapProps) {
               marker = MeshBuilder.CreateBox(entity.id, { size: entity.kind === 'subterraneanFacility' ? 0.058 : 0.068 }, scene)
             } else if (entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle') {
               marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 0, size: 0.044 }, scene)
+            } else if (entity.kind === 'cargoRover') {
+              marker = MeshBuilder.CreateBox(entity.id, { width: 0.056, height: 0.036, depth: 0.044 }, scene)
             } else if (entity.kind === 'tankCompany') {
               marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 1, size: 0.044 }, scene)
             } else if (entity.kind === 'navalShip') {

@@ -71,7 +71,7 @@ function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: n
   const headingRad = ((entity.headingDegrees ?? 0) * Math.PI) / 180
   const sinH = Math.sin(headingRad)
   const cosH = Math.cos(headingRad)
-  const isMobile = kind === 'tankCompany' || kind === 'navalShip' || kind === 'submarine' || kind === 'atmosphericCraft' || kind === 'groundVehicle' || kind === 'atmosphericVehicle'
+  const isMobile = kind === 'cargoRover' || kind === 'tankCompany' || kind === 'navalShip' || kind === 'submarine' || kind === 'atmosphericCraft' || kind === 'groundVehicle' || kind === 'atmosphericVehicle'
   const speed = entity.currentSpeedMps ?? 0
   if (isMobile && (selected || speed > 0.25 || entity.operationalState === 'MovingDirect' || entity.operationalState === 'FollowingRoute')) {
     const vecLen = speed > 0.25 ? Math.min(28, 13 + Math.log1p(speed) * 3.2) : 13
@@ -86,6 +86,10 @@ function drawMarker(graphics: Graphics, entity: PlanetaryEntity, x: number, y: n
   } else if (kind === 'subterraneanFacility') {
     graphics.rect(x - 6, y - 6, 12, 12).stroke({ color, width: 1.6 })
     graphics.rect(x - 3.5, y - 3.5, 7, 7).fill(color).stroke({ color: 0x08131c, width: 1.2 })
+  } else if (kind === 'cargoRover') {
+    // Distinct civilian hauler hexagonal/container emblem
+    graphics.roundRect(x - 7, y - 4.5, 14, 9, 2.5).fill(color).stroke({ color: 0x08131c, width: 1.5 })
+    graphics.rect(x - 4, y - 2.2, 8, 4.4).stroke({ color: 0x08131c, width: 1.2 })
   } else if (kind === 'tankCompany') {
     // CMO armored NATO-inspired diamond/box emblem
     graphics.rect(x - 7, y - 5, 14, 10).fill(color).stroke({ color: 0x08131c, width: 1.5 })

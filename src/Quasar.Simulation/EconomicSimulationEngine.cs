@@ -61,12 +61,12 @@ public static class EconomicSimulationEngine
     /// Evaluates steady-state power/labor/capability allocation, chained producer-consumer flow rates,
     /// construction work rate, and exact next causal boundary tick without mutating <paramref name="facility"/>.
     /// </summary>
-    public static FacilityFlowSolution SolveFlow(EconomicFacility facility)
+    public static FacilityFlowSolution SolveFlow(EconomicFacility facility, double externalPowerGridBonusKw = 0.0)
     {
         ArgumentNullException.ThrowIfNull(facility);
 
         // 1. Aggregate operational module power, capability capacity, and construction work capacity.
-        var powerGenKw = 0.0;
+        var powerGenKw = Math.Max(0.0, externalPowerGridBonusKw);
         var basePowerOverheadKw = 0.0;
         var baseLaborOverhead = 0.0;
         var constructionWorkCapPerHour = 0.0;
@@ -460,10 +460,10 @@ public static class EconomicSimulationEngine
     }
 
     /// <summary>Pure read-only analytical projection of a facility at <paramref name="atTicks"/> without mutating campaign state.</summary>
-    public static SampledFacilityState SampleAt(EconomicFacility facility, long atTicks)
+    public static SampledFacilityState SampleAt(EconomicFacility facility, long atTicks, double externalPowerGridBonusKw = 0.0)
     {
-        var (projected, _) = AdvanceToTick(facility, atTicks);
-        var flow = SolveFlow(projected);
+        var (projected, _) = AdvanceToTick(facility, atTicks, externalPowerGridBonusKw);
+        var flow = SolveFlow(projected, externalPowerGridBonusKw);
         return new(projected, flow, projected.Inventory.AllPoolUsages());
     }
 
@@ -473,7 +473,8 @@ public static class EconomicSimulationEngine
     /// </summary>
     public static (EconomicFacility Updated, ImmutableArray<TerrestrialEventSpec> Events) AdvanceToTick(
         EconomicFacility facility,
-        long targetTicks)
+        long targetTicks,
+        double externalPowerGridBonusKw = 0.0)
     {
         var current = PullConstructionMaterials(facility);
         if (targetTicks <= current.LastMaterializedTicks)
@@ -485,7 +486,7 @@ public static class EconomicSimulationEngine
         while (current.LastMaterializedTicks < targetTicks && guard++ < 64)
         {
             current = PullConstructionMaterials(current);
-            var flow = SolveFlow(current);
+            var flow = SolveFlow(current, externalPowerGridBonusKw);
             var stepEnd = flow.NextCausalTick is { } nt && nt < targetTicks ? nt : targetTicks;
             var dtSeconds = (double)(stepEnd - current.LastMaterializedTicks) / TimeSpan.TicksPerSecond;
 
@@ -619,7 +620,7 @@ public static class EconomicSimulationEngine
             // Emit stock-exhausted or storage-full notice when transitioning cleanly onto a causal boundary.
             if (flow.NextCausalTick == stepEnd)
             {
-                var postFlow = SolveFlow(current);
+                var postFlow = SolveFlow(current, externalPowerGridBonusKw);
                 if (flow.PrimaryBottleneck == ProductionBottleneck.None
                     && postFlow.PrimaryBottleneck == ProductionBottleneck.InsufficientInput)
                 {
@@ -637,7 +638,7 @@ public static class EconomicSimulationEngine
             }
 
             // If no more causal work remains, fast-forward timestamp directly to targetTicks.
-            var afterFlow = SolveFlow(current);
+            var afterFlow = SolveFlow(current, externalPowerGridBonusKw);
             if (afterFlow.NextCausalTick is null && afterFlow.NetCommodityRatesKgPerSec.IsEmpty
                 && (afterFlow.ActiveConstruction is null || afterFlow.ActiveConstruction.WorkRatePerHour <= 0))
             {

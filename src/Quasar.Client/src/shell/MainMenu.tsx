@@ -23,6 +23,7 @@ export type MainMenuProps = {
 }
 
 const seededPresetLabels = [
+  { id: 'sol-industrialization', label: 'Sol Industrialization (Luna Bootstrap · Playable Economy)' },
   { id: 'dev-small', label: 'Local Frontier (~20 ly · ~35–45 systems)' },
   { id: 'dev-medium', label: 'Regional Sector (~40 ly · ~300 systems)' },
   { id: 'local-100ly', label: 'Local 100 Light-Years (~2,000+ systems)' },
@@ -45,7 +46,7 @@ export default function MainMenu({
   const [section, setSection] = useState<MenuSection>('overview')
   const [newFamily, setNewFamily] = useState<CampaignFamily>('seeded')
   const [campaignName, setCampaignName] = useState('New Frontier')
-  const [presetId, setPresetId] = useState('dev-small')
+  const [presetId, setPresetId] = useState('sol-industrialization')
   const [seedHex, setSeedHex] = useState('')
   const [expandedCampaignId, setExpandedCampaignId] = useState<string | null>(null)
   const [checkpointsByCampaign, setCheckpointsByCampaign] = useState<Record<string, Checkpoint[]>>({})

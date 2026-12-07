@@ -14,6 +14,7 @@ public enum PlanetaryEntityKind
     SurfaceFacility,
     SubterraneanFacility,
     AtmosphericCraft,
+    CargoRover,
 }
 
 public sealed record PlanetaryDimensions(double LengthMetres, double WidthMetres, double HeightMetres);

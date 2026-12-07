@@ -113,7 +113,8 @@ public sealed record ScopedPlanetaryEntityRecord(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryDirectOrder? DirectOrder = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryVerticalTransition? VerticalTransition = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PlanetaryNotificationPreferences? Notifications = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long LastUpdatedTicks = 0)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long LastUpdatedTicks = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] LocationInventory? CargoHold = null)
 {
     [JsonIgnore]
     public PlanetaryMobilityProfile EffectiveMobility => MobilityProfile ?? PlanetaryMobilityProfile.DefaultFor(Kind);
@@ -253,6 +254,24 @@ public static class PlanetaryEntityArchetypes
             DefaultQuantity: 1,
             DefaultAltitudeKm: 0,
             DefaultMobility: PlanetaryMobilityProfile.StationarySubterraneanDefault),
+        new(
+            PlanetaryEntityKind.CargoRover,
+            "cargoRover",
+            "Cargo Rover",
+            PlanetaryPlacementDomain.LandSurface,
+            new(14, 6, 4.5),
+            [],
+            AllowDepthControl: false,
+            DefaultDepthMetres: 0,
+            MinDepthMetres: 0,
+            MaxDepthMetres: 0,
+            MinDraftMetres: 0,
+            CanMove: true,
+            DefaultSpeedMetresPerSecond: 11.0,
+            "Heavy civilian surface hauler with a 15 t / 24 m³ multi-form cargo hold for terrestrial logistics.",
+            DefaultQuantity: 1,
+            DefaultAltitudeKm: 0,
+            DefaultMobility: PlanetaryMobilityProfile.CargoRoverDefault),
     ];
 
     public static readonly ImmutableArray<PlanetaryEntityArchetype> LegacyArchetypes =

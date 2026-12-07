@@ -10,6 +10,7 @@ public sealed partial class SeededCampaign
         SurveyOrder = 1,
         ExtractionSite = 2,
         EconomicFacility = 3,
+        TransportOrder = 4,
     }
 
     private readonly record struct BoundaryKey(ScheduledBoundaryDomain Domain, string Id);
@@ -66,9 +67,11 @@ public sealed partial class SeededCampaign
 
         foreach (var fac in economicFacilities.Values)
         {
-            var flow = EconomicSimulationEngine.SolveFlow(fac);
+            var flow = EconomicSimulationEngine.SolveFlow(fac, ComputeExternalPowerGridBonusKwLocked(fac.FacilityId));
             ScheduleBoundaryLocked(ScheduledBoundaryDomain.EconomicFacility, fac.FacilityId, flow.NextCausalTick);
         }
+
+        ScheduleAllLogisticsBoundariesLocked();
     }
 
     private bool HasScheduledBoundariesLocked() => activeBoundaries.Count > 0;
@@ -437,7 +440,7 @@ public sealed partial class SeededCampaign
     /// <summary>Returns read-only analytically sampled facility states for one body (or orbital station) at the current clock.</summary>
     public ImmutableArray<SampledFacilityState> GetBodyFacilities(SystemId systemId, string localBodyId)
     {
-        List<EconomicFacility> list;
+        List<(EconomicFacility Fac, double PowerBonusKw)> list;
         long now;
         lock (gate)
         {
@@ -446,25 +449,28 @@ public sealed partial class SeededCampaign
                 .Where(f => string.Equals(f.SystemId, systemId.Value, StringComparison.Ordinal)
                     && string.Equals(f.BodyId, localBodyId, StringComparison.Ordinal))
                 .OrderBy(f => f.FacilityId, StringComparer.Ordinal)
+                .Select(f => (f, ComputeExternalPowerGridBonusKwLocked(f.FacilityId)))
                 .ToList();
         }
         if (list.Count == 0) return [];
         var result = ImmutableArray.CreateBuilder<SampledFacilityState>(list.Count);
-        foreach (var fac in list)
-            result.Add(EconomicSimulationEngine.SampleAt(fac, now));
+        foreach (var (fac, bonus) in list)
+            result.Add(EconomicSimulationEngine.SampleAt(fac, now, bonus));
         return result.ToImmutable();
     }
 
     public SampledFacilityState? TryGetFacilityState(string facilityId)
     {
         EconomicFacility? fac;
+        double bonus;
         long now;
         lock (gate)
         {
             now = simulation.AtTicks;
             economicFacilities.TryGetValue(facilityId, out fac);
+            bonus = fac is not null ? ComputeExternalPowerGridBonusKwLocked(facilityId) : 0.0;
         }
-        return fac is null ? null : EconomicSimulationEngine.SampleAt(fac, now);
+        return fac is null ? null : EconomicSimulationEngine.SampleAt(fac, now, bonus);
     }
 
     private EconomicFacility FlushFacilityLocked(string facilityId)
@@ -474,7 +480,7 @@ public sealed partial class SeededCampaign
         var now = simulation.AtTicks;
         if (fac.LastMaterializedTicks < now)
         {
-            var (updated, _) = EconomicSimulationEngine.AdvanceToTick(fac, now);
+            var (updated, _) = EconomicSimulationEngine.AdvanceToTick(fac, now, ComputeExternalPowerGridBonusKwLocked(facilityId));
             economicFacilities[facilityId] = updated;
             return updated;
         }
@@ -483,7 +489,7 @@ public sealed partial class SeededCampaign
 
     private void ScheduleFacilityLocked(EconomicFacility facility)
     {
-        var flow = EconomicSimulationEngine.SolveFlow(facility);
+        var flow = EconomicSimulationEngine.SolveFlow(facility, ComputeExternalPowerGridBonusKwLocked(facility.FacilityId));
         ScheduleBoundaryLocked(ScheduledBoundaryDomain.EconomicFacility, facility.FacilityId, flow.NextCausalTick);
     }
 
@@ -504,6 +510,7 @@ public sealed partial class SeededCampaign
         var dueSurveys = new HashSet<string>(StringComparer.Ordinal);
         var dueExtractors = new HashSet<string>(StringComparer.Ordinal);
         var dueFacilities = new HashSet<string>(StringComparer.Ordinal);
+        var dueTransport = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var key in dueKeys)
         {
@@ -513,10 +520,11 @@ public sealed partial class SeededCampaign
                 case ScheduledBoundaryDomain.SurveyOrder: dueSurveys.Add(key.Id); break;
                 case ScheduledBoundaryDomain.ExtractionSite: dueExtractors.Add(key.Id); break;
                 case ScheduledBoundaryDomain.EconomicFacility: dueFacilities.Add(key.Id); break;
+                case ScheduledBoundaryDomain.TransportOrder: dueTransport.Add(key.Id); break;
             }
         }
 
-        // 1. Due terrestrial mobility entities.
+        // 1. Due terrestrial mobility entities (triggers logistics transitions on arrival).
         if (dueEntities.Count > 0)
             AdvanceSpecificPlanetaryEntities(dueEntities, atTicks, surveyPacks, worldCache, pendingEvents);
 
@@ -531,6 +539,10 @@ public sealed partial class SeededCampaign
         // 4. Due industrial facilities.
         if (dueFacilities.Count > 0)
             AdvanceDueFacilities(dueFacilities, atTicks, pendingEvents);
+
+        // 5. Due transport loading/unloading/retry boundaries.
+        if (dueTransport.Count > 0)
+            AdvanceDueTransportOrders(dueTransport, atTicks, surveyPacks, worldCache, pendingEvents);
 
         if (pendingEvents.Count == 0)
             return false;
@@ -580,7 +592,7 @@ public sealed partial class SeededCampaign
             {
                 if (!economicFacilities.TryGetValue(facId, out var current))
                     continue;
-                var (updated, events) = EconomicSimulationEngine.AdvanceToTick(current, targetTicks);
+                var (updated, events) = EconomicSimulationEngine.AdvanceToTick(current, targetTicks, ComputeExternalPowerGridBonusKwLocked(facId));
                 economicFacilities[facId] = updated;
                 ScheduleFacilityLocked(updated);
                 if (!events.IsDefaultOrEmpty)
