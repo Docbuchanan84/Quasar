@@ -121,6 +121,7 @@ public sealed partial class SeededCampaign
     private void RestoreFacilitiesLocked(ImmutableArray<EconomicFacility> restored)
     {
         economicFacilities.Clear();
+        InvalidateWorkforceCacheLocked();
         if (restored.IsDefaultOrEmpty)
             return;
         foreach (var fac in restored)
@@ -147,7 +148,10 @@ public sealed partial class SeededCampaign
     private void RemoveEconomicFacilityLocked(string facilityId)
     {
         if (economicFacilities.Remove(facilityId))
+        {
+            InvalidateWorkforceCacheLocked();
             ScheduleBoundaryLocked(ScheduledBoundaryDomain.EconomicFacility, facilityId, null);
+        }
     }
 
     /// <summary>Canonical facility ID for an orbital station body such as station-oneill or station-staryard.</summary>
@@ -277,6 +281,7 @@ public sealed partial class SeededCampaign
                 simulation.AtTicks);
             created = EconomicSimulationEngine.PullConstructionMaterials(created);
             economicFacilities[facilityId] = created;
+            InvalidateWorkforceCacheLocked();
             ScheduleFacilityLocked(created);
             return created;
         }
@@ -318,6 +323,7 @@ public sealed partial class SeededCampaign
             };
             updated = EconomicSimulationEngine.PullConstructionMaterials(updated);
             economicFacilities[facilityId] = updated;
+            InvalidateWorkforceCacheLocked();
             ScheduleFacilityLocked(updated);
             return updated;
         }
@@ -382,6 +388,7 @@ public sealed partial class SeededCampaign
 
             var updated = fac with { Orders = nextOrders };
             economicFacilities[facilityId] = updated;
+            InvalidateWorkforceCacheLocked();
             ScheduleFacilityLocked(updated);
             return updated;
         }
@@ -397,6 +404,7 @@ public sealed partial class SeededCampaign
                 throw new KeyNotFoundException($"Production order '{orderId}' was not found on '{facilityId}'.");
             var updated = fac with { Orders = nextOrders };
             economicFacilities[facilityId] = updated;
+            InvalidateWorkforceCacheLocked();
             ScheduleFacilityLocked(updated);
             return updated;
         }
@@ -603,8 +611,6 @@ public sealed partial class SeededCampaign
             if (cmp != 0) return cmp;
             cmp = string.CompareOrdinal(a.SystemId, b.SystemId);
             if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(a.BodyId, b.BodyId);
-            if (cmp != 0) return cmp;
             cmp = string.CompareOrdinal(a.EntityId, b.EntityId);
             if (cmp != 0) return cmp;
             return string.CompareOrdinal(a.Kind, b.Kind);
@@ -645,6 +651,8 @@ public sealed partial class SeededCampaign
                 var (powerBonus, laborOverride, extCons, extFlag) = GetFacilityFlowInputsLocked(current);
                 var (updated, events) = EconomicSimulationEngine.AdvanceToTick(current, targetTicks, powerBonus, laborOverride, extCons, extFlag);
                 economicFacilities[facId] = updated;
+                if (updated.Modules != current.Modules || updated.OperationalState != current.OperationalState || updated.Orders != current.Orders)
+                    InvalidateWorkforceCacheLocked();
                 ScheduleFacilityLocked(updated);
                 RescheduleContinuousLinksForFacilityLocked(facId);
                 if (!events.IsDefaultOrEmpty)

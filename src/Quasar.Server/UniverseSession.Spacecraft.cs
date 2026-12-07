@@ -1,4 +1,5 @@
 using Quasar.Server.Notifications;
+using Quasar.Server.Persistence;
 using Quasar.Simulation;
 
 namespace Quasar.Server;
@@ -386,7 +387,11 @@ public sealed partial class UniverseSession
     }
 }
 
-internal sealed class UniverseRunner(UniverseSession session, ArrivalNotifications notifications) : BackgroundService
+internal sealed class UniverseRunner(
+    UniverseSession session,
+    ArrivalNotifications notifications,
+    PersistenceSettings settings,
+    ILogger<UniverseRunner> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -394,6 +399,26 @@ internal sealed class UniverseRunner(UniverseSession session, ArrivalNotificatio
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             if (session.TickWithArrival() is { } arrival) notifications.Enqueue(arrival);
+            TryAutosave(force: false);
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (settings.SaveOnShutdown)
+            TryAutosave(force: true);
+        await base.StopAsync(cancellationToken);
+    }
+
+    private void TryAutosave(bool force)
+    {
+        try
+        {
+            session.TryAutosaveIfDirty(settings.Autosave, force);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Seeded campaign autosave skipped.");
         }
     }
 }

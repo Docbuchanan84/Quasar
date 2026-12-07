@@ -31,15 +31,15 @@ and [development log](DEVLOG.md) document contracts, source branches, and test
 evidence. The original lab's physical-phone portrait 2D acceptance remains
 recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 
-## Economy Gameplay V1 (In Progress — Issue #128)
+## Economy Gameplay V1 (Implemented — Pending Owner Device Acceptance — Issue #128)
 
 [Issue #128](https://github.com/Docbuchanan84/Quasar/issues/128) defines the
-next major gameplay milestone: turning Quasar's physical multi-system and
-planetary simulation into a playable civilian industrialization loop across Sol
-and generated worlds (combat deferred).
+civilian industrialization milestone turning Quasar's physical multi-system and
+planetary simulation into a playable industrial economy across Sol and generated
+worlds (combat deferred).
 
 - **Approved implementation plan:**
-  [Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) establishes an
+  [Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) established an
   8-phase dependency-ordered delivery roadmap (**A** Sol Surface Parity ->
   **B** Resource Geography, Survey & Extraction -> **C** Composable Facilities,
   Recipes, Inventories & Analytical Scheduler -> **D1** Core Terrestrial Cargo &
@@ -47,17 +47,20 @@ and generated worlds (combat deferred).
   Logistics & Terminals -> **E** Population Cohorts & Settlement Support ->
   **F** Component-Up Civilian Engineering & Compact Technology Graph -> **G**
   Economy Management, Integrated Sol Scenario, Scale Benchmarks & V1 Gate).
-- **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))**,
-  **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**,
-  **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**,
-  **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133))**,
-  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134))**,
-  **Phase E ([#135](https://github.com/Docbuchanan84/Quasar/issues/135))**, and
-  **Phase F ([#137](https://github.com/Docbuchanan84/Quasar/issues/137) — Civilian Component-Up Engineering, Persistent Design Catalog & Compact Technology Graph)**
-  are implemented and verified (14-node technology graph with analytical research labs, 5 parametric civilian component families + live SVG schematics + unified Seeded Fusion Torch refit, BOM-consuming manufacturing, and revision-pinned hardware upgrades). Next:
-  **Phase G ([#136](https://github.com/Docbuchanan84/Quasar/issues/136)) — Integrated economy management, autosave lifecycle, scale benchmarks & V1 gate**.
-  Live campaign migrations and private host deployments remain outside scope
-  until separately authorized.
+- **Progress:** All 8 phases (**A** [#130](https://github.com/Docbuchanan84/Quasar/issues/130),
+  **B** [#131](https://github.com/Docbuchanan84/Quasar/issues/131),
+  **C** [#132](https://github.com/Docbuchanan84/Quasar/issues/132),
+  **D1** [#133](https://github.com/Docbuchanan84/Quasar/issues/133),
+  **D2** [#134](https://github.com/Docbuchanan84/Quasar/issues/134),
+  **E** [#135](https://github.com/Docbuchanan84/Quasar/issues/135),
+  **F** [#137](https://github.com/Docbuchanan84/Quasar/issues/137), and
+  **G** [#136](https://github.com/Docbuchanan84/Quasar/issues/136)) are
+  implemented, benchmarked, and verified. See the
+  [Economy Gameplay V1 verification report](ECONOMY_GAMEPLAY_V1_VERIFICATION.md)
+  for empirical Release scale benchmarks, persistence verification, and the
+  physical **iPhone 17 Pro Safari** acceptance checklist. Live campaign
+  migrations and private Tailscale host deployment remain outside scope until
+  separately authorized by the owner.
 
 ## Unified Game Interface 0.1
 

@@ -49,6 +49,7 @@ import {
 } from '../map-multiscale/types.ts'
 import UnifiedSpaceMap from '../map-multiscale/UnifiedSpaceMap.tsx'
 import ContextualWorkspaces from '../workspaces/ContextualWorkspaces.tsx'
+import EconomyOverviewPanel from '../workspaces/EconomyOverviewPanel.tsx'
 import EngineeringWorkspace from '../engineering/EngineeringWorkspace.tsx'
 import DeveloperToolsView from './DeveloperToolsView.tsx'
 import MainMenu from './MainMenu.tsx'
@@ -1524,6 +1525,12 @@ export default function UnifiedGameApp() {
     })
   }
 
+  const goEconomy = () => {
+    if (activeFamily && activeCampaignId) {
+      navigate({ view: 'campaign-economy', family: activeFamily, campaignId: activeCampaignId })
+    }
+  }
+
   const goEvents = () => {
     if (activeFamily && activeCampaignId) {
       navigate({ view: 'campaign-events', family: activeFamily, campaignId: activeCampaignId })
@@ -1572,6 +1579,14 @@ export default function UnifiedGameApp() {
             onClick={goMap}
           >
             Map
+          </button>
+          <button
+            type="button"
+            className={route.view === 'campaign-economy' ? 'active' : ''}
+            disabled={!activeFamily || !activeCampaignId}
+            onClick={goEconomy}
+          >
+            Economy
           </button>
           <button
             type="button"
@@ -1647,7 +1662,10 @@ export default function UnifiedGameApp() {
       {activeFamily === 'seeded' &&
         seededClockSnapshot &&
         seededStatus?.hasCampaign &&
-        (route.view === 'campaign-map' || route.view === 'campaign-details' || route.view === 'campaign-events') && (
+        (route.view === 'campaign-map' ||
+          route.view === 'campaign-details' ||
+          route.view === 'campaign-economy' ||
+          route.view === 'campaign-events') && (
           <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
             <SimulationClock
               clock={seededClockSnapshot}
@@ -1833,6 +1851,20 @@ export default function UnifiedGameApp() {
         />
       )}
 
+      {route.view === 'campaign-economy' && activeFamily && (
+        <EconomyOverviewPanel
+          family={activeFamily}
+          seededInstanceId={seededInstanceId}
+          seededRevision={seededStatus?.revision ?? 0}
+          seededAtTicks={seededStatus?.atTicks}
+          observerMode={observerMode}
+          observerId={observerId}
+          onOpenTarget={openDetails}
+          onOpenEngineering={() => goEngineering('components')}
+          onBackToMap={goMap}
+        />
+      )}
+
       {route.view === 'campaign-events' && activeFamily && (
         <div className="shell-page">
           <div className="shell-card">
@@ -1879,6 +1911,13 @@ export default function UnifiedGameApp() {
       <nav className="mobile-bottom-nav" aria-label="Mobile campaign navigation">
         <button type="button" className={route.view === 'campaign-map' ? 'active' : ''} onClick={goMap}>
           Map
+        </button>
+        <button
+          type="button"
+          className={route.view === 'campaign-economy' ? 'active' : ''}
+          onClick={goEconomy}
+        >
+          Economy
         </button>
         <button
           type="button"

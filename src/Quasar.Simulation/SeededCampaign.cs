@@ -389,7 +389,9 @@ public sealed partial class SeededCampaign
             long? nextBoundary;
             lock (gate)
                 nextBoundary = PeekNextBoundaryTickLocked(deadline);
-            var stepTarget = nextBoundary is { } nb ? Math.Min(deadline, nb) : deadline;
+            var stepTarget = nextBoundary is { } nb
+                ? Math.Max(simulation.AtTicks, Math.Min(deadline, nb))
+                : deadline;
 
             var sub = simulation.AdvanceTo(stepTarget);
             totalProbes += sub.ContextProbes;

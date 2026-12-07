@@ -1,5 +1,20 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase G: Multi-Scale Economy Overview, Seeded Autosave Lifecycle, Scale Benchmarks & Release Gate (#136 / #128)
+
+- **Sparse multi-scale economy management engine & UI (`EconomySummaryQueries.cs`, `UniverseSession.Economy.cs`, `UniverseEndpoints.cs`, `EconomyOverviewPanel.tsx`, `UnifiedGameApp.tsx`, `routing.ts`, `shellApi.ts`, `shell.css`):**
+  - Added `SeededCampaign.GetEconomyOverview(observerId, isOmniscient)` computing empire KPIs, commodity balance ledger (stored, net kg/day, days-of-supply, Surplus/Balanced/Deficit/Exhausted), populated body/station rollups, and severity-ranked bottleneck alerts strictly from populated in-memory structures (zero dormant system activations or catalogue builds).
+  - Exposed `GET /api/universe/economy/summary` and added the responsive `/campaign/economy` workspace (`EconomyOverviewPanel`) with 1-tap `Inspect →` / `Open Body →` drill-down, accessible from desktop top navigation and the 5-tab mobile bottom bar (`Map | Economy | Engineering | Events | Menu`, updated `.mobile-bottom-nav` to `repeat(5, 1fr)`).
+- **Seeded campaign dirty-only autosave & shutdown recovery (`UniverseSession.cs`, `UniverseSession.Spacecraft.cs`):**
+  - Wired `UniverseSession.TryAutosaveIfDirty(AutosaveSettings, force)` and `UniverseRunner` (`ExecuteAsync` + `StopAsync`) to persist recovery checkpoints via `SqliteCampaignStore.SaveSeededRecovery` strictly when dirty and elapsed (default `300 s`) or on clean host shutdown, serialized cleanly against manual named saves.
+- **Scale benchmark-driven workforce optimization & release-gate defect fixes (`SeededCampaign.Population.cs`, `SeededCampaign.Facilities.cs`, `SeededCampaign.Logistics.cs`, `SeededCampaign.Engineering.cs`, `SeededCampaign.cs`):**
+  - Added a version-guarded, life-support-validated per-body workforce cache (`bodyWorkforceCache` + `bodyRadiusKmCache`), speeding up Workload 3 (`1,500 facilities`, `500,000 pop`, `200 corridors`, 10 Sol bodies, 30-day jump) from `20,808 ms` (`6,001.8 MiB`) down to **`181.8 ms`** (**114× faster**, `161.0 MiB` / **37× lower alloc**) and checkpoint restore from `1,769.8 ms` to **`353.3 ms`** (**5× faster**).
+  - Fixed two real release-gate defects: (1) `SweepExtractorIntoFacilityLocked` advancing `LastUpdatedTicks` when resuming from `OutputStorageFull` (plus flushing co-located facilities before rescheduling), and (2) aligning `pendingEvents.Sort` with `MultiSystemCampaign`'s `(AtTicks, SystemId, EntityId, Kind)` canonical order across multi-body same-tick events.
+- **Verification & Report (`EconomyMilestoneGateTests.cs`, `Benchmark-EconomyScale.cs`, `docs/ECONOMY_GAMEPLAY_V1_VERIFICATION.md`):**
+  - Verified full Sol Industrialization E2E playthrough with zero debug commands across clean host shutdown & cold restart recovery, procedurally generated non-Sol world parity, 2,253-star dormant galaxy isolation (`0` dormant contexts/catalogues), dirty-only autosave lifecycle, and multi-body same-tick canonical event save/restore.
+  - Published [Economy Gameplay V1 Verification Report](ECONOMY_GAMEPLAY_V1_VERIFICATION.md) including empirical scale benchmarks and the owner's physical iPhone 17 Pro Safari acceptance checklist.
+- **Next step:** Owner review & optional physical **iPhone 17 Pro Safari** acceptance validation (and explicit owner authorization before publishing to the private Tailscale host on port `5080` or migrating any live saves).
+
 ## 2026-12-07 — Economy Gameplay V1 Phase F: Civilian Component-Up Engineering, Persistent Design Catalog & Compact Technology Graph (#137)
 
 - **Compact 14-node technology graph & analytical research execution (`TechnologyGraph.cs`, `ProductionRecipes.cs`, `SeededCampaign.Engineering.cs`):**

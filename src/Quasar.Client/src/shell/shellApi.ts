@@ -338,6 +338,89 @@ export type EconomyMutationView = {
   readonly configuredSite?: ExtractionSiteView | null
 }
 
+export type EmpireEconomySummaryView = {
+  readonly totalSystems: number
+  readonly totalBodies: number
+  readonly totalFacilities: number
+  readonly totalExtractionSites: number
+  readonly totalPopulation: number
+  readonly totalPowerGeneratedKw: number
+  readonly totalPowerDemandedKw: number
+  readonly activeTransportOrders: number
+  readonly activeCorridors: number
+  readonly activeSpaceportTransfers: number
+  readonly activeResearchOrders: number
+  readonly bottleneckCount: number
+  readonly unlockedTechCount: number
+  readonly totalTechCount: number
+}
+
+export type CommodityBalanceEntryView = {
+  readonly commodityId: string
+  readonly commodityName: string
+  readonly phase: string
+  readonly totalStoredKg: number
+  readonly netRateKgPerDay: number
+  readonly daysOfSupply: number | null
+  readonly status: 'Surplus' | 'Balanced' | 'Deficit' | 'Exhausted' | string
+}
+
+export type FacilitySummaryRowView = {
+  readonly facilityId: string
+  readonly name: string
+  readonly environmentKind: string
+  readonly operationalState: string
+  readonly throughputFactor: number
+  readonly powerGeneratedKw: number
+  readonly powerDemandedKw: number
+  readonly laborAvailable: number
+  readonly laborUsed: number
+  readonly population: number
+  readonly primaryBottleneck: string
+}
+
+export type BodyEconomyEntryView = {
+  readonly systemId: string
+  readonly bodyId: string
+  readonly isOrbital: boolean
+  readonly facilityCount: number
+  readonly extractionSiteCount: number
+  readonly population: number
+  readonly powerGeneratedKw: number
+  readonly powerDemandedKw: number
+  readonly bottleneckCount: number
+  readonly primaryBottleneck: string
+  readonly facilities: readonly FacilitySummaryRowView[]
+}
+
+export type EconomyAlertView = {
+  readonly severity: 'Critical' | 'Warning' | 'Info' | string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly isOrbital: boolean
+  readonly facilityId: string | null
+  readonly facilityName: string
+  readonly category: string
+  readonly message: string
+}
+
+export type EconomyOverviewSnapshotView = {
+  readonly atTicks: number
+  readonly empire: EmpireEconomySummaryView
+  readonly commodities: readonly CommodityBalanceEntryView[]
+  readonly bodies: readonly BodyEconomyEntryView[]
+  readonly alerts: readonly EconomyAlertView[]
+}
+
+export type EconomyOverviewView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly mode: string
+  readonly observerId: string
+  readonly atTicks: string
+  readonly summary: EconomyOverviewSnapshotView
+}
+
 export type CommodityQuantityView = {
   readonly commodityId: string
   readonly massKg: number
@@ -1764,6 +1847,14 @@ export const shellApi = {
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),
+  getEconomySummary: (mode: UniverseMode, observerId: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ mode, observerId })
+    return getJson<EconomyOverviewView>(
+      `/api/universe/economy/summary?${params.toString()}`,
+      signal,
+      observerHeaders(mode),
+    )
+  },
 }
 
 export function frameFromScopedDefinition(def: ScopedSystemDefinitionWithFrame): SystemFrameBasis {

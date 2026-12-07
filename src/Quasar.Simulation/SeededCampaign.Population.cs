@@ -7,15 +7,32 @@ public sealed partial class SeededCampaign
     public const string EventPassengerTransferArrived = "economy-passenger-transfer-arrived";
     public const string EventPassengerTransferBlocked = "economy-passenger-transfer-blocked";
 
+    private sealed record CachedBodyWorkforce(
+        long StructureVersion,
+        Dictionary<string, SettlementSupportStatus> Settlements,
+        Dictionary<string, ImmutableDictionary<string, double>> ConsumptionByFacility,
+        ImmutableDictionary<string, FacilityWorkforceAllocation> Allocations,
+        List<(string FacilityId, bool HadWater, bool HadOxygen, bool HadConsumables)> LifeSupportChecks);
+
     private readonly Dictionary<string, PopulationCohort> populationCohorts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PassengerTransferOrder> passengerTransfers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HabitatEnvironmentMode> bodyHabitatModeCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> bodyRadiusKmCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CachedBodyWorkforce> bodyWorkforceCache = new(StringComparer.Ordinal);
+    private long workforceStructureVersion;
     private long nextPopulationSeq = 1;
+
+    private void InvalidateWorkforceCacheLocked()
+    {
+        workforceStructureVersion++;
+    }
 
     private void ClearPopulationStateLocked()
     {
         populationCohorts.Clear();
         passengerTransfers.Clear();
+        bodyWorkforceCache.Clear();
+        workforceStructureVersion++;
         nextPopulationSeq = 1;
     }
 
@@ -112,8 +129,32 @@ public sealed partial class SeededCampaign
         Dictionary<string, SettlementSupportStatus> Settlements,
         Dictionary<string, ImmutableDictionary<string, double>> ConsumptionByFacility,
         ImmutableDictionary<string, FacilityWorkforceAllocation> Allocations)
-        EvaluateBodyWorkforceLocked(string systemId, string bodyId, PlanetarySurveyPacks? surveyPacks = null)
+        EvaluateBodyWorkforceLocked(string systemId, string bodyId, PlanetarySurveyPacks? surveyPacks = null, bool bypassCache = false)
     {
+        var bodyKey = BodyScopeKey(systemId, bodyId);
+        if (!bypassCache && bodyWorkforceCache.TryGetValue(bodyKey, out var cached)
+            && cached.StructureVersion == workforceStructureVersion)
+        {
+            var lifeSupportUnchanged = true;
+            foreach (var (facId, hadW, hadO, hadC) in cached.LifeSupportChecks)
+            {
+                if (!economicFacilities.TryGetValue(facId, out var f))
+                {
+                    lifeSupportUnchanged = false;
+                    break;
+                }
+                if ((f.Inventory.AvailableKg(EconomyMaterials.Water) > 1e-6) != hadW
+                    || (f.Inventory.AvailableKg(EconomyMaterials.Oxygen) > 1e-6) != hadO
+                    || (f.Inventory.AvailableKg(EconomyMaterials.LifeSupportConsumables) > 1e-6) != hadC)
+                {
+                    lifeSupportUnchanged = false;
+                    break;
+                }
+            }
+            if (lifeSupportUnchanged)
+                return (cached.Settlements, cached.ConsumptionByFacility, cached.Allocations);
+        }
+
         var bodyFacs = economicFacilities.Values
             .Where(f => string.Equals(f.SystemId, systemId, StringComparison.Ordinal)
                 && string.Equals(f.BodyId, bodyId, StringComparison.Ordinal))
@@ -147,18 +188,25 @@ public sealed partial class SeededCampaign
         if (!anyOnBody)
         {
             var fallback = WorkforceAllocator.AllocateForBody(bodyFacs, settlements, static (_, _) => true);
+            bodyWorkforceCache[bodyKey] = new(workforceStructureVersion, settlements, consumption, fallback, []);
             return (settlements, consumption, fallback);
         }
 
-        // Resolve body radius once for surface commute checks.
+        // Resolve body radius once per populated body and cache.
         double bodyRadiusKm = 1_737.4;
         if (bodyFacs[0].EnvironmentKind == FacilityEnvironmentKind.Surface)
         {
-            var cat = InspectSystem(ResolveSummary(SystemId.Parse(systemId)));
-            if (cat.Definition.Catalogue.Bodies.TryGetValue(bodyId, out var b))
-                bodyRadiusKm = Math.Max(1.0, b.RadiusKm);
+            if (!bodyRadiusKmCache.TryGetValue(bodyKey, out bodyRadiusKm))
+            {
+                bodyRadiusKm = 1_737.4;
+                var cat = InspectSystem(ResolveSummary(SystemId.Parse(systemId)));
+                if (cat.Definition.Catalogue.Bodies.TryGetValue(bodyId, out var b))
+                    bodyRadiusKm = Math.Max(1.0, b.RadiusKm);
+                bodyRadiusKmCache[bodyKey] = bodyRadiusKm;
+            }
         }
 
+        var checks = new List<(string FacilityId, bool HadWater, bool HadOxygen, bool HadConsumables)>();
         foreach (var fac in bodyFacs)
         {
             var list = cohortsByFac is not null && cohortsByFac.TryGetValue(fac.FacilityId, out var found)
@@ -168,7 +216,14 @@ public sealed partial class SeededCampaign
             var (status, rates) = WorkforceAllocator.EvaluateSettlement(fac, list, envMode);
             settlements[fac.FacilityId] = status;
             if (!rates.IsEmpty)
+            {
                 consumption[fac.FacilityId] = rates;
+                checks.Add((
+                    fac.FacilityId,
+                    fac.Inventory.AvailableKg(EconomyMaterials.Water) > 1e-6,
+                    fac.Inventory.AvailableKg(EconomyMaterials.Oxygen) > 1e-6,
+                    fac.Inventory.AvailableKg(EconomyMaterials.LifeSupportConsumables) > 1e-6));
+            }
         }
 
         bool CanCommute(string habId, string targetId)
@@ -183,6 +238,7 @@ public sealed partial class SeededCampaign
         }
 
         var allocations = WorkforceAllocator.AllocateForBody(bodyFacs, settlements, CanCommute);
+        bodyWorkforceCache[bodyKey] = new(workforceStructureVersion, settlements, consumption, allocations, checks);
         return (settlements, consumption, allocations);
     }
 
@@ -211,12 +267,17 @@ public sealed partial class SeededCampaign
     /// <summary>Reschedules all economic facilities on a body after cohort, habitat, or priority changes.</summary>
     private void RescheduleBodyFacilitiesLocked(string systemId, string bodyId)
     {
-        var bodyFacs = economicFacilities.Values
+        InvalidateWorkforceCacheLocked();
+        var bodyFacIds = economicFacilities.Values
             .Where(f => string.Equals(f.SystemId, systemId, StringComparison.Ordinal)
                 && string.Equals(f.BodyId, bodyId, StringComparison.Ordinal))
+            .Select(f => f.FacilityId)
             .ToList();
-        foreach (var fac in bodyFacs)
-            ScheduleFacilityLocked(fac);
+        foreach (var facId in bodyFacIds)
+        {
+            var flushed = FlushFacilityLocked(facId);
+            ScheduleFacilityLocked(flushed);
+        }
     }
 
     /// <summary>Adds a population cohort to a settlement/habitat facility, enforcing operational bed capacity by default.</summary>
@@ -478,7 +539,7 @@ public sealed partial class SeededCampaign
             foreach (var fid in bodyFacIds)
                 FlushFacilityLocked(fid);
 
-            var (settlements, _, allocations) = EvaluateBodyWorkforceLocked(systemId.Value, localBodyId, surveyPacks);
+            var (settlements, _, allocations) = EvaluateBodyWorkforceLocked(systemId.Value, localBodyId, surveyPacks, bypassCache: true);
             var cohorts = populationCohorts.Values
                 .Where(c => string.Equals(c.SystemId, systemId.Value, StringComparison.Ordinal)
                     && string.Equals(c.BodyId, localBodyId, StringComparison.Ordinal)

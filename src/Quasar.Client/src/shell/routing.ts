@@ -24,6 +24,11 @@ export type AppRoute =
       readonly tab: EngineeringTab
     }
   | {
+      readonly view: 'campaign-economy'
+      readonly family: CampaignFamily
+      readonly campaignId: string
+    }
+  | {
       readonly view: 'campaign-events'
       readonly family: CampaignFamily
       readonly campaignId: string
@@ -208,6 +213,15 @@ export function parseRouteUrl(pathname: string, search: string): AppRoute {
     }
   }
 
+  if (cleanPath === '/campaign/economy') {
+    const family = parseFamily(params.get('family'))
+    const campaignId = params.get('campaign')
+    if (family && campaignId) {
+      return { view: 'campaign-economy', family, campaignId }
+    }
+    return { view: 'menu' }
+  }
+
   if (cleanPath === '/campaign/events') {
     const family = parseFamily(params.get('family'))
     const campaignId = params.get('campaign')
@@ -251,6 +265,10 @@ export function buildRouteUrl(route: AppRoute): string {
       if (route.tab !== 'components') params.set('tab', route.tab)
       const qs = params.toString()
       return qs ? `/campaign/engineering?${qs}` : '/campaign/engineering'
+    }
+    case 'campaign-economy': {
+      const params = new URLSearchParams({ family: route.family, campaign: route.campaignId })
+      return `/campaign/economy?${params.toString()}`
     }
     case 'campaign-events': {
       const params = new URLSearchParams({ family: route.family, campaign: route.campaignId })
