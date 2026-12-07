@@ -51,10 +51,11 @@ and generated worlds (combat deferred).
   **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**,
   **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**,
   **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133))**,
-  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134))**, and
-  **Phase E ([#135](https://github.com/Docbuchanan84/Quasar/issues/135) — Population Cohorts, Workforce Allocation & Settlement Support)**
-  are implemented and verified (non-double-booked skill-weighted workforce allocation, environment-aware breathable vs pressurized life-support drawdown on the analytical heap, conserved passenger cohort transfers, and 500,000-inhabitant scale benchmark). Next:
-  **Phase F ([#137](https://github.com/Docbuchanan84/Quasar/issues/137)) — Civilian component-up engineering, persistent design catalog & compact technology graph**.
+  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134))**,
+  **Phase E ([#135](https://github.com/Docbuchanan84/Quasar/issues/135))**, and
+  **Phase F ([#137](https://github.com/Docbuchanan84/Quasar/issues/137) — Civilian Component-Up Engineering, Persistent Design Catalog & Compact Technology Graph)**
+  are implemented and verified (14-node technology graph with analytical research labs, 5 parametric civilian component families + live SVG schematics + unified Seeded Fusion Torch refit, BOM-consuming manufacturing, and revision-pinned hardware upgrades). Next:
+  **Phase G ([#136](https://github.com/Docbuchanan84/Quasar/issues/136)) — Integrated economy management, autosave lifecycle, scale benchmarks & V1 gate**.
   Live campaign migrations and private host deployments remain outside scope
   until separately authorized.
 

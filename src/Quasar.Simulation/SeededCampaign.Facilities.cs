@@ -16,6 +16,7 @@ public sealed partial class SeededCampaign
         CorridorService = 7,
         ResupplyCheck = 8,
         PassengerTransfer = 9,
+        ResearchOrder = 10,
     }
 
     private readonly record struct BoundaryKey(ScheduledBoundaryDomain Domain, string Id);
@@ -75,6 +76,7 @@ public sealed partial class SeededCampaign
 
         ScheduleAllLogisticsBoundariesLocked();
         ScheduleAllPopulationBoundariesLocked();
+        ScheduleAllEngineeringBoundariesLocked();
     }
 
     private bool HasScheduledBoundariesLocked() => activeBoundaries.Count > 0;
@@ -528,6 +530,7 @@ public sealed partial class SeededCampaign
         var dueCorridors = new HashSet<string>(StringComparer.Ordinal);
         var dueResupply = new HashSet<string>(StringComparer.Ordinal);
         var duePax = new HashSet<string>(StringComparer.Ordinal);
+        var dueResearch = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var key in dueKeys)
         {
@@ -543,6 +546,7 @@ public sealed partial class SeededCampaign
                 case ScheduledBoundaryDomain.CorridorService: dueCorridors.Add(key.Id); break;
                 case ScheduledBoundaryDomain.ResupplyCheck: dueResupply.Add(key.Id); break;
                 case ScheduledBoundaryDomain.PassengerTransfer: duePax.Add(key.Id); break;
+                case ScheduledBoundaryDomain.ResearchOrder: dueResearch.Add(key.Id); break;
             }
         }
 
@@ -585,6 +589,10 @@ public sealed partial class SeededCampaign
         // 10. Due passenger cohort relocation transfers.
         if (duePax.Count > 0)
             AdvanceDuePassengerTransfers(duePax, atTicks, pendingEvents);
+
+        // 11. Due technology research orders.
+        if (dueResearch.Count > 0)
+            AdvanceDueResearchOrders(dueResearch, atTicks, pendingEvents);
 
         if (pendingEvents.Count == 0)
             return false;

@@ -683,6 +683,74 @@ internal static class UniverseEndpoints
                         request.SkillTier, request.Count, SectorHint(request.SectorX, request.SectorY, request.SectorZ)),
                     statusCode: StatusCodes.Status201Created);
             }));
+
+        api.MapGet("/engineering/state", (string? mode, string? observerId, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetEngineeringState(observer));
+            }));
+
+        api.MapPost("/engineering/preview", (PreviewComponentDesignRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.PreviewComponentDesign(observer, request.Family, request.Name ?? "",
+                    request.Parameters ?? new Dictionary<string, double>()));
+            }));
+
+        api.MapPost("/engineering/design/save", (SaveComponentDesignRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.SaveComponentDesign(request.Version, observer, request.Family, request.Name,
+                        request.Parameters ?? new Dictionary<string, double>(), request.ExistingDesignId, request.RequireValidated ?? true),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/engineering/assembly/save", (SaveAssemblyDesignRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.SaveAssemblyDesign(request.Version, observer, request.Kind, request.Name,
+                        request.Components ?? [], request.ExistingAssemblyId),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/engineering/manufacture", (ManufactureDesignRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.ManufactureComponentDesign(request.Version, observer, request.FacilityId, request.DesignId, request.DesignRevision),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/engineering/install", (InstallHardwareRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.InstallManufacturedHardware(request.Version, observer, request.HardwareItemId, request.TargetId));
+            }));
+
+        api.MapPost("/engineering/research/start", (StartResearchRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.StartTechnologyResearch(request.Version, observer, request.LabFacilityId, request.TechId),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/engineering/torch/refit", (RefitSeededTorchRequest request, HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RefitSeededSpacecraftTorch(request.Version, observer, request.SystemId, request.ShipId,
+                    request.Design, SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
@@ -1007,6 +1075,48 @@ internal static class UniverseEndpoints
     private sealed record RelocatePopulationRequest(string InstanceId, long Revision, string SystemId,
         string OriginBodyId, string OriginFacilityId, string DestinationBodyId, string DestinationFacilityId,
         string SkillTier, int Count,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record PreviewComponentDesignRequest(string Family, string? Name,
+        Dictionary<string, double>? Parameters, string? Mode = null, string? ObserverId = null);
+
+    private sealed record SaveComponentDesignRequest(string InstanceId, long Revision, string Family, string Name,
+        Dictionary<string, double>? Parameters, string? ExistingDesignId = null, bool? RequireValidated = true,
+        string? Mode = null, string? ObserverId = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SaveAssemblyDesignRequest(string InstanceId, long Revision, string Kind, string Name,
+        List<DesignSlotReference>? Components, string? ExistingAssemblyId = null,
+        string? Mode = null, string? ObserverId = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record ManufactureDesignRequest(string InstanceId, long Revision, string FacilityId,
+        string DesignId, int DesignRevision, string? Mode = null, string? ObserverId = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record InstallHardwareRequest(string InstanceId, long Revision, string HardwareItemId,
+        string TargetId, string? Mode = null, string? ObserverId = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record StartResearchRequest(string InstanceId, long Revision, string LabFacilityId,
+        string TechId, string? Mode = null, string? ObserverId = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RefitSeededTorchRequest(string InstanceId, long Revision, string SystemId,
+        string ShipId, FusionTorchDesign Design,
         string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);

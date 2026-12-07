@@ -726,6 +726,106 @@ export type PopulationMutationView = {
   readonly passengerTransfer?: PassengerTransferView | null
 }
 
+export type TechnologyNodeView = {
+  readonly techId: string
+  readonly name: string
+  readonly tier: number
+  readonly researchPointsRequired: number
+  readonly prerequisiteTechIds: readonly string[]
+  readonly summary: string
+  readonly unlocks: readonly string[]
+}
+
+export type ResearchOrderView = {
+  readonly orderId: string
+  readonly observerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly labFacilityId: string
+  readonly techId: string
+  readonly requiredPoints: number
+  readonly completedPoints: number
+  readonly ratePointsPerHour: number
+  readonly completed: boolean
+  readonly statusMessage: string | null
+  readonly completesAtTicks: string | null
+}
+
+export type EngineeringExplanationView = {
+  readonly topic: string
+  readonly whatItIs: string
+  readonly whyItMatters: string
+  readonly systemImpact: string
+}
+
+export type ComponentDesignView = {
+  readonly designId: string
+  readonly revision: number
+  readonly family: string
+  readonly ownerId: string
+  readonly name: string
+  readonly status: string
+  readonly parameters: Record<string, number>
+  readonly derivedMetrics: Record<string, number>
+  readonly billOfMaterials: readonly { readonly commodityId: string; readonly massKg: number }[]
+  readonly manufacturingWorkHours: number
+  readonly requiredTechIds: readonly string[]
+  readonly validationIssues: readonly string[]
+  readonly explanations: readonly EngineeringExplanationView[]
+}
+
+export type AssemblyDesignView = {
+  readonly assemblyId: string
+  readonly revision: number
+  readonly kind: string
+  readonly ownerId: string
+  readonly name: string
+  readonly components: readonly { readonly slotName: string; readonly designId: string; readonly revision: number }[]
+  readonly dryMassKg: number
+  readonly payloadCapacityKg: number
+  readonly powerBalanceKw: number
+  readonly primaryPerformanceValue: number
+  readonly primaryPerformanceUnit: string
+  readonly totalBom: readonly { readonly commodityId: string; readonly massKg: number }[]
+  readonly assemblyWorkHours: number
+}
+
+export type ManufacturedHardwareView = {
+  readonly itemId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly facilityId: string
+  readonly designId: string
+  readonly revision: number
+  readonly family: string
+  readonly designName: string
+  readonly pinnedMetrics: Record<string, number>
+  readonly installedOnId?: string | null
+}
+
+export type EngineeringStateView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly atTicks: string
+  readonly technologyGraph: readonly TechnologyNodeView[]
+  readonly unlockedTechIds: readonly string[]
+  readonly researchOrders: readonly ResearchOrderView[]
+  readonly componentDesigns: readonly ComponentDesignView[]
+  readonly assemblyDesigns: readonly AssemblyDesignView[]
+  readonly manufacturedHardware: readonly ManufacturedHardwareView[]
+}
+
+export type EngineeringMutationView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly state: EngineeringStateView
+  readonly design?: ComponentDesignView | null
+  readonly assembly?: AssemblyDesignView | null
+  readonly hardware?: ManufacturedHardwareView | null
+  readonly researchOrder?: ResearchOrderView | null
+}
+
 export const shellApi = {
   getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
   listCheckpoints: (campaignId: string, signal?: AbortSignal) =>
@@ -1544,6 +1644,123 @@ export const shellApi = {
   ) =>
     postJson<PopulationMutationView>(
       '/api/universe/economy/population/relocate',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  getEngineeringState: (mode: UniverseMode, observerId: string, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ mode, observerId })
+    return getJson<EngineeringStateView>(`/api/universe/engineering/state?${qs}`, signal, observerHeaders(mode))
+  },
+  previewComponentDesign: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly family: string
+      readonly name: string
+      readonly parameters: Record<string, number>
+    },
+  ) =>
+    postJson<ComponentDesignView>(
+      '/api/universe/engineering/preview',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  saveComponentDesign: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly family: string
+      readonly name: string
+      readonly parameters: Record<string, number>
+      readonly existingDesignId?: string | null
+      readonly requireValidated?: boolean
+    },
+  ) =>
+    postJson<EngineeringMutationView>(
+      '/api/universe/engineering/design/save',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  saveAssemblyDesign: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly kind: string
+      readonly name: string
+      readonly components: readonly { readonly slotName: string; readonly designId: string; readonly revision: number }[]
+    },
+  ) =>
+    postJson<EngineeringMutationView>(
+      '/api/universe/engineering/assembly/save',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  manufactureComponentDesign: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly facilityId: string
+      readonly designId: string
+      readonly designRevision: number
+    },
+  ) =>
+    postJson<EngineeringMutationView>(
+      '/api/universe/engineering/manufacture',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  installManufacturedHardware: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly hardwareItemId: string
+      readonly targetId: string
+    },
+  ) =>
+    postJson<EngineeringMutationView>(
+      '/api/universe/engineering/install',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  startTechnologyResearch: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly labFacilityId: string
+      readonly techId: string
+    },
+  ) =>
+    postJson<EngineeringMutationView>(
+      '/api/universe/engineering/research/start',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  refitSeededTorch: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly shipId: string
+      readonly design: { readonly jetPowerGw: number; readonly exhaustSpeedKmPerSecond: number; readonly nozzleDiameterM: number }
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<EngineeringMutationView>(
+      '/api/universe/engineering/torch/refit',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),
