@@ -31,6 +31,8 @@ public static class SystemFlightOperations
         new("pathfinder", "Pathfinder (Fusion Torch)", "300 kN exploration torch · 1,000 km/s exhaust · 20,000 kg reaction mass"),
         new("sundiver", "Sundiver (Solar Sail)", "12,000 m² reflective sail · propellantless sunlight thrust & flybys"),
         new("surveyor", "Surveyor (Fission-Electric)", "10 MW fission-electric drive · 40 km/s exhaust · 6,000 kg argon"),
+        new("freighter", "Orbital Freighter (200 t Cargo)", "420 kN industrial torch · 60,000 kg propellant · 200 t cargo hold (payload reduces Δv)"),
+        new("shuttle", "Surface-to-Orbit Shuttle (35 t)", "High-thrust chemical shuttle · 45,000 kg refined propellant · 35 t cargo hold"),
     ];
 
     public static SpacecraftPropulsion CreatePathfinderPropulsion() => SystemLab.ExplorationTorch();
@@ -41,6 +43,16 @@ public static class SystemFlightOperations
         new(1000, 6000, 6000, "argon"),
         new(4000, 7, 2, 10, 0.6, 40_000, "argon"));
 
+    public static SpacecraftPropulsion CreateFreighterPropulsion() => new(
+        BaseDryMassKg: 70_000,
+        Engine: new(DryMassKg: 14_000, LengthM: 18, DiameterM: 5.5, ThrustN: 420_000, ExhaustVelocityMPerSecond: 650_000, PropellantId: EconomyMaterials.RefinedPropellant),
+        Tank: new(DryMassKg: 6_000, CapacityKg: 60_000, QuantityKg: 60_000, PropellantId: EconomyMaterials.RefinedPropellant));
+
+    public static SpacecraftPropulsion CreateShuttlePropulsion() => new(
+        BaseDryMassKg: 22_000,
+        Engine: new(DryMassKg: 3_500, LengthM: 6, DiameterM: 3.2, ThrustN: 1_200_000, ExhaustVelocityMPerSecond: 6_200, PropellantId: EconomyMaterials.RefinedPropellant),
+        Tank: new(DryMassKg: 2_500, CapacityKg: 45_000, QuantityKg: 45_000, PropellantId: EconomyMaterials.RefinedPropellant));
+
     public static SolarSail CreateSundiverSail() => new(110, 30, 12_000);
 
     public static string NormalizeVesselClass(string? vesselClass) =>
@@ -49,7 +61,9 @@ public static class SystemFlightOperations
             "pathfinder" or "torch" => "pathfinder",
             "sundiver" or "sail" or "sailcraft" => "sundiver",
             "surveyor" or "electric" => "surveyor",
-            _ => throw new ArgumentException("Vessel class must be 'pathfinder', 'sundiver', or 'surveyor'.", nameof(vesselClass))
+            "freighter" or "orbital-freighter" or "cargo-freighter" => "freighter",
+            "shuttle" or "surface-to-orbit-shuttle" => "shuttle",
+            _ => throw new ArgumentException("Vessel class must be 'pathfinder', 'sundiver', 'surveyor', 'freighter', or 'shuttle'.", nameof(vesselClass))
         };
 
     public static SpawnedVesselResult SpawnVessel(
@@ -86,6 +100,12 @@ public static class SystemFlightOperations
                 break;
             case "sundiver":
                 movement.AddSailcraft(shipId, state, primaryId, CreateSundiverSail(), name: displayName);
+                break;
+            case "freighter":
+                movement.AddSpacecraft(shipId, state, primaryId, CreateFreighterPropulsion(), automaticPrimary: true, name: displayName);
+                break;
+            case "shuttle":
+                movement.AddSpacecraft(shipId, state, primaryId, CreateShuttlePropulsion(), automaticPrimary: true, name: displayName);
                 break;
         }
 
@@ -266,6 +286,8 @@ public static class SystemFlightOperations
             "pathfinder" => (SystemLab.ShipId, "Pathfinder"),
             "sundiver" => (SystemLab.SailcraftId, "Sundiver"),
             "surveyor" => (SystemLab.SurveyorId, "Surveyor"),
+            "freighter" => ("ship-freighter", "Orbital Freighter"),
+            "shuttle" => ("ship-shuttle", "Orbital Shuttle"),
             _ => ("ship-vessel", "Vessel")
         };
 

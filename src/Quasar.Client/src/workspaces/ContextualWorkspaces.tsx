@@ -903,20 +903,38 @@ export default function ContextualWorkspaces({
           </div>
         )}
         {family === 'seeded' && target.kind === 'installation' && seededInstanceId ? (
-          <FacilityIndustryPanel
-            systemId={target.systemId}
-            sectorHint={target.sectorHint ?? { x: 0, y: 0, z: 0 }}
-            bodyId={target.installationId}
-            bodyName={inst?.name ?? target.installationId}
-            isOrbitalStation
-            instanceId={seededInstanceId}
-            revision={seededRevision}
-            atTicks={seededAtTicks}
-            running={seededRunning}
-            mode={observerMode}
-            observerId={observerId}
-            onRevisionBump={onSeededRevisionBump}
-          />
+          <>
+            <FacilityIndustryPanel
+              systemId={target.systemId}
+              sectorHint={target.sectorHint ?? { x: 0, y: 0, z: 0 }}
+              bodyId={target.installationId}
+              bodyName={inst?.name ?? target.installationId}
+              isOrbitalStation
+              instanceId={seededInstanceId}
+              revision={seededRevision}
+              atTicks={seededAtTicks}
+              running={seededRunning}
+              mode={observerMode}
+              observerId={observerId}
+              onRevisionBump={onSeededRevisionBump}
+            />
+            <LogisticsPanel
+              systemId={target.systemId}
+              sectorHint={target.sectorHint ?? { x: 0, y: 0, z: 0 }}
+              bodyId={target.installationId}
+              bodyName={inst?.name ?? target.installationId}
+              isOrbitalStation
+              instanceId={seededInstanceId}
+              revision={seededRevision}
+              atTicks={seededAtTicks}
+              running={seededRunning}
+              mode={observerMode}
+              observerId={observerId}
+              materials={[]}
+              selectedEntityId=""
+              onRevisionBump={onSeededRevisionBump}
+            />
+          </>
         ) : (
           <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
             Switch to a Seeded campaign to commission and manage orbital industrial facilities.

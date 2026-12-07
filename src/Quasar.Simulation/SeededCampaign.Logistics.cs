@@ -7,27 +7,50 @@ public sealed partial class SeededCampaign
     public const string EventShipmentDelivered = "economy-shipment-delivered";
     public const string EventShipmentBlocked = "economy-shipment-blocked";
     public const string EventInfrastructureBuilt = "economy-infrastructure-built";
+    public const string EventSpaceportTransferDelivered = "economy-spaceport-transfer-delivered";
+    public const string EventSpaceportTransferBlocked = "economy-spaceport-transfer-blocked";
 
-    private const double DockingProximityKm = 3.0;
+    private const double LandDockingProximityKm = 3.0;
+    private const double SeaDockingProximityKm = 30.0;
+    private const double AirDockingProximityKm = 15.0;
     private const double MaxPowerConduitLengthKm = 25.0;
     private const double MaxGradedRoadLengthKm = 250.0;
+    private const double MaxPipelineLengthKm = 100.0;
+    private const double MaxConveyorLengthKm = 40.0;
     private const long RepeatRetryPollTicks = TimeSpan.TicksPerHour;
 
     private readonly Dictionary<string, TransportOrder> transportOrders = new(StringComparer.Ordinal);
     private readonly Dictionary<string, InfrastructureLink> infrastructureLinks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SpacecraftCargoRecord> spacecraftCargo = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SurfaceToOrbitTransfer> surfaceToOrbitTransfers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ResupplyPolicy> resupplyPolicies = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ScheduledCorridorService> corridorServices = new(StringComparer.Ordinal);
     private long nextLogisticsSeq = 1;
     private long logisticsAutoRouteComputations;
 
     /// <summary>Telemetry counter of A* Auto route computations executed by logistics (used to verify repeat-leg route caching).</summary>
     public long LogisticsAutoRouteComputations => Interlocked.Read(ref logisticsAutoRouteComputations);
 
-    private void RestoreLogisticsLocked(
-        ImmutableArray<TransportOrder> restoredOrders,
-        ImmutableArray<InfrastructureLink> restoredLinks)
+    private void ClearLogisticsStateLocked()
     {
         transportOrders.Clear();
         infrastructureLinks.Clear();
+        spacecraftCargo.Clear();
+        surfaceToOrbitTransfers.Clear();
+        resupplyPolicies.Clear();
+        corridorServices.Clear();
         nextLogisticsSeq = 1;
+    }
+
+    private void RestoreLogisticsLocked(
+        ImmutableArray<TransportOrder> restoredOrders,
+        ImmutableArray<InfrastructureLink> restoredLinks,
+        ImmutableArray<SpacecraftCargoRecord> restoredShipCargo,
+        ImmutableArray<SurfaceToOrbitTransfer> restoredStoTransfers,
+        ImmutableArray<ResupplyPolicy> restoredPolicies,
+        ImmutableArray<ScheduledCorridorService> restoredCorridors)
+    {
+        ClearLogisticsStateLocked();
 
         if (!restoredOrders.IsDefaultOrEmpty)
         {
@@ -50,9 +73,58 @@ public sealed partial class SeededCampaign
                 nextLogisticsSeq++;
             }
         }
+
+        if (!restoredShipCargo.IsDefaultOrEmpty)
+        {
+            foreach (var rec in restoredShipCargo)
+            {
+                if (rec is null || string.IsNullOrWhiteSpace(rec.ShipId) || rec.CargoHold is null)
+                    throw new InvalidDataException("Invalid spacecraft cargo record in seeded checkpoint.");
+                spacecraftCargo[rec.ShipId] = rec;
+            }
+        }
+
+        if (!restoredStoTransfers.IsDefaultOrEmpty)
+        {
+            foreach (var tr in restoredStoTransfers)
+            {
+                if (tr is null || string.IsNullOrWhiteSpace(tr.TransferId) || !Enum.IsDefined(tr.State))
+                    throw new InvalidDataException("Invalid surface-to-orbit transfer in seeded checkpoint.");
+                surfaceToOrbitTransfers[tr.TransferId] = tr;
+                nextLogisticsSeq++;
+            }
+        }
+
+        if (!restoredPolicies.IsDefaultOrEmpty)
+        {
+            foreach (var pol in restoredPolicies)
+            {
+                if (pol is null || string.IsNullOrWhiteSpace(pol.PolicyId) || !Enum.IsDefined(pol.Domain))
+                    throw new InvalidDataException("Invalid resupply policy in seeded checkpoint.");
+                resupplyPolicies[pol.PolicyId] = pol;
+                nextLogisticsSeq++;
+            }
+        }
+
+        if (!restoredCorridors.IsDefaultOrEmpty)
+        {
+            foreach (var svc in restoredCorridors)
+            {
+                if (svc is null || string.IsNullOrWhiteSpace(svc.ServiceId) || !Enum.IsDefined(svc.Domain))
+                    throw new InvalidDataException("Invalid scheduled corridor service in seeded checkpoint.");
+                corridorServices[svc.ServiceId] = svc;
+                nextLogisticsSeq++;
+            }
+        }
     }
 
-    private (ImmutableArray<TransportOrder> Orders, ImmutableArray<InfrastructureLink> Links) ExportLogisticsLocked()
+    private (
+        ImmutableArray<TransportOrder> Orders,
+        ImmutableArray<InfrastructureLink> Links,
+        ImmutableArray<SpacecraftCargoRecord> ShipCargo,
+        ImmutableArray<SurfaceToOrbitTransfer> StoTransfers,
+        ImmutableArray<ResupplyPolicy> Policies,
+        ImmutableArray<ScheduledCorridorService> Corridors) ExportLogisticsLocked()
     {
         var orders = transportOrders.Count == 0
             ? default
@@ -66,13 +138,43 @@ public sealed partial class SeededCampaign
                 .OrderBy(l => l.SystemId, StringComparer.Ordinal)
                 .ThenBy(l => l.BodyId, StringComparer.Ordinal)
                 .ThenBy(l => l.LinkId, StringComparer.Ordinal));
-        return (orders, links);
+        var shipCargo = spacecraftCargo.Count == 0
+            ? default
+            : ImmutableArray.CreateRange(spacecraftCargo.Values
+                .OrderBy(c => c.SystemId, StringComparer.Ordinal)
+                .ThenBy(c => c.ShipId, StringComparer.Ordinal));
+        var stoTransfers = surfaceToOrbitTransfers.Count == 0
+            ? default
+            : ImmutableArray.CreateRange(surfaceToOrbitTransfers.Values
+                .OrderBy(t => t.SystemId, StringComparer.Ordinal)
+                .ThenBy(t => t.TransferId, StringComparer.Ordinal));
+        var policies = resupplyPolicies.Count == 0
+            ? default
+            : ImmutableArray.CreateRange(resupplyPolicies.Values
+                .OrderBy(p => p.SystemId, StringComparer.Ordinal)
+                .ThenBy(p => p.BodyId, StringComparer.Ordinal)
+                .ThenBy(p => p.PolicyId, StringComparer.Ordinal));
+        var corridors = corridorServices.Count == 0
+            ? default
+            : ImmutableArray.CreateRange(corridorServices.Values
+                .OrderBy(c => c.SystemId, StringComparer.Ordinal)
+                .ThenBy(c => c.BodyId, StringComparer.Ordinal)
+                .ThenBy(c => c.ServiceId, StringComparer.Ordinal));
+        return (orders, links, shipCargo, stoTransfers, policies, corridors);
     }
 
     private void ScheduleAllLogisticsBoundariesLocked()
     {
         foreach (var order in transportOrders.Values)
             ScheduleTransportOrderLocked(order);
+        foreach (var link in infrastructureLinks.Values)
+            ScheduleContinuousLinkLocked(link);
+        foreach (var tr in surfaceToOrbitTransfers.Values)
+            ScheduleSurfaceToOrbitTransferLocked(tr);
+        foreach (var svc in corridorServices.Values)
+            ScheduleCorridorServiceLocked(svc);
+        foreach (var pol in resupplyPolicies.Values)
+            ScheduleResupplyPolicyLocked(pol, simulation.AtTicks);
     }
 
     private void ScheduleTransportOrderLocked(TransportOrder order)
@@ -135,8 +237,8 @@ public sealed partial class SeededCampaign
     }
 
     /// <summary>
-    /// Builds a physical GradedRoad or PowerConduit between two co-body facilities, consuming real BOM materials
-    /// from the origin facility's inventory unless <paramref name="skipMaterialCost"/> is explicitly set for scenario bootstrap.
+    /// Builds a physical GradedRoad, PowerConduit, Pipeline, or Conveyor between two co-body facilities,
+    /// consuming real BOM materials from the origin facility's inventory unless <paramref name="skipMaterialCost"/> is set for bootstrap.
     /// </summary>
     public InfrastructureLink BuildInfrastructureLink(
         string observerId,
@@ -146,10 +248,24 @@ public sealed partial class SeededCampaign
         string fromFacilityId,
         string toFacilityId,
         bool skipMaterialCost = false,
-        PlanetarySurveyPacks? surveyPacks = null)
+        PlanetarySurveyPacks? surveyPacks = null,
+        string? commodityId = null)
     {
         if (string.Equals(fromFacilityId, toFacilityId, StringComparison.Ordinal))
             throw new ArgumentException("Infrastructure endpoints must be distinct facilities.");
+
+        string? validatedCommodity = null;
+        if (kind is InfrastructureLinkKind.Pipeline or InfrastructureLinkKind.Conveyor)
+        {
+            if (string.IsNullOrWhiteSpace(commodityId))
+                throw new ArgumentException($"A commodityId is required when building a {kind}.", nameof(commodityId));
+            var mat = EconomyMaterials.GetRequired(commodityId);
+            if (kind == InfrastructureLinkKind.Pipeline && mat.StorageForm is not (StorageForm.LiquidTank or StorageForm.PressurizedGas or StorageForm.CryoTank))
+                throw new ArgumentException($"Pipeline can only transport liquid, gas, or cryogenic commodities (not '{mat.Name}' / {mat.StorageForm}).");
+            if (kind == InfrastructureLinkKind.Conveyor && mat.StorageForm != StorageForm.BulkSolid)
+                throw new ArgumentException($"Conveyor can only transport bulk solid commodities (not '{mat.Name}' / {mat.StorageForm}).");
+            validatedCommodity = mat.Id;
+        }
 
         var world = InspectBodyGeography(summary, localBodyId, surveyPacks);
         var radiusKm = PlanetaryGeodesics.MeanRadiusKm(world.Shape, world.Body.RadiusKm);
@@ -171,6 +287,10 @@ public sealed partial class SeededCampaign
                 throw new ArgumentException($"Power conduit distance ({lengthKm:F1} km) exceeds maximum local grid span ({MaxPowerConduitLengthKm:F0} km).");
             if (kind == InfrastructureLinkKind.GradedRoad && lengthKm > MaxGradedRoadLengthKm)
                 throw new ArgumentException($"Graded road distance ({lengthKm:F1} km) exceeds maximum V1 corridor span ({MaxGradedRoadLengthKm:F0} km).");
+            if (kind == InfrastructureLinkKind.Pipeline && lengthKm > MaxPipelineLengthKm)
+                throw new ArgumentException($"Pipeline distance ({lengthKm:F1} km) exceeds maximum V1 span ({MaxPipelineLengthKm:F0} km).");
+            if (kind == InfrastructureLinkKind.Conveyor && lengthKm > MaxConveyorLengthKm)
+                throw new ArgumentException($"Conveyor distance ({lengthKm:F1} km) exceeds maximum V1 span ({MaxConveyorLengthKm:F0} km).");
 
             if (!skipMaterialCost)
             {
@@ -184,6 +304,7 @@ public sealed partial class SeededCampaign
                 ScheduleFacilityLocked(updatedOrigin);
             }
 
+            var now = simulation.AtTicks;
             var linkId = FormattableString.Invariant($"infra-{nextLogisticsSeq++:000000}");
             var link = new InfrastructureLink(
                 linkId,
@@ -200,14 +321,32 @@ public sealed partial class SeededCampaign
                 Math.Round(lengthKm, 2),
                 SpeedBonusFactor: kind == InfrastructureLinkKind.GradedRoad ? 1.35 : 1.0,
                 PowerTransferCapacityKw: kind == InfrastructureLinkKind.PowerConduit ? 500.0 : 0.0,
-                BuiltAtTicks: simulation.AtTicks);
+                BuiltAtTicks: now,
+                ThroughputKgPerSecond: kind switch
+                {
+                    InfrastructureLinkKind.Pipeline => 20.0,
+                    InfrastructureLinkKind.Conveyor => 30.0,
+                    _ => 0.0,
+                },
+                CommodityId: validatedCommodity,
+                PowerDemandKw: kind switch
+                {
+                    InfrastructureLinkKind.Pipeline => 45.0,
+                    InfrastructureLinkKind.Conveyor => 40.0,
+                    _ => 0.0,
+                },
+                LastMaterializedTicks: now,
+                TotalTransferredKg: 0.0);
             infrastructureLinks[linkId] = link;
 
-            // Reschedule linked facilities so newly connected power grids update immediately.
             if (kind == InfrastructureLinkKind.PowerConduit)
             {
                 if (economicFacilities.TryGetValue(fromFacilityId, out var fa)) ScheduleFacilityLocked(fa);
                 if (economicFacilities.TryGetValue(toFacilityId, out var fb)) ScheduleFacilityLocked(fb);
+            }
+            else if (kind is InfrastructureLinkKind.Pipeline or InfrastructureLinkKind.Conveyor)
+            {
+                ScheduleContinuousLinkLocked(link);
             }
 
             return link;
@@ -225,14 +364,40 @@ public sealed partial class SeededCampaign
                 new(EconomyMaterials.StructuralFrames, Math.Round(15.0 * km, 1)),
                 new(EconomyMaterials.ElectronicComponents, Math.Round(5.0 * km, 1)),
             ],
+            InfrastructureLinkKind.Pipeline =>
+            [
+                new(EconomyMaterials.SteelAlloy, Math.Round(35.0 * km, 1)),
+                new(EconomyMaterials.MachineryParts, Math.Round(8.0 * km, 1)),
+            ],
+            InfrastructureLinkKind.Conveyor =>
+            [
+                new(EconomyMaterials.StructuralFrames, Math.Round(30.0 * km, 1)),
+                new(EconomyMaterials.MachineryParts, Math.Round(12.0 * km, 1)),
+            ],
             _ => [],
         };
     }
 
-    /// <summary>
-    /// Assigns a conserved terrestrial haul order to a <see cref="PlanetaryEntityKind.CargoRover"/> between two facilities.
-    /// </summary>
+    /// <summary>Alias preserving Phase D1 call sites; delegates to multi-domain <see cref="AssignPlanetaryHaulOrder"/>.</summary>
     public TransportOrder AssignTerrestrialHaulOrder(
+        string observerId,
+        SystemSummary summary,
+        string localBodyId,
+        string carrierEntityId,
+        string originFacilityId,
+        string destinationFacilityId,
+        string commodityId,
+        double targetMassKg,
+        bool repeat = false,
+        PlanetarySurveyPacks? surveyPacks = null) =>
+        AssignPlanetaryHaulOrder(observerId, summary, localBodyId, carrierEntityId, originFacilityId, destinationFacilityId,
+            commodityId, targetMassKg, repeat, surveyPacks);
+
+    /// <summary>
+    /// Assigns a conserved multi-domain planetary haul order to a <see cref="PlanetaryEntityKind.CargoRover"/>,
+    /// <see cref="PlanetaryEntityKind.CargoShip"/>, or <see cref="PlanetaryEntityKind.CargoAircraft"/> between two facilities.
+    /// </summary>
+    public TransportOrder AssignPlanetaryHaulOrder(
         string observerId,
         SystemSummary summary,
         string localBodyId,
@@ -253,34 +418,33 @@ public sealed partial class SeededCampaign
         var world = InspectBodyGeography(summary, localBodyId, surveyPacks);
 
         ScopedPlanetaryEntityRecord carrier;
-        ScopedPlanetaryEntityRecord originEnt;
-        ScopedPlanetaryEntityRecord destEnt;
+        CargoHoldSpec holdSpec;
+        TransportDomain domain;
         lock (gate)
         {
             if (!planetaryEntities.TryGetValue(carrierEntityId, out carrier!)
                 || !string.Equals(carrier.SystemId, summary.Id.Value, StringComparison.Ordinal)
                 || !string.Equals(carrier.BodyId, localBodyId, StringComparison.Ordinal))
                 throw new KeyNotFoundException($"Carrier '{carrierEntityId}' was not found on '{localBodyId}'.");
-            if (carrier.Kind != PlanetaryEntityKind.CargoRover)
-                throw new ArgumentException($"Entity '{carrierEntityId}' ({carrier.Kind}) is not a CargoRover.");
-            if (!economicFacilities.ContainsKey(originFacilityId) || !planetaryEntities.TryGetValue(originFacilityId, out originEnt!))
+            holdSpec = CargoHoldSpec.TryForPlanetaryEntity(carrier.Kind)
+                ?? throw new ArgumentException($"Entity '{carrierEntityId}' ({carrier.Kind}) is not a civilian cargo carrier.");
+            domain = CargoHoldSpec.DomainForPlanetaryEntity(carrier.Kind);
+            if (!economicFacilities.ContainsKey(originFacilityId) || !planetaryEntities.ContainsKey(originFacilityId))
                 throw new KeyNotFoundException($"Origin economic facility '{originFacilityId}' was not found.");
-            if (!economicFacilities.ContainsKey(destinationFacilityId) || !planetaryEntities.TryGetValue(destinationFacilityId, out destEnt!))
+            if (!economicFacilities.ContainsKey(destinationFacilityId) || !planetaryEntities.ContainsKey(destinationFacilityId))
                 throw new KeyNotFoundException($"Destination economic facility '{destinationFacilityId}' was not found.");
 
-            // Prevent assigning two simultaneous active orders to the same rover.
             var busy = transportOrders.Values.Any(o =>
                 string.Equals(o.CarrierEntityId, carrierEntityId, StringComparison.Ordinal)
                 && o.State is not (TransportOrderState.Delivered or TransportOrderState.Cancelled));
             if (busy)
-                throw new InvalidOperationException($"CargoRover '{carrierEntityId}' already has an active haul order. Cancel it first.");
+                throw new InvalidOperationException($"Carrier '{carrierEntityId}' already has an active haul order. Cancel it first.");
 
-            // Ensure CargoHold exists on the rover.
             if (carrier.CargoHold is null)
             {
                 carrier = carrier with
                 {
-                    CargoHold = LocationInventory.CreateEmpty(carrier.Id, observerId, CargoHoldSpec.CargoRoverDefault.ToPoolCapacities()),
+                    CargoHold = LocationInventory.CreateEmpty(carrier.Id, observerId, holdSpec.ToPoolCapacities()),
                 };
                 planetaryEntities[carrier.Id] = carrier;
                 IndexBodyEntityLocked(carrier);
@@ -294,19 +458,19 @@ public sealed partial class SeededCampaign
             observerId,
             summary.Id.Value,
             localBodyId,
-            TransportDomain.LandSurface,
+            domain,
             carrierEntityId,
             originFacilityId,
             destinationFacilityId,
             commodityId,
-            Math.Min(targetMassKg, CargoHoldSpec.CargoRoverDefault.MaxMassKg),
+            Math.Min(targetMassKg, holdSpec.MaxMassKg),
             repeat,
             TransportOrderState.Planned,
             ReservedMassKg: 0.0,
             LoadedMassKg: 0.0,
             ActionStartedAtTicks: now,
             ActionCompletesAtTicks: null,
-            StatusMessage: "Dispatching hauler.");
+            StatusMessage: $"Dispatching {domain} carrier.");
 
         lock (gate)
             transportOrders[orderId] = order;
@@ -485,17 +649,21 @@ public sealed partial class SeededCampaign
             var liveCarrierLoc = PlanetaryOperationsEngine.SampleEntity(carrier, world, atTicks).Location;
             var distToOriginKm = PlanetaryGeodesics.GreatCircleDistanceKm(liveCarrierLoc, originEnt.Location, radiusKm);
             var distToDestKm = PlanetaryGeodesics.GreatCircleDistanceKm(liveCarrierLoc, destEnt.Location, radiusKm);
+            var holdSpec = CargoHoldSpec.TryForPlanetaryEntity(carrier.Kind) ?? CargoHoldSpec.CargoRoverDefault;
+            var dockingKm = DockingProximityFor(current.Domain);
+            var requiredTerminal = CargoHoldSpec.RequiredTerminalCapability(current.Domain);
 
             if (current.State is TransportOrderState.Planned or TransportOrderState.MovingToOrigin
                 || (current.State == TransportOrderState.Blocked && current.LoadedMassKg <= 1e-6))
             {
-                if (distToOriginKm > DockingProximityKm)
+                if (distToOriginKm > dockingKm)
                 {
                     if (carrier.ActiveRoute is not null && current.State == TransportOrderState.MovingToOrigin)
                         return current;
 
-                    var returnWaypoints = BuildReturnWaypoints(current.CachedOutboundWaypoints, originEnt.Location);
-                    var (routed, _) = RouteCarrierBetween(carrier, world, atTicks, originEnt.Location,
+                    var originApproach = ResolveCarrierApproachPoint(carrier, world, originEnt.Location, radiusKm);
+                    var returnWaypoints = BuildReturnWaypoints(current.CachedOutboundWaypoints, originApproach);
+                    var (routed, _) = RouteCarrierBetween(carrier, world, atTicks, originApproach,
                         returnWaypoints,
                         current.OriginFacilityId, current.DestinationFacilityId, isLaden: false);
                     CommitPlanetaryEntityUpdate(routed, world);
@@ -507,7 +675,7 @@ public sealed partial class SeededCampaign
                             State = TransportOrderState.MovingToOrigin,
                             ActionStartedAtTicks = atTicks,
                             ActionCompletesAtTicks = null,
-                            StatusMessage = $"Driving to origin ({distToOriginKm:F1} km).",
+                            StatusMessage = $"En route to origin ({distToOriginKm:F1} km).",
                         };
                         transportOrders[current.OrderId] = current;
                         ScheduleTransportOrderLocked(current);
@@ -515,12 +683,29 @@ public sealed partial class SeededCampaign
                     return current;
                 }
 
-                // Docked at Origin -> Reserve stock and start timed Loading!
+                // Docked at Origin -> Verify Terminal Compatibility, Reserve stock, and start timed Loading!
                 lock (gate)
                 {
                     SweepExtractorIntoFacilityLocked(current.OriginFacilityId, atTicks);
                     var originFac = FlushFacilityLocked(current.OriginFacilityId);
-                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, CargoHoldSpec.CargoRoverDefault.ToPoolCapacities());
+                    if (requiredTerminal is not null && !FacilityHasOperationalCapability(originFac, requiredTerminal))
+                    {
+                        var nextRetry = current.Repeat ? checked(atTicks + RepeatRetryPollTicks) : (long?)null;
+                        current = current with
+                        {
+                            State = TransportOrderState.Blocked,
+                            ActionStartedAtTicks = atTicks,
+                            ActionCompletesAtTicks = nextRetry,
+                            StatusMessage = $"Origin '{originFac.Name}' lacks required '{requiredTerminal}' module for {current.Domain} loading.",
+                        };
+                        transportOrders[current.OrderId] = current;
+                        ScheduleTransportOrderLocked(current);
+                        pendingEvents.Add(new(current.SystemId, current.BodyId, current.OrderId, atTicks, EventShipmentBlocked,
+                            current.StatusMessage!, ShouldInterrupt: false));
+                        return current;
+                    }
+
+                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, holdSpec.ToPoolCapacities());
                     var holdRoom = hold.MaxDepositableKg(current.CommodityId);
                     var avail = originFac.Inventory.AvailableKg(current.CommodityId);
                     var toLoad = Math.Min(current.TargetMassKg, Math.Min(holdRoom, avail));
@@ -544,7 +729,7 @@ public sealed partial class SeededCampaign
                     economicFacilities[current.OriginFacilityId] = reservedOrigin;
                     ScheduleFacilityLocked(reservedOrigin);
 
-                    var loadDurationSec = Math.Max(1.0, Math.Ceiling(toLoad / CargoHoldSpec.CargoRoverDefault.TransferRateKgPerSecond));
+                    var loadDurationSec = Math.Max(1.0, Math.Ceiling(toLoad / holdSpec.TransferRateKgPerSecond));
                     var completesAt = checked(atTicks + (long)(loadDurationSec * TimeSpan.TicksPerSecond));
                     current = current with
                     {
@@ -569,11 +754,12 @@ public sealed partial class SeededCampaign
                 lock (gate)
                 {
                     var originFac = FlushFacilityLocked(current.OriginFacilityId);
-                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, CargoHoldSpec.CargoRoverDefault.ToPoolCapacities());
+                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, holdSpec.ToPoolCapacities());
                     var (nextOriginInv, nextHold, moved) = LocationInventory.Transfer(
                         originFac.Inventory, hold, current.CommodityId, current.ReservedMassKg, fromReserved: true, allowPartial: true);
                     economicFacilities[current.OriginFacilityId] = originFac with { Inventory = nextOriginInv };
                     ScheduleFacilityLocked(economicFacilities[current.OriginFacilityId]);
+                    RescheduleContinuousLinksForFacilityLocked(current.OriginFacilityId);
 
                     carrier = carrier with { CargoHold = nextHold };
                     planetaryEntities[carrier.Id] = carrier;
@@ -586,16 +772,17 @@ public sealed partial class SeededCampaign
                         LoadedMassKg = nextHold.StoredKg(current.CommodityId),
                         ActionStartedAtTicks = atTicks,
                         ActionCompletesAtTicks = null,
-                        StatusMessage = $"Hauling {nextHold.StoredKg(current.CommodityId):N0} kg {current.CommodityId} to destination.",
+                        StatusMessage = $"Transporting {nextHold.StoredKg(current.CommodityId):N0} kg {current.CommodityId} to destination.",
                     };
                     transportOrders[current.OrderId] = current;
                     ScheduleTransportOrderLocked(current);
                 }
 
-                // Dispatch rover toward destination (caching Auto A* waypoints on Trip #1!).
-                if (distToDestKm > DockingProximityKm)
+                // Dispatch carrier toward destination (caching Auto A* waypoints on Trip #1!).
+                if (distToDestKm > dockingKm)
                 {
-                    var (routed, outboundWaypoints) = RouteCarrierBetween(carrier, world, atTicks, destEnt.Location,
+                    var destApproach = ResolveCarrierApproachPoint(carrier, world, destEnt.Location, radiusKm);
+                    var (routed, outboundWaypoints) = RouteCarrierBetween(carrier, world, atTicks, destApproach,
                         current.CachedOutboundWaypoints, current.OriginFacilityId, current.DestinationFacilityId, isLaden: true);
                     CommitPlanetaryEntityUpdate(routed, world);
                     if (current.CachedOutboundWaypoints.IsDefaultOrEmpty && !outboundWaypoints.IsDefaultOrEmpty)
@@ -608,17 +795,18 @@ public sealed partial class SeededCampaign
                     }
                     return current;
                 }
-                continue; // Already at destination -> proceed straight to Unloading!
+                continue;
             }
 
             if (current.State == TransportOrderState.InTransit
                 || (current.State == TransportOrderState.Blocked && current.LoadedMassKg > 1e-6))
             {
-                if (distToDestKm > DockingProximityKm)
+                if (distToDestKm > dockingKm)
                 {
                     if (carrier.ActiveRoute is not null)
                         return current;
-                    var (routed, outboundWaypoints) = RouteCarrierBetween(carrier, world, atTicks, destEnt.Location,
+                    var destApproach = ResolveCarrierApproachPoint(carrier, world, destEnt.Location, radiusKm);
+                    var (routed, outboundWaypoints) = RouteCarrierBetween(carrier, world, atTicks, destApproach,
                         current.CachedOutboundWaypoints, current.OriginFacilityId, current.DestinationFacilityId, isLaden: true);
                     CommitPlanetaryEntityUpdate(routed, world);
                     if (current.CachedOutboundWaypoints.IsDefaultOrEmpty && !outboundWaypoints.IsDefaultOrEmpty)
@@ -632,12 +820,30 @@ public sealed partial class SeededCampaign
                     return current;
                 }
 
-                // Docked at Destination -> verify storage headroom and begin timed Unloading!
+                // Docked at Destination -> Verify Terminal Compatibility + storage headroom, then begin timed Unloading!
                 lock (gate)
                 {
                     var destFac = FlushFacilityLocked(current.DestinationFacilityId);
-                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, CargoHoldSpec.CargoRoverDefault.ToPoolCapacities());
+                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, holdSpec.ToPoolCapacities());
                     var onboard = hold.StoredKg(current.CommodityId);
+                    if (requiredTerminal is not null && !FacilityHasOperationalCapability(destFac, requiredTerminal))
+                    {
+                        var nextRetry = current.Repeat ? checked(atTicks + RepeatRetryPollTicks) : (long?)null;
+                        current = current with
+                        {
+                            State = TransportOrderState.Blocked,
+                            LoadedMassKg = onboard,
+                            ActionStartedAtTicks = atTicks,
+                            ActionCompletesAtTicks = nextRetry,
+                            StatusMessage = $"Destination '{destFac.Name}' lacks required '{requiredTerminal}' module; {onboard:N0} kg {current.CommodityId} safely retained aboard carrier.",
+                        };
+                        transportOrders[current.OrderId] = current;
+                        ScheduleTransportOrderLocked(current);
+                        pendingEvents.Add(new(current.SystemId, current.BodyId, current.OrderId, atTicks, EventShipmentBlocked,
+                            current.StatusMessage!, ShouldInterrupt: false));
+                        return current;
+                    }
+
                     var destRoom = destFac.Inventory.MaxDepositableKg(current.CommodityId);
                     var toUnload = Math.Min(onboard, destRoom);
 
@@ -650,7 +856,7 @@ public sealed partial class SeededCampaign
                             LoadedMassKg = onboard,
                             ActionStartedAtTicks = atTicks,
                             ActionCompletesAtTicks = nextRetry,
-                            StatusMessage = $"Destination storage full; {onboard:N0} kg {current.CommodityId} safely held in rover.",
+                            StatusMessage = $"Destination storage full; {onboard:N0} kg {current.CommodityId} safely held in carrier.",
                         };
                         transportOrders[current.OrderId] = current;
                         ScheduleTransportOrderLocked(current);
@@ -659,7 +865,7 @@ public sealed partial class SeededCampaign
                         return current;
                     }
 
-                    var unloadDurationSec = Math.Max(1.0, Math.Ceiling(toUnload / CargoHoldSpec.CargoRoverDefault.TransferRateKgPerSecond));
+                    var unloadDurationSec = Math.Max(1.0, Math.Ceiling(toUnload / holdSpec.TransferRateKgPerSecond));
                     var completesAt = checked(atTicks + (long)(unloadDurationSec * TimeSpan.TicksPerSecond));
                     current = current with
                     {
@@ -684,7 +890,7 @@ public sealed partial class SeededCampaign
                 lock (gate)
                 {
                     var destFac = FlushFacilityLocked(current.DestinationFacilityId);
-                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, CargoHoldSpec.CargoRoverDefault.ToPoolCapacities());
+                    var hold = carrier.CargoHold ?? LocationInventory.CreateEmpty(carrier.Id, current.OwnerId, holdSpec.ToPoolCapacities());
                     var onboard = hold.StoredKg(current.CommodityId);
                     var (nextHold, nextDestInv, delivered) = LocationInventory.Transfer(
                         hold, destFac.Inventory, current.CommodityId, onboard, fromReserved: false, allowPartial: true);
@@ -692,6 +898,7 @@ public sealed partial class SeededCampaign
                     var updatedDest = EconomicSimulationEngine.PullConstructionMaterials(destFac with { Inventory = nextDestInv });
                     economicFacilities[current.DestinationFacilityId] = updatedDest;
                     ScheduleFacilityLocked(updatedDest);
+                    RescheduleContinuousLinksForFacilityLocked(current.DestinationFacilityId);
 
                     carrier = carrier with { CargoHold = nextHold };
                     planetaryEntities[carrier.Id] = carrier;
@@ -841,6 +1048,7 @@ public sealed partial class SeededCampaign
             {
                 economicFacilities[facilityId] = EconomicSimulationEngine.PullConstructionMaterials(fac with { Inventory = nextInv });
                 ScheduleFacilityLocked(economicFacilities[facilityId]);
+                RescheduleContinuousLinksForFacilityLocked(facilityId);
                 var leftover = Math.Max(0.0, site.StoredOutputKg - moved);
                 var nextBottleneck = site.Bottleneck == ExtractionBottleneck.OutputStorageFull
                     && site.Config.Enabled && (site.Config.StorageCapacityKg - leftover) > 1e-4
@@ -870,7 +1078,7 @@ public sealed partial class SeededCampaign
         var mineLoc = FindValidLunarMarePoint(lunaWorld, 8.85, 31.75);
         var roverLoc = FindValidLunarMarePoint(lunaWorld, 8.86, 31.77);
 
-        // 1. Lunar Base Alpha — Central Processing, Fabrication & Construction Hub.
+        // 1. Lunar Base Alpha — Central Processing, Fabrication, Construction & Spaceport Hub.
         var hubEntity = PlacePlanetaryEntity(sol.Id, "moon-moon", lunaWorld,
             PlanetaryEntityKind.SurfaceFacility, hubLoc, 0, label: "Lunar Base Alpha");
         InitializeEconomicFacility(
@@ -879,11 +1087,13 @@ public sealed partial class SeededCampaign
             starterModuleBlueprints:
             [
                 "fission-reactor-small",
+                "solar-power-array",
                 "bulk-storage-yard",
                 "ore-smelter-line",
                 "sintering-kiln-line",
                 "parts-fabricator-line",
                 "construction-bay",
+                "spaceport-pad",
             ],
             initialStock:
             [
@@ -892,8 +1102,9 @@ public sealed partial class SeededCampaign
                 new(EconomyMaterials.ElectronicComponents, 800),
                 new(EconomyMaterials.SilicateCeramics, 800),
                 new(EconomyMaterials.WaterIce, 2_000),
+                new(EconomyMaterials.RefinedPropellant, 30_000),
             ],
-            seedWorkforceCapacity: 24.0,
+            seedWorkforceCapacity: 30.0,
             startOperational: true);
 
         // 2. Tranquillitatis Extraction Outpost — Active Ilmenite Mine (powered via local PowerConduit from Lunar Base Alpha!).
@@ -926,6 +1137,23 @@ public sealed partial class SeededCampaign
         // 4. Rover-1 "Tranquillitatis Hauler" — 15 t CargoRover stationed at the Mine ready for hauling.
         PlacePlanetaryEntity(sol.Id, "moon-moon", lunaWorld,
             PlanetaryEntityKind.CargoRover, roverLoc, 0, label: "Rover-1 Hauler");
+
+        // 5. Earth Staryard Orbital Logistics Hub + Cislunar Orbital Freighter (Phase D2 orbital logistics hook).
+        InitializeEconomicFacility(
+            "civ-sol", sol, "station-staryard",
+            entityId: null,
+            nameOverride: "Earth Staryard",
+            starterModuleBlueprints: ["solar-power-array", "bulk-storage-yard", "orbital-dock"],
+            initialStock:
+            [
+                new(EconomyMaterials.RefinedPropellant, 120_000),
+                new(EconomyMaterials.StructuralFrames, 4_000),
+                new(EconomyMaterials.MachineryParts, 2_500),
+                new(EconomyMaterials.ElectronicComponents, 1_500),
+            ],
+            seedWorkforceCapacity: 24.0,
+            startOperational: true);
+        SpawnVessel(sol, "freighter", anchorBodyId: "station-staryard", customName: "Cislunar Clipper", observerIdToMarkVisited: "civ-sol");
     }
 
     private GeodeticPosition FindValidLunarMarePoint(PlanetaryGeography.PlanetaryWorld world, double latDeg, double lonDeg)

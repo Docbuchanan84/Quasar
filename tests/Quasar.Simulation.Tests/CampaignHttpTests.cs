@@ -192,14 +192,12 @@ public sealed class CampaignHttpTests : IDisposable
         Assert.Equal(JsonValueKind.Object, preview.ValueKind);
         await restarted.Command("commit-course", previewId: preview.GetProperty("previewId").GetString());
         await restarted.Post(Lab + "/commands", await restarted.Get(Lab), fit, HttpStatusCode.Conflict);
-        var running = await restarted.Command("play");
+        var running = await restarted.Command("play", duration: 60, mode: "continuous");
         await restarted.Post(Lab + "/commands", running, fit, HttpStatusCode.Conflict);
-        await restarted.Command("stop");
-        JsonElement arrived = default;
-        for (var boundary = 0; boundary < 12; boundary++)
+        var arrived = await restarted.Command("stop");
+        for (var boundary = 0; boundary < 12 && arrived.GetProperty("stopReason").GetString() != "Velocity-matched approach complete"; boundary++)
         {
             arrived = await restarted.Advance(1296000);
-            if (arrived.GetProperty("stopReason").GetString() == "Velocity-matched approach complete") break;
         }
         Assert.Equal("course-approach-complete", arrived.GetProperty("interrupt").GetProperty("kind").GetString());
         Assert.Equal(preview.GetProperty("trajectory").GetProperty("arrivalTicks").GetString(),

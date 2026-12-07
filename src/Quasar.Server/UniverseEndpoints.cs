@@ -535,8 +535,122 @@ internal static class UniverseEndpoints
                 return Results.Json(
                     session.BuildInfrastructure(request.Version, observer, request.SystemId, request.BodyId,
                         SectorHint(request.SectorX, request.SectorY, request.SectorZ),
-                        request.Kind, request.FromFacilityId, request.ToFacilityId),
+                        request.Kind, request.FromFacilityId, request.ToFacilityId, request.CommodityId),
                     statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapGet("/economy/spaceport/estimate", (string systemId, string surfaceBodyId, double payloadMassKg,
+            bool? isAscent, string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.EstimateSurfaceToOrbit(observer, systemId, surfaceBodyId,
+                    SectorHint(sectorX, sectorY, sectorZ), payloadMassKg, isAscent ?? true));
+            }));
+
+        api.MapPost("/economy/spaceport/transfer", (SurfaceToOrbitTransferRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.LaunchSurfaceToOrbit(request.Version, observer, request.SystemId, request.SurfaceBodyId,
+                        request.SurfaceFacilityId, request.OrbitalBodyId, request.OrbitalFacilityId,
+                        request.IsAscent, request.CommodityId, request.MassKg,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ)),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/economy/spacecraft/dock", (DockSpacecraftRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.DockSpacecraft(request.Version, observer, request.SystemId, request.BodyId,
+                    request.ShipId, request.OrbitalFacilityId, SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
+
+        api.MapPost("/economy/spacecraft/undock", (UndockSpacecraftRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.UndockSpacecraft(request.Version, observer, request.SystemId, request.BodyId,
+                    request.ShipId, SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
+
+        api.MapPost("/economy/spacecraft/cargo", (TransferSpacecraftCargoRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.TransferSpacecraftCargo(request.Version, observer, request.SystemId, request.BodyId,
+                    request.ShipId, request.CommodityId, request.MassKg, request.LoadOntoShip,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
+
+        api.MapPost("/economy/spacecraft/refuel", (RefuelSpacecraftFromDockRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RefuelSpacecraftFromDock(request.Version, observer, request.SystemId, request.BodyId,
+                    request.ShipId, request.RequestedMassKg, SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
+
+        api.MapPost("/economy/resupply/set", (SetResupplyPolicyRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.SetResupplyPolicy(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.SourceFacilityId, request.DestinationFacilityId, request.CommodityId,
+                        request.MinStockKg, request.TargetStockKg, request.Domain,
+                        request.PreferredCarrierEntityId, request.Enabled ?? true),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/economy/resupply/remove", (RemoveResupplyPolicyRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RemoveResupplyPolicy(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.PolicyId));
+            }));
+
+        api.MapPost("/economy/corridor/create", (CreateCorridorServiceRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.CreateCorridorService(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.Domain, request.OriginFacilityId, request.DestinationFacilityId,
+                        request.CommodityId, request.VehicleCount),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/economy/corridor/toggle", (ToggleCorridorServiceRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.ToggleCorridorService(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.ServiceId, request.Active));
+            }));
+
+        api.MapPost("/economy/corridor/remove", (RemoveCorridorServiceRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RemoveCorridorService(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.ServiceId));
             }));
     }
 
@@ -774,7 +888,79 @@ internal static class UniverseEndpoints
     }
 
     private sealed record BuildInfrastructureRequest(string InstanceId, long Revision, string SystemId, string BodyId,
-        string Kind, string FromFacilityId, string ToFacilityId,
+        string Kind, string FromFacilityId, string ToFacilityId, string? CommodityId = null,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SurfaceToOrbitTransferRequest(string InstanceId, long Revision, string SystemId,
+        string SurfaceBodyId, string SurfaceFacilityId, string OrbitalBodyId, string OrbitalFacilityId,
+        bool IsAscent, string CommodityId, double MassKg,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record DockSpacecraftRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string ShipId, string OrbitalFacilityId,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record UndockSpacecraftRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string ShipId,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record TransferSpacecraftCargoRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string ShipId, string CommodityId, double MassKg, bool LoadOntoShip,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RefuelSpacecraftFromDockRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string ShipId, double? RequestedMassKg = null,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SetResupplyPolicyRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string SourceFacilityId, string DestinationFacilityId, string CommodityId, double MinStockKg, double TargetStockKg,
+        string Domain, string? PreferredCarrierEntityId = null, bool? Enabled = true,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RemoveResupplyPolicyRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string PolicyId,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record CreateCorridorServiceRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string Domain, string OriginFacilityId, string DestinationFacilityId, string CommodityId, int VehicleCount,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record ToggleCorridorServiceRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string ServiceId, bool Active,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RemoveCorridorServiceRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string ServiceId,
         string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);

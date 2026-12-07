@@ -169,7 +169,7 @@ public sealed class SeededSpacecraftOpsTests : IDisposable
         await using var host = await StartHost();
 
         var classes = await host.GetJson("/api/universe/vessel-classes");
-        Assert.Equal(3, classes.GetArrayLength());
+        Assert.Equal(5, classes.GetArrayLength());
 
         var created = await host.PostJson("/api/universe/campaigns/new", new
         {

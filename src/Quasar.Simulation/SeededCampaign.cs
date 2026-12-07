@@ -531,7 +531,7 @@ public sealed partial class SeededCampaign
         // Immediately advance any transport orders whose carrier just reached its waypoint/facility.
         foreach (var (updated, _, world, arrived) in updatedList)
         {
-            if (arrived && updated.Kind == PlanetaryEntityKind.CargoRover)
+            if (arrived && CargoHoldSpec.IsPlanetaryCargoCarrier(updated.Kind))
                 OnPlanetaryEntityArrivedForLogistics(updated.Id, world, targetTicks, pendingEvents);
         }
     }
@@ -651,6 +651,7 @@ public sealed partial class SeededCampaign
                     ground++;
                     break;
                 case PlanetaryEntityKind.NavalShip:
+                case PlanetaryEntityKind.CargoShip:
                     ships++;
                     break;
                 case PlanetaryEntityKind.Submarine:
@@ -658,6 +659,7 @@ public sealed partial class SeededCampaign
                     break;
                 case PlanetaryEntityKind.AtmosphericCraft:
                 case PlanetaryEntityKind.AtmosphericVehicle:
+                case PlanetaryEntityKind.CargoAircraft:
                     air++;
                     break;
                 default:
@@ -789,13 +791,13 @@ public sealed partial class SeededCampaign
             TargetAltitudeKm: effectiveMobility.Domain == PlanetaryPlacementDomain.Atmospheric ? evaluation.ResolvedLocation.HeightKm : null,
             OperationalState: initialState,
             StatusReason: isFixedWing ? $"Airborne loiter at {evaluation.ResolvedLocation.HeightKm:0.2} km." : evaluation.Reason,
-            Notifications: notifications ?? (kind == PlanetaryEntityKind.CargoRover
+            Notifications: notifications ?? (CargoHoldSpec.IsPlanetaryCargoCarrier(kind)
                 ? new PlanetaryNotificationPreferences(InterruptOnArrival: false, InterruptOnWaypoint: false, InterruptOnObstruction: true, InterruptOnVerticalComplete: false, RecordEvents: false)
                 : PlanetaryNotificationPreferences.Default),
             LastUpdatedTicks: nowTicks,
-            CargoHold: kind == PlanetaryEntityKind.CargoRover
+            CargoHold: CargoHoldSpec.TryForPlanetaryEntity(kind) is { } holdSpec
                 ? LocationInventory.CreateEmpty(id, string.IsNullOrWhiteSpace(ownerId) ? "civ-sol" : ownerId.Trim(),
-                    CargoHoldSpec.CargoRoverDefault.ToPoolCapacities())
+                    holdSpec.ToPoolCapacities())
                 : null);
 
         var bodyKey = BodyScopeKey(systemId.Value, bodyId);

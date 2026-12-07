@@ -45,7 +45,8 @@ public sealed record PropulsionPerformance(double DryMassKg, double WetMassKg, d
     double RatedMassFlowKgPerSecond, double InitialAccelerationMPerSecond2, double TheoreticalDeltaVMPerSecond);
 
 public sealed record SpacecraftPropulsion(double BaseDryMassKg, ChemicalEngine? Engine, PropellantTank Tank,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FissionElectricDrive? ElectricDrive = null) : IPropulsionComponent
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FissionElectricDrive? ElectricDrive = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] double CargoMassKg = 0.0) : IPropulsionComponent
 {
     internal IReactionDrive Drive => (IReactionDrive?)Engine ?? ElectricDrive
         ?? throw new ArgumentException("A propellant-driven spacecraft needs an installed drive.");
@@ -62,6 +63,7 @@ public sealed record SpacecraftPropulsion(double BaseDryMassKg, ChemicalEngine? 
         if ((Engine is not null && ElectricDrive is not null) || Tank is null
             || ElectricDrive is { } electric && (!Positive(electric.ElectricalPowerMw) || electric.Efficiency is <= 0 or > 1)
             || !Positive(BaseDryMassKg) || !Positive(drive.DryMassKg) || !Positive(Tank.DryMassKg)
+            || !double.IsFinite(CargoMassKg) || CargoMassKg < 0
             || !Positive(drive.LengthM) || !Positive(drive.DiameterM)
             || !Positive(drive.ThrustN) || !Positive(drive.ExhaustVelocityMPerSecond)
             || !Positive(Tank.CapacityKg) || !double.IsFinite(Tank.QuantityKg)
@@ -69,7 +71,7 @@ public sealed record SpacecraftPropulsion(double BaseDryMassKg, ChemicalEngine? 
             || string.IsNullOrWhiteSpace(drive.PropellantId) || drive.PropellantId != Tank.PropellantId)
             throw new ArgumentException("Invalid spacecraft mass, engine, or propellant storage.");
 
-        var dryMass = BaseDryMassKg + drive.DryMassKg + Tank.DryMassKg;
+        var dryMass = BaseDryMassKg + drive.DryMassKg + Tank.DryMassKg + CargoMassKg;
         var wetMass = dryMass + Tank.QuantityKg;
         var massFlow = drive.ThrustN / drive.ExhaustVelocityMPerSecond;
         var acceleration = Tank.QuantityKg == 0 ? 0 : drive.ThrustN / wetMass;

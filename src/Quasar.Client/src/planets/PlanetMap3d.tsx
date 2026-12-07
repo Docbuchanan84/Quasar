@@ -122,7 +122,7 @@ function makeOrderLines3d(
   }
 
   for (const entity of entities) {
-    const isAir = entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle'
+    const isAir = entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle' || entity.kind === 'cargoAircraft'
     const lift = isAir
       ? 0.012 + Math.min(0.03, Math.max(0, entity.heightKm) / Math.max(100, equatorialRadiusKm) * 2.5)
       : 0.008
@@ -149,7 +149,7 @@ function makeOrderLines3d(
   const selectedEntity = entities.find((e) => e.id === selectedId)
   const previewWps = draftPreview && draftPreview.waypoints.length > 0 ? draftPreview.waypoints : draftWaypoints
   if (selectedEntity && previewWps && previewWps.length > 0) {
-    const isAir = selectedEntity.kind === 'atmosphericCraft' || selectedEntity.kind === 'atmosphericVehicle'
+    const isAir = selectedEntity.kind === 'atmosphericCraft' || selectedEntity.kind === 'atmosphericVehicle' || selectedEntity.kind === 'cargoAircraft'
     const lift = isAir ? 0.018 : 0.011
     let prev: Coordinate = selectedEntity
     for (let i = 0; i < previewWps.length; i++) {
@@ -388,10 +388,12 @@ export default function PlanetMap3d(props: PlanetMapProps) {
           if (!marker) {
             if (entity.kind === 'installation' || entity.kind === 'surfaceFacility' || entity.kind === 'subterraneanFacility') {
               marker = MeshBuilder.CreateBox(entity.id, { size: entity.kind === 'subterraneanFacility' ? 0.058 : 0.068 }, scene)
-            } else if (entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle') {
+            } else if (entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle' || entity.kind === 'cargoAircraft') {
               marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 0, size: 0.044 }, scene)
             } else if (entity.kind === 'cargoRover') {
               marker = MeshBuilder.CreateBox(entity.id, { width: 0.056, height: 0.036, depth: 0.044 }, scene)
+            } else if (entity.kind === 'cargoShip') {
+              marker = MeshBuilder.CreateBox(entity.id, { width: 0.042, height: 0.094, depth: 0.036 }, scene)
             } else if (entity.kind === 'tankCompany') {
               marker = MeshBuilder.CreatePolyhedron(entity.id, { type: 1, size: 0.044 }, scene)
             } else if (entity.kind === 'navalShip') {
@@ -409,7 +411,7 @@ export default function PlanetMap3d(props: PlanetMapProps) {
           marker.material = selected ? highlight : materials.get(entity.kind) ?? highlight
           marker.scaling.setAll(selected ? 1.25 : 1)
           const { x, y, z } = entity.bodyFixedState.positionKm
-          const isAir = entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle'
+          const isAir = entity.kind === 'atmosphericCraft' || entity.kind === 'atmosphericVehicle' || entity.kind === 'cargoAircraft'
           // Lift enlarged markers by a display-only offset so they stay clear of the grid;
           // aircraft get a subtle additional atmospheric elevation band without looking orbital.
           const displayLift = isAir ? 0.052 + Math.min(0.025, Math.max(0, entity.heightKm) * 0.0008) : 0.04

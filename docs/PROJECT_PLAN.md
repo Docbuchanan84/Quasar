@@ -49,10 +49,11 @@ and generated worlds (combat deferred).
   Economy Management, Integrated Sol Scenario, Scale Benchmarks & V1 Gate).
 - **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))**,
   **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**,
-  **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**, and
-  **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133) — First Playable Luna Industrial Loop Gate)**
-  are implemented and verified (conserved `CargoRover` repeat hauling with cached A* routes, `GradedRoad` & `PowerConduit` links, and the zero-debug-spawn `Sol Industrialization` Luna Bootstrap preset). Next:
-  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134)) — Multi-domain sea/air/space logistics & terminals**.
+  **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**,
+  **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133) — First Playable Luna Industrial Loop Gate)**, and
+  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134) — Multi-Domain Sea/Air/Space Logistics, Terminals & Automated Corridor Services)**
+  are implemented and verified (Titan/Earth maritime tankers, Mars/Earth cargo aircraft, intermodal terminals, analytical pipelines/conveyors, Δv-coupled orbital freighters & spaceport shuttle transfers, demand-driven resupply, and 57.5× faster scheduled corridor services). Next:
+  **Phase E ([#135](https://github.com/Docbuchanan84/Quasar/issues/135)) — Population cohorts, workforce allocation & settlement support**.
   Live campaign migrations and private host deployments remain outside scope
   until separately authorized.
 

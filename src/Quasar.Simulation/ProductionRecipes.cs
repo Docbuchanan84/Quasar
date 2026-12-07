@@ -17,12 +17,22 @@ public static class ProductionCatalog
     public const string CapChemicalRefining = "chemical-refining";
     public const string CapPartsFabrication = "parts-fabrication";
     public const string CapConstructionYard = "construction-yard";
+    public const string CapSeaportTerminal = "seaport-terminal";
+    public const string CapAirfieldTerminal = "airfield-terminal";
+    public const string CapSpaceportPad = "spaceport-pad";
+    public const string CapOrbitalDock = "orbital-dock";
 
     private static readonly ImmutableArray<FacilityEnvironmentKind> AllEnvs =
         [FacilityEnvironmentKind.Surface, FacilityEnvironmentKind.Subterranean, FacilityEnvironmentKind.Orbital];
 
     private static readonly ImmutableArray<FacilityEnvironmentKind> SunlitEnvs =
         [FacilityEnvironmentKind.Surface, FacilityEnvironmentKind.Orbital];
+
+    private static readonly ImmutableArray<FacilityEnvironmentKind> SurfaceOnlyEnvs =
+        [FacilityEnvironmentKind.Surface];
+
+    private static readonly ImmutableArray<FacilityEnvironmentKind> OrbitalOnlyEnvs =
+        [FacilityEnvironmentKind.Orbital];
 
     public static ImmutableArray<FacilityModuleBlueprint> ModuleBlueprints { get; } =
     [
@@ -138,6 +148,72 @@ public static class ProductionCatalog
             AddedStorage: [],
             ConstructionBom: [new(EconomyMaterials.StructuralFrames, 500), new(EconomyMaterials.MachineryParts, 350)],
             ConstructionWorkHours: 48),
+        new(
+            "seaport-terminal",
+            "Maritime Seaport & Cryo Pier",
+            "Coastal deep-draft bulk and cryogenic tanker terminal enabling maritime Cargo Ships across Water, Brine, Methane, or Ethane oceans.",
+            [CapSeaportTerminal],
+            SurfaceOnlyEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 45,
+            LaborDemand: 3,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage:
+            [
+                new(StorageForm.BulkSolid, 60_000, 60),
+                new(StorageForm.LiquidTank, 60_000, 75),
+                new(StorageForm.CryoTank, 60_000, 120),
+            ],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 900), new(EconomyMaterials.SilicateCeramics, 600), new(EconomyMaterials.MachineryParts, 350)],
+            ConstructionWorkHours: 72),
+        new(
+            "airfield-terminal",
+            "Atmospheric Airfield & Cargo Apron",
+            "Runway and VTOL loading apron required for civilian Cargo Aircraft operations in dense or thin atmospheres.",
+            [CapAirfieldTerminal],
+            SurfaceOnlyEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 35,
+            LaborDemand: 2,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage: [new(StorageForm.CratedParts, 25_000, 40)],
+            ConstructionBom: [new(EconomyMaterials.SilicateCeramics, 500), new(EconomyMaterials.StructuralFrames, 400), new(EconomyMaterials.ElectronicComponents, 150)],
+            ConstructionWorkHours: 54),
+        new(
+            "spaceport-pad",
+            "Surface Spaceport Launch & Landing Pad",
+            "Reinforced launch pad and propellant gantry enabling surface-to-orbit shuttle transfers and fueling.",
+            [CapSpaceportPad],
+            SurfaceOnlyEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 120,
+            LaborDemand: 5,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage:
+            [
+                new(StorageForm.CryoTank, 150_000, 260),
+                new(StorageForm.CratedParts, 40_000, 60),
+            ],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 1_400), new(EconomyMaterials.SilicateCeramics, 900), new(EconomyMaterials.MachineryParts, 600), new(EconomyMaterials.ElectronicComponents, 350)],
+            ConstructionWorkHours: 120),
+        new(
+            "orbital-dock",
+            "Orbital Docking Bay & Propellant Manifold",
+            "Pressurized docking ring, cargo transfer cranes, and propellant manifold for orbital freighters and surface-to-orbit shuttles.",
+            [CapOrbitalDock],
+            OrbitalOnlyEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 80,
+            LaborDemand: 4,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage:
+            [
+                new(StorageForm.CryoTank, 180_000, 320),
+                new(StorageForm.BulkSolid, 100_000, 100),
+                new(StorageForm.CratedParts, 60_000, 90),
+            ],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 1_200), new(EconomyMaterials.TitaniumAlloy, 500), new(EconomyMaterials.MachineryParts, 500), new(EconomyMaterials.ElectronicComponents, 300)],
+            ConstructionWorkHours: 110),
     ];
 
     public static ImmutableArray<ProductionRecipe> Recipes { get; } =

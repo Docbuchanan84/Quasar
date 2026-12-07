@@ -1,5 +1,26 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase D2: Multi-Domain Logistics (Sea, Air, Space), Terminals & Automated Corridor Services (#134)
+
+- **Multi-domain civilian carriers & Tsiolkovsky cargo Δv coupling (`SystemLab.Planetary.cs`, `PlanetaryOperations.cs`, `PlanetarySurfacePlacement.cs`, `SpacecraftPropulsion.cs`, `SystemFlightOperations.cs`, `LogisticsContracts.cs`):**
+  - Added `PlanetaryEntityKind.CargoShip` (`500 t / 600 m³` @ `150 kg/s` operating across Water, Brine, Methane, and Ethane seas including Earth & Titan) and `PlanetaryEntityKind.CargoAircraft` (`25 t / 55 m³` @ `20 kg/s` certified for dense and thin atmospheres including Earth, Titan, and Mars), plus `freighter` (200 t cargo hold) and `shuttle` (35 t cargo hold) orbital spacecraft classes.
+  - Added optional backward-compatible `CargoMassKg` to `SpacecraftPropulsion` so loaded orbital cargo directly increases `DryMassKg` and reduces Tsiolkovsky Δv and initial acceleration across burns and trajectory plans.
+- **Intermodal terminals, explicit surface-to-orbit transfers & continuous infrastructure (`ProductionRecipes.cs`, `SpaceportTransfer.cs`, `SeededCampaign.Logistics.cs`, `SeededCampaign.Logistics.MultiDomain.cs`, `EconomyResourceState.cs`):**
+  - Added 4 composable terminal modules (`seaport-terminal`, `airfield-terminal`, `spaceport-pad`, `orbital-dock`) enforced during maritime, aerial, spaceport, and orbital docking transfers (missing terminals transition cleanly to `Blocked` while retaining cargo).
+  - Implemented `SpaceportTransferModel` (analytic gravity-loss + atmospheric drag Δv curve, Tsiolkovsky `refined-propellant` consumption from facility tanks, realistic flight duration, and atomic conservation across mid-flight save/restore).
+  - Implemented orbital freighter docking (`DockSpacecraftAtFacility` / `UndockSpacecraft`), Δv-coupled cargo loading/unloading (`TransferSpacecraftCargo`), and real facility-tank refueling (`RefuelSpacecraftFromFacility`).
+  - Extended `InfrastructureLinkKind` with analytical `Pipeline` (`20 kg/s` liquids/gases/cryo) and `Conveyor` (`30 kg/s` bulk solids) waking on the unified min-heap only on exhaustion/fill boundaries.
+  - Added automated demand-driven `ResupplyPolicy` pull rules and opt-in analytical `ScheduledCorridorService` batch fleets; enriched `SolIndustrialization` with `station-staryard` orbital dock + `Cislunar Clipper` freighter + Lunar Base Alpha `spaceport-pad`.
+- **Scoped HTTP endpoints & multi-domain UI (`UniverseSession.Logistics.cs`, `UniverseEndpoints.cs`, `LogisticsPanel.tsx`, `planetary.ts`, `PlanetMap2d.tsx`, `PlanetMap3d.tsx`, `ContextualWorkspaces.tsx`, `shellApi.ts`):**
+  - Added endpoints for pipelines/conveyors, surface-to-orbit estimates & launches, orbital dock cargo/refuel, resupply policies, and scheduled corridor services.
+  - Added distinct 2D/3D markers for `cargoShip` and `cargoAircraft` and upgraded `LogisticsPanel` with Carriers, Links, Automation, and Spaceport/Orbit tabs (mounted on both planetary and orbital station workspaces).
+- **Verification & A/B scale benchmark (`EconomyMultiDomainLogisticsTests.cs`, `Benchmark-LogisticsScale.cs`):**
+  - Verified Titan cryogenic methane `CargoShip` + `SeaportTerminal` enforcement, Mars thin-atmosphere `CargoAircraft` + `AirfieldTerminal` enforcement, `Pipeline`/`Conveyor` StorageForm gating & conservation, Luna -> Earth Staryard shuttle ascent + mid-flight checkpoint restore, orbital freighter Δv drop + real tank refueling, automated `ResupplyPolicy`, and `ScheduledCorridorService` parity.
+  - Release A/B benchmark (`Benchmark-LogisticsScale.cs`, 30-day jump):
+    - **[A] 100 individual looping rovers:** `1,874.5 ms` | `300 trips` | `4,500.0 t` delivered | `100` A* searches | `857.8 MiB` alloc | `300` events.
+    - **[B] 10 `ScheduledCorridorService`s (100-vehicle fleet) + 50 `Pipeline`/`Conveyor` links:** `32.6 ms` (**57.5× faster**) | `300 trips` | `4,500.0 t` + `1,200.0 t` pipes/conveyors | `0` A* searches | `61.79 MiB` alloc (**13.9× lower**) | `0` routine noise events.
+- **Next step:** Begin **Phase E (#135) — Population cohorts, workforce allocation and settlement support**.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase D1: Core Terrestrial Cargo Logistics, Minimum Infrastructure & First Playable Luna Loop (#133 — Gate 1)
 
 - **Shared domain-agnostic logistics & `CargoRover` archetype (`LogisticsContracts.cs`, `SystemLab.Planetary.cs`, `PlanetaryOperations.cs`, `PlanetarySurfacePlacement.cs`, `EconomyResourceState.cs`):**
