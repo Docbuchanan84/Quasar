@@ -513,16 +513,16 @@ To achieve a playable industrial economy early without sacrificing long-term arc
 
 Following Quasar's established umbrella-issue convention (`Universe 0.1 A..K` under `#69`), Economy Gameplay V1 is decomposed into **8 subordinate GitHub issues** linked to [Issue #128](https://github.com/Docbuchanan84/Quasar/issues/128):
 
-| Phase | Proposed Issue Title | Depends On | Primary Gate |
+| Phase | GitHub Issue | Depends On | Primary Gate |
 | --- | --- | --- | --- |
-| **A** | `Economy V1 A — Sol surface parity and unified planetary contracts` | *(none)* | Sol Parity Gate (Luna + all applicable Sol bodies on common contracts) |
-| **B** | `Economy V1 B — Resource geography, survey knowledge, overlays and extraction` | A | Three-Phase Extraction & Anti-Leak Survey Gate |
-| **C** | `Economy V1 C — Composable facilities, recipes, physical inventories and analytical scheduler` | B | Conservation, Contention & 30-Day Equivalence Gate |
-| **D1** | `Economy V1 D1 — Core terrestrial cargo logistics, minimum infrastructure and first playable Luna loop` | A, B, C | **First Playable Industrial Loop Gate (Luna)** |
-| **D2** | `Economy V1 D2 — Multi-domain logistics (sea, air, space), terminals and automated services` | D1 | Multi-Domain Transfer & Logistics Scale Benchmark Gate |
-| **E** | `Economy V1 E — Population cohorts, workforce allocation and settlement support` | C, D1 | Staffed Settlement & Life-Support Gate |
-| **F** | `Economy V1 F — Civilian component-up engineering, persistent design catalog and technology graph` | C, D1, E | Research -> Design -> Manufacture -> Install Impact Gate |
-| **G** | `Economy V1 G — Economy management, Sol industrialization scenario, scale benchmarks and V1 gate` | D2, E, F | Integrated Sol + Generated Parity & V1 Acceptance Gate |
+| **A** | [#130](https://github.com/Docbuchanan84/Quasar/issues/130) — `Economy V1 A — Sol surface parity and unified planetary contracts` | *(none)* | Sol Parity Gate (Luna + all applicable Sol bodies on common contracts) |
+| **B** | [#131](https://github.com/Docbuchanan84/Quasar/issues/131) — `Economy V1 B — Resource geography, survey knowledge, overlays and extraction` | #130 | Three-Phase Extraction & Anti-Leak Survey Gate |
+| **C** | [#132](https://github.com/Docbuchanan84/Quasar/issues/132) — `Economy V1 C — Composable facilities, recipes, physical inventories and analytical scheduler` | #131 | Conservation, Contention & 30-Day Equivalence Gate |
+| **D1** | [#133](https://github.com/Docbuchanan84/Quasar/issues/133) — `Economy V1 D1 — Core terrestrial cargo logistics, minimum infrastructure and first playable Luna loop` | #130, #131, #132 | **First Playable Industrial Loop Gate (Luna)** |
+| **D2** | [#134](https://github.com/Docbuchanan84/Quasar/issues/134) — `Economy V1 D2 — Multi-domain logistics (sea, air, space), terminals and automated services` | #133 | Multi-Domain Transfer & Logistics Scale Benchmark Gate |
+| **E** | [#135](https://github.com/Docbuchanan84/Quasar/issues/135) — `Economy V1 E — Population cohorts, workforce allocation and settlement support` | #132, #133 | Staffed Settlement & Life-Support Gate |
+| **F** | [#137](https://github.com/Docbuchanan84/Quasar/issues/137) — `Economy V1 F — Civilian component-up engineering, persistent design catalog and technology graph` | #132, #133, #135 | Research -> Design -> Manufacture -> Install Impact Gate |
+| **G** | [#136](https://github.com/Docbuchanan84/Quasar/issues/136) — `Economy V1 G — Economy management, Sol industrialization scenario, scale benchmarks and V1 gate` | #134, #135, #137 | Integrated Sol + Generated Parity & V1 Acceptance Gate |
 
 ---
 
