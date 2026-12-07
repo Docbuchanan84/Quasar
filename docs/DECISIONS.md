@@ -4,8 +4,9 @@
 
 **Status: Approved by owner ("Proceed according to your best recommendations"); Phase A implemented.**
 Authorized execution of [issue #128](https://github.com/Docbuchanan84/Quasar/issues/128)
-under the 8-phase roadmap (**A, B, C, D1, D2, E, F, G**, subordinate issues
-[#130](https://github.com/Docbuchanan84/Quasar/issues/130)–[#137](https://github.com/Docbuchanan84/Quasar/issues/137)):
+under the 8-phase roadmap documented in
+[Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) (**A, B, C, D1, D2, E, F, G**,
+subordinate issues [#130](https://github.com/Docbuchanan84/Quasar/issues/130)–[#137](https://github.com/Docbuchanan84/Quasar/issues/137)):
 
 - **Primary runtime target:** Implement Economy Gameplay V1 on
   `SeededCampaign` (`/api/universe/*`, evolving checkpoints to v2 /
@@ -27,7 +28,9 @@ under the 8-phase roadmap (**A, B, C, D1, D2, E, F, G**, subordinate issues
   commodity catalog across Solid/Liquid/Gas/Refined/Parts; selectable
   **Sol Industrialization (Luna Bootstrap)** preset targeting the First Playable
   Luna Industrial Loop at Phase D1; unified heap-indexed piecewise-analytical
-  scheduler inside `SeededCampaign.AdvanceTo` (no external ECS or database).
+  scheduler inside `SeededCampaign.AdvanceTo` (no external ECS or database),
+  analytic Δv/duration surface-to-orbit spaceport transfers, and Phase D2
+  benchmarks comparing individual haulers vs. opt-in `ScheduledCorridorService`.
 - **Deferred (unchanged):** Combat/weapons, live campaign migrations, and
   private Tailscale host deployment remain deferred pending separate explicit
   owner authorization.

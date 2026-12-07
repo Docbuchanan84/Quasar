@@ -31,6 +31,29 @@ and [development log](DEVLOG.md) document contracts, source branches, and test
 evidence. The original lab's physical-phone portrait 2D acceptance remains
 recorded in [mobile validation](MOBILE_AND_REMOTE_ACCESS.md).
 
+## Economy Gameplay V1 (In Progress — Issue #128)
+
+[Issue #128](https://github.com/Docbuchanan84/Quasar/issues/128) defines the
+next major gameplay milestone: turning Quasar's physical multi-system and
+planetary simulation into a playable civilian industrialization loop across Sol
+and generated worlds (combat deferred).
+
+- **Approved implementation plan:**
+  [Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) establishes an
+  8-phase dependency-ordered delivery roadmap (**A** Sol Surface Parity ->
+  **B** Resource Geography, Survey & Extraction -> **C** Composable Facilities,
+  Recipes, Inventories & Analytical Scheduler -> **D1** Core Terrestrial Cargo &
+  **First Playable Luna Industrial Loop Gate** -> **D2** Multi-Domain Sea/Air/Space
+  Logistics & Terminals -> **E** Population Cohorts & Settlement Support ->
+  **F** Component-Up Civilian Engineering & Compact Technology Graph -> **G**
+  Economy Management, Integrated Sol Scenario, Scale Benchmarks & V1 Gate).
+- **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))
+  implemented and verified** (Sol 40-body surface parity, Luna/Titan/moons on
+  `PlanetaryBackbone` v2, survey-pack preservation + honest fallback). Next:
+  **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**.
+  Live campaign migrations and private host deployments remain outside scope
+  until separately authorized.
+
 ## Unified Game Interface 0.1
 
 [Issue #105](https://github.com/Docbuchanan84/Quasar/issues/105) consolidates
