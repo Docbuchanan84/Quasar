@@ -1078,7 +1078,7 @@ public sealed partial class SeededCampaign
         var mineLoc = FindValidLunarMarePoint(lunaWorld, 8.85, 31.75);
         var roverLoc = FindValidLunarMarePoint(lunaWorld, 8.86, 31.77);
 
-        // 1. Lunar Base Alpha — Central Processing, Fabrication, Construction & Spaceport Hub.
+        // 1. Lunar Base Alpha — Central Processing, Fabrication, Construction, Habitation & Spaceport Hub.
         var hubEntity = PlacePlanetaryEntity(sol.Id, "moon-moon", lunaWorld,
             PlanetaryEntityKind.SurfaceFacility, hubLoc, 0, label: "Lunar Base Alpha");
         InitializeEconomicFacility(
@@ -1088,12 +1088,15 @@ public sealed partial class SeededCampaign
             [
                 "fission-reactor-small",
                 "solar-power-array",
+                "solar-power-array",
                 "bulk-storage-yard",
                 "ore-smelter-line",
                 "sintering-kiln-line",
                 "parts-fabricator-line",
                 "construction-bay",
                 "spaceport-pad",
+                "habitation-module",
+                "civic-services-module",
             ],
             initialStock:
             [
@@ -1103,9 +1106,15 @@ public sealed partial class SeededCampaign
                 new(EconomyMaterials.SilicateCeramics, 800),
                 new(EconomyMaterials.WaterIce, 2_000),
                 new(EconomyMaterials.RefinedPropellant, 30_000),
+                new(EconomyMaterials.Water, 3_000),
+                new(EconomyMaterials.Oxygen, 3_500),
+                new(EconomyMaterials.LifeSupportConsumables, 4_000),
             ],
             seedWorkforceCapacity: 30.0,
             startOperational: true);
+        AddPopulationCohort("civ-sol", sol, "moon-moon", hubEntity.Id, WorkforceSkillTier.General, 16, notes: "Lunar operations crew");
+        AddPopulationCohort("civ-sol", sol, "moon-moon", hubEntity.Id, WorkforceSkillTier.Technician, 12, notes: "Refinery & logistics technicians");
+        AddPopulationCohort("civ-sol", sol, "moon-moon", hubEntity.Id, WorkforceSkillTier.Engineer, 8, notes: "Base engineers");
 
         // 2. Tranquillitatis Extraction Outpost — Active Ilmenite Mine (powered via local PowerConduit from Lunar Base Alpha!).
         var mineEntity = PlacePlanetaryEntity(sol.Id, "moon-moon", lunaWorld,
@@ -1138,21 +1147,27 @@ public sealed partial class SeededCampaign
         PlacePlanetaryEntity(sol.Id, "moon-moon", lunaWorld,
             PlanetaryEntityKind.CargoRover, roverLoc, 0, label: "Rover-1 Hauler");
 
-        // 5. Earth Staryard Orbital Logistics Hub + Cislunar Orbital Freighter (Phase D2 orbital logistics hook).
-        InitializeEconomicFacility(
+        // 5. Earth Staryard Orbital Logistics Hub + Cislunar Orbital Freighter (staffed by real orbital cohorts!).
+        var yardFac = InitializeEconomicFacility(
             "civ-sol", sol, "station-staryard",
             entityId: null,
             nameOverride: "Earth Staryard",
-            starterModuleBlueprints: ["solar-power-array", "bulk-storage-yard", "orbital-dock"],
+            starterModuleBlueprints: ["solar-power-array", "solar-power-array", "bulk-storage-yard", "orbital-dock", "habitation-module", "civic-services-module"],
             initialStock:
             [
                 new(EconomyMaterials.RefinedPropellant, 120_000),
                 new(EconomyMaterials.StructuralFrames, 4_000),
                 new(EconomyMaterials.MachineryParts, 2_500),
                 new(EconomyMaterials.ElectronicComponents, 1_500),
+                new(EconomyMaterials.Water, 3_000),
+                new(EconomyMaterials.Oxygen, 3_500),
+                new(EconomyMaterials.LifeSupportConsumables, 4_000),
             ],
             seedWorkforceCapacity: 24.0,
             startOperational: true);
+        AddPopulationCohort("civ-sol", sol, "station-staryard", yardFac.FacilityId, WorkforceSkillTier.General, 12, notes: "Dockyard crew");
+        AddPopulationCohort("civ-sol", sol, "station-staryard", yardFac.FacilityId, WorkforceSkillTier.Technician, 12, notes: "Orbital logistics technicians");
+        AddPopulationCohort("civ-sol", sol, "station-staryard", yardFac.FacilityId, WorkforceSkillTier.Engineer, 8, notes: "Staryard engineers");
         SpawnVessel(sol, "freighter", anchorBodyId: "station-staryard", customName: "Cislunar Clipper", observerIdToMarkVisited: "civ-sol");
     }
 

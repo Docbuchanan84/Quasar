@@ -43,6 +43,9 @@ public enum ProductionBottleneck
     AwaitingMaterials = 7,
     FacilityNotOperational = 8,
     OrderCompleted = 9,
+    LifeSupportShortage = 10,
+    InsufficientHousing = 11,
+    LowServices = 12,
 }
 
 /// <summary>Commodity + mass pair used in recipe inputs/outputs and construction BOMs.</summary>
@@ -61,7 +64,10 @@ public sealed record FacilityModuleBlueprint(
     double ConstructionWorkRatePerHour,
     ImmutableArray<StoragePoolCapacity> AddedStorage,
     ImmutableArray<CommodityQuantity> ConstructionBom,
-    double ConstructionWorkHours);
+    double ConstructionWorkHours,
+    int BedCapacity = 0,
+    int ServicesCapacity = 0,
+    double AutomationFactor = 0.0);
 
 /// <summary>Declarative, strictly mass-conserving industrial transformation recipe.</summary>
 public sealed record ProductionRecipe(
@@ -128,7 +134,8 @@ public sealed record EconomicFacility(
     ImmutableArray<ConstructionProject> ConstructionQueue,
     LocationInventory Inventory,
     double SeedWorkforceCapacity,
-    long LastMaterializedTicks)
+    long LastMaterializedTicks,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int WorkforcePriority = 5)
 {
     /// <summary>Recomputes total typed storage pool capacities from base facility bay plus operational storage modules.</summary>
     public static ImmutableArray<StoragePoolCapacity> ComputeTotalStorageCapacities(

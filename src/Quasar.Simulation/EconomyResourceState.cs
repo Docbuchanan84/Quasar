@@ -147,9 +147,13 @@ public sealed record EconomyStateDelta(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<ResupplyPolicy> ResupplyPolicies = default,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<ScheduledCorridorService> ScheduledCorridorServices = default)
+    ImmutableArray<ScheduledCorridorService> ScheduledCorridorServices = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<PopulationCohort> PopulationCohorts = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<PassengerTransferOrder> PassengerTransfers = default)
 {
-    public static EconomyStateDelta Empty { get; } = new([], [], [], [], [], [], [], [], [], [], []);
+    public static EconomyStateDelta Empty { get; } = new([], [], [], [], [], [], [], [], [], [], [], [], []);
 
     public bool IsEmpty =>
         ResourceSurveys.IsDefaultOrEmpty
@@ -162,7 +166,9 @@ public sealed record EconomyStateDelta(
         && SpacecraftCargo.IsDefaultOrEmpty
         && SurfaceToOrbitTransfers.IsDefaultOrEmpty
         && ResupplyPolicies.IsDefaultOrEmpty
-        && ScheduledCorridorServices.IsDefaultOrEmpty;
+        && ScheduledCorridorServices.IsDefaultOrEmpty
+        && PopulationCohorts.IsDefaultOrEmpty
+        && PassengerTransfers.IsDefaultOrEmpty;
 }
 
 /// <summary>Observer-gated view of one finite deposit after applying survey knowledge and depletion.</summary>

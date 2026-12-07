@@ -20,6 +20,7 @@ import TerrestrialOpsPanel from '../planets/TerrestrialOpsPanel.tsx'
 import ResourceEconomyPanel from '../planets/ResourceEconomyPanel.tsx'
 import FacilityIndustryPanel from '../planets/FacilityIndustryPanel.tsx'
 import LogisticsPanel from '../planets/LogisticsPanel.tsx'
+import SettlementPopulationPanel from '../planets/SettlementPopulationPanel.tsx'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
 import earthTexture from '../planets/textures/earth.webp'
 import marsTexture from '../planets/textures/mars.webp'
@@ -497,6 +498,22 @@ function SeededBodyGeographyPanel({
         />
       )}
 
+      {canRenderMap && body.hasSolidSurface && (
+        <SettlementPopulationPanel
+          systemId={system.systemId}
+          sectorHint={system.sectorHint}
+          bodyId={body.localId}
+          bodyName={body.name}
+          instanceId={instanceId}
+          revision={revision}
+          atTicks={atTicks}
+          running={running}
+          mode={mode}
+          observerId={observerId}
+          onRevisionBump={onRevisionBump}
+        />
+      )}
+
       {pointResult?.value && (
         <GeographyPointDetails point={pointResult.value} pressureReference={!body.hasSolidSurface} />
       )}
@@ -932,6 +949,19 @@ export default function ContextualWorkspaces({
               observerId={observerId}
               materials={[]}
               selectedEntityId=""
+              onRevisionBump={onSeededRevisionBump}
+            />
+            <SettlementPopulationPanel
+              systemId={target.systemId}
+              sectorHint={target.sectorHint ?? { x: 0, y: 0, z: 0 }}
+              bodyId={target.installationId}
+              bodyName={inst?.name ?? target.installationId}
+              instanceId={seededInstanceId}
+              revision={seededRevision}
+              atTicks={seededAtTicks}
+              running={seededRunning}
+              mode={observerMode}
+              observerId={observerId}
               onRevisionBump={onSeededRevisionBump}
             />
           </>
