@@ -39,6 +39,7 @@ public sealed partial class SeededCampaign
         surfaceToOrbitTransfers.Clear();
         resupplyPolicies.Clear();
         corridorServices.Clear();
+        InvalidateWorkforceCacheLocked();
         nextLogisticsSeq = 1;
     }
 
@@ -338,6 +339,8 @@ public sealed partial class SeededCampaign
                 LastMaterializedTicks: now,
                 TotalTransferredKg: 0.0);
             infrastructureLinks[linkId] = link;
+            if (kind == InfrastructureLinkKind.GradedRoad)
+                InvalidateWorkforceCacheLocked();
 
             if (kind == InfrastructureLinkKind.PowerConduit)
             {
@@ -1033,16 +1036,26 @@ public sealed partial class SeededCampaign
         if (!extractionSites.TryGetValue(facilityId, out var site) || !economicFacilities.TryGetValue(facilityId, out var fac))
             return;
 
-        if (site.LastUpdatedTicks < atTicks && site.Config.Enabled && site.Bottleneck == ExtractionBottleneck.None && site.EffectiveRateKgPerHour > 0)
+        if (site.LastUpdatedTicks < atTicks)
         {
-            var (updated, deltaKg, _) = ExtractionEngine.AdvanceToTick(site, remainingDepositKg: null, atTicks);
-            if (deltaKg > 0 && updated.Config.TargetDepositId is { } depId)
-                AddDepositDepletionLocked(updated.SystemId, updated.BodyId, depId, deltaKg);
-            site = updated;
+            if (site.Config.Enabled && site.Bottleneck == ExtractionBottleneck.None && site.EffectiveRateKgPerHour > 0)
+            {
+                var (updated, deltaKg, _) = ExtractionEngine.AdvanceToTick(site, remainingDepositKg: null, atTicks);
+                if (deltaKg > 0 && updated.Config.TargetDepositId is { } depId)
+                    AddDepositDepletionLocked(updated.SystemId, updated.BodyId, depId, deltaKg);
+                site = updated;
+            }
+            else
+            {
+                // Advance the clock watermark while paused/full so resuming extraction never back-dates
+                // causal boundaries or retroactively credits output for idle time.
+                site = site with { LastUpdatedTicks = atTicks };
+            }
         }
 
         if (site.StoredOutputKg > 1e-6)
         {
+            fac = FlushFacilityLocked(facilityId);
             var (nextInv, moved) = fac.Inventory.Deposit(site.Config.CommodityId, site.StoredOutputKg, allowPartial: true);
             if (moved > 1e-6)
             {

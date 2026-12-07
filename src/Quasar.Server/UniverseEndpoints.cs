@@ -744,6 +744,14 @@ internal static class UniverseEndpoints
                     statusCode: StatusCodes.Status201Created);
             }));
 
+        api.MapGet("/economy/summary", (string? mode, string? observerId,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetEconomyOverview(observer));
+            }));
+
         api.MapPost("/engineering/torch/refit", (RefitSeededTorchRequest request, HttpContext context, UniverseSession session) =>
             Handle(() =>
             {

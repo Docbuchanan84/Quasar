@@ -100,8 +100,39 @@ public sealed record FacilityMutationView(
     BodyFacilitiesView BodyFacilities,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FacilityView? Facility = null);
 
+public sealed record EconomyOverviewView(
+    string InstanceId,
+    long Revision,
+    string Mode,
+    string ObserverId,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks,
+    EconomyOverviewSnapshot Summary);
+
 public sealed partial class UniverseSession
 {
+    public EconomyOverviewView GetEconomyOverview(UniverseObserver observer)
+    {
+        SeededCampaign current;
+        string currentInstance;
+        long currentRev;
+        lock (gate)
+        {
+            current = RequireCampaignLocked();
+            currentInstance = instanceId;
+            currentRev = revision;
+        }
+
+        var isOmniscient = observer.Mode == UniverseViewMode.Omniscient;
+        var summary = current.GetEconomyOverview(observer.ObserverId, isOmniscient);
+        return new(
+            currentInstance,
+            currentRev,
+            isOmniscient ? "omniscient" : "civilization",
+            observer.ObserverId,
+            summary.AtTicks,
+            summary);
+    }
+
     public BodyResourcesView GetBodyResources(
         UniverseObserver observer,
         string systemIdText,

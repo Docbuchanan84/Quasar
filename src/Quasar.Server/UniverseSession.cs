@@ -249,6 +249,7 @@ public sealed partial class UniverseSession
     ];
 
     private readonly object gate = new();
+    private readonly object persistenceGate = new();
     private readonly SqliteCampaignStore store;
     private readonly PlanetarySurveyPacks? surveyPacks;
     private readonly bool allowDeveloperOmniscient;
@@ -260,6 +261,7 @@ public sealed partial class UniverseSession
     private string instanceId = Guid.NewGuid().ToString();
     private long revision;
     private bool dirty;
+    private long lastAutosaveTimestamp;
 
     public UniverseSession(SqliteCampaignStore store, PlanetarySurveyPacks? surveyPacks = null,
         bool allowDeveloperOmniscient = true, TimeProvider? clock = null)
@@ -268,6 +270,7 @@ public sealed partial class UniverseSession
         this.surveyPacks = surveyPacks;
         this.allowDeveloperOmniscient = allowDeveloperOmniscient;
         this.playbackClock = clock ?? TimeProvider.System;
+        this.lastAutosaveTimestamp = this.playbackClock.GetTimestamp();
     }
 
     public bool AllowDeveloperOmniscient => allowDeveloperOmniscient;
@@ -347,6 +350,7 @@ public sealed partial class UniverseSession
             instanceId = Guid.NewGuid().ToString();
             revision = 0;
             dirty = false;
+            lastAutosaveTimestamp = playbackClock.GetTimestamp();
             ResetClockAndPreviewsLocked();
             return BuildStatusLocked();
         }
@@ -354,25 +358,82 @@ public sealed partial class UniverseSession
 
     public CheckpointInfo SaveNamed(SessionVersion expected, string label)
     {
-        SeededCampaign current;
-        CampaignInfo info;
+        lock (persistenceGate)
+        {
+            SeededCampaign current;
+            CampaignInfo info;
+            long capturedRevision;
+            lock (gate)
+            {
+                RequireCurrentLocked(expected);
+                current = RequireCampaignLocked();
+                info = campaignInfo ?? throw new InvalidOperationException("No stored seeded campaign is active.");
+                capturedRevision = revision;
+            }
+
+            var saved = store.SaveSeededNamed(info.Id, info.HeadSequence, label, GameBuild, current);
+            lock (gate)
+            {
+                if (campaignInfo?.Id == info.Id)
+                {
+                    campaignInfo = info with { HeadSequence = saved.Sequence, UpdatedUtc = saved.CreatedUtc };
+                    lastCheckpoint = saved;
+                    if (revision == capturedRevision)
+                        dirty = false;
+                    lastAutosaveTimestamp = playbackClock.GetTimestamp();
+                }
+                return saved;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Writes a recovery checkpoint for the active seeded campaign strictly when dirty and either
+    /// <paramref name="force"/> is true (e.g. clean shutdown) or the configured autosave interval has elapsed.
+    /// </summary>
+    public CheckpointInfo? TryAutosaveIfDirty(AutosaveSettings settings, bool force = false)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!force && !settings.Enabled)
+            return null;
+
         lock (gate)
         {
-            RequireCurrentLocked(expected);
-            current = RequireCampaignLocked();
-            info = campaignInfo ?? throw new InvalidOperationException("No stored seeded campaign is active.");
+            if (!dirty || campaign is null || campaignInfo is null)
+                return null;
+            if (!force && playbackClock.GetElapsedTime(lastAutosaveTimestamp) < TimeSpan.FromSeconds(settings.IntervalSeconds))
+                return null;
         }
 
-        var saved = store.SaveSeededNamed(info.Id, info.HeadSequence, label, GameBuild, current);
-        lock (gate)
+        lock (persistenceGate)
         {
-            if (campaignInfo?.Id == info.Id)
+            SeededCampaign current;
+            CampaignInfo info;
+            long capturedRevision;
+            lock (gate)
             {
-                campaignInfo = info with { HeadSequence = saved.Sequence, UpdatedUtc = saved.CreatedUtc };
-                lastCheckpoint = saved;
-                dirty = false;
+                if (!dirty || campaign is null || campaignInfo is null)
+                    return null;
+                if (!force && playbackClock.GetElapsedTime(lastAutosaveTimestamp) < TimeSpan.FromSeconds(settings.IntervalSeconds))
+                    return null;
+                current = campaign;
+                info = campaignInfo;
+                capturedRevision = revision;
             }
-            return saved;
+
+            var saved = store.SaveSeededRecovery(info.Id, info.HeadSequence, GameBuild, current);
+            lock (gate)
+            {
+                if (campaignInfo?.Id == info.Id)
+                {
+                    campaignInfo = info with { HeadSequence = saved.Sequence, UpdatedUtc = saved.CreatedUtc };
+                    lastCheckpoint = saved;
+                    if (revision == capturedRevision)
+                        dirty = false;
+                    lastAutosaveTimestamp = playbackClock.GetTimestamp();
+                }
+                return saved;
+            }
         }
     }
 
@@ -404,6 +465,7 @@ public sealed partial class UniverseSession
             instanceId = Guid.NewGuid().ToString();
             revision = 0;
             dirty = false;
+            lastAutosaveTimestamp = playbackClock.GetTimestamp();
             ResetClockAndPreviewsLocked();
             return BuildStatusLocked();
         }
@@ -439,6 +501,7 @@ public sealed partial class UniverseSession
             instanceId = Guid.NewGuid().ToString();
             revision = 0;
             dirty = false;
+            lastAutosaveTimestamp = playbackClock.GetTimestamp();
             ResetClockAndPreviewsLocked();
             return BuildStatusLocked();
         }

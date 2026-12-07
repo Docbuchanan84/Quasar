@@ -559,6 +559,7 @@ public sealed partial class SeededCampaign
                             EffectiveRateKgPerHour = site.EffectiveRateKgPerHour > 0
                                 ? Math.Round(site.EffectiveRateKgPerHour * (engineeredRate / Math.Max(1.0, site.Config.NominalRateKgPerHour)), 2)
                                 : engineeredRate,
+                            LastUpdatedTicks = Math.Max(site.LastUpdatedTicks, simulation.AtTicks),
                             StatusMessage = $"Upgraded with engineered '{hw.DesignName}' ({hw.DesignId} rev {hw.Revision}): {engineeredRate:N0} kg/h nominal.",
                         };
                         extractionSites[targetId] = upgradedSite;
