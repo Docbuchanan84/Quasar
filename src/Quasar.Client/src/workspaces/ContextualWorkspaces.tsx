@@ -153,17 +153,21 @@ function SeededBodyGeographyPanel({
     [system, body.localId, mode, observerId],
   )
 
+  const metadataResult = useGeographyMetadata(body.localId, instanceId, true, endpoint)
+  const metadata = metadataResult?.value ?? null
+  const isDeterministicFallback = Boolean(
+    metadata?.source && /fallback|supplemented|generated/i.test(metadata.source),
+  )
+  // Only drape real photographic Earth/Mars maps when the matching scientific survey pack is active;
+  // when deterministic fallback terrain is active, render terrain-aligned procedural imagery so coastlines match 1:1.
   const staticTextureUrl =
-    system.systemId === 'authored/sol'
+    system.systemId === 'authored/sol' && metadata?.hasTerrain && !isDeterministicFallback
       ? body.localId === 'planet-earth'
         ? earthTexture
         : body.localId === 'planet-mars'
           ? marsTexture
           : undefined
       : undefined
-
-  const metadataResult = useGeographyMetadata(body.localId, instanceId, true, endpoint)
-  const metadata = metadataResult?.value ?? null
   const terrain = useTerrainDisplay(
     body.localId,
     metadata,
@@ -262,6 +266,15 @@ function SeededBodyGeographyPanel({
 
   const MapView = view === '2d' ? PlanetMap2d : PlanetMap3d
   const canRenderMap = Boolean(metadata?.hasTerrain || (!body.hasSolidSurface && supportsPlacement))
+  const surfaceKindLabel = body.hasSolidSurface
+    ? 'Solid surface'
+    : body.surfaceParityTier === 'PressureLevelAtmosphere' || supportsPlacement
+      ? '1 bar atmospheric pressure reference'
+      : body.surfaceParityTier === 'SmallBodyAnchor'
+        ? 'Small/irregular body (orbital & micro-gravity anchor)'
+        : body.kind === 'Star'
+          ? 'Stellar photosphere'
+          : 'Non-surface orbital reference'
 
   return (
     <div className="shell-card">
@@ -271,8 +284,7 @@ function SeededBodyGeographyPanel({
             Surface Map · {body.environmentClass ?? body.kind}
           </h3>
           <span className="muted" style={{ fontSize: '0.8rem' }}>
-            {system.displayName} · Radius {body.radiusKm.toFixed(1)} km ·{' '}
-            {body.hasSolidSurface ? 'Solid surface' : '1 bar atmospheric pressure reference'}
+            {system.displayName} · Radius {body.radiusKm.toFixed(1)} km · {surfaceKindLabel}
           </span>
         </div>
         <div className="ms-segmented" role="group" aria-label="Surface projection">
@@ -285,13 +297,19 @@ function SeededBodyGeographyPanel({
         </div>
       </div>
 
+      {metadata?.hasTerrain && metadata.status && (
+        <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }} data-testid="geography-provenance-notice">
+          {metadata.status}
+        </p>
+      )}
+
       {metadataResult?.error && (
         <div className="shell-error" role="alert">
           {metadataResult.error} (Survey this world or switch to Developer Omniscient in Developer Tools to inspect.)
         </div>
       )}
 
-      {metadata && (
+      {metadata && metadata.hasTerrain && (
         <GeographyControls
           metadata={metadata}
           style={style}
@@ -327,9 +345,9 @@ function SeededBodyGeographyPanel({
           </MapBoundary>
         </div>
       ) : (
-        <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+        <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }} data-testid="geography-unavailable-status">
           {metadata
-            ? 'No solid surface terrain for this body.'
+            ? (metadata.status ?? 'No solid surface terrain for this body.')
             : 'Loading planetary geography metadata…'}
         </p>
       )}

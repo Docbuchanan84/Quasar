@@ -447,6 +447,7 @@ public sealed partial class UniverseSession
 
                 case "update":
                 case "updatecontrols":
+                case "controls":
                     updated = current.UpdatePlanetaryEntityControls(summary.Id, localBodyId, entityId, world,
                         orderedSpeedMps, headingDegrees, targetDepthMetres, targetAltitudeKm);
                     break;

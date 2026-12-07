@@ -1,38 +1,36 @@
 # Quasar decision record
 
-## Proposed — Economy Gameplay V1 architecture and phased plan (2026-12-06)
+## Approved — Economy Gameplay V1 architecture, Sol surface parity, and phased roadmap (2026-12-07)
 
-**Status: Proposed (pending owner review; no implementation started).** Full
-audit, contracts, 8-phase roadmap (A, B, C, D1, D2, E, F, G), benchmark
-strategy, and review gates are documented in
-[Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) for
-[issue #128](https://github.com/Docbuchanan84/Quasar/issues/128).
+**Status: Approved by owner ("Proceed according to your best recommendations"); Phase A implemented.**
+Authorized execution of [issue #128](https://github.com/Docbuchanan84/Quasar/issues/128)
+under the 8-phase roadmap documented in
+[Economy Gameplay V1 plan](ECONOMY_GAMEPLAY_V1_PLAN.md) (**A, B, C, D1, D2, E, F, G**,
+subordinate issues [#130](https://github.com/Docbuchanan84/Quasar/issues/130)–[#137](https://github.com/Docbuchanan84/Quasar/issues/137)):
 
-Key proposals awaiting owner review before Phase A implementation:
-- **Primary runtime family:** Target `SeededCampaign` (`/api/universe/*`,
-  checkpoint v2 / `state_format = 1002` with automatic backward-compatible v1
-  restore and zero SQLite schema change), leaving Legacy `SystemLab` (`/api/lab`,
-  v1–v14) intact and adding dirty-only autosave/shutdown parity for
-  `UniverseSession`.
-- **Sol surface parity (Phase A):** Preserve scientific survey packs when
-  installed and use a provenance-tagged `PlanetaryBackbone` v2 fallback when
-  packs are absent and across all applicable Sol moons, dwarf planets, and major
-  asteroids; attach an IAU-style mean-ellipsoid geodetic mapping datum to
-  slightly triaxial bodies (`Titan`, `Europa`, `Io`, `Enceladus`, etc.) while
-  keeping true triaxial axes in physical metadata and placing extreme irregular
-  micro-bodies in explicit `SmallBodyAnchor` mode.
-- **Physical-constraint V1 economy & compact starter catalog:** Recommend a
-  physical-scarcity / Sol Industrialization Authority model without abstract
-  currency/banking in V1 (with optional single-currency budget alternative), a
-  compact ~18–20 commodity catalog across Solid/Liquid/Gas/Refined/Parts, and a
-  **Sol Industrialization (Luna Bootstrap)** starter preset delivering the first
-  playable industrial loop at Phase D1.
-- **Analytical event-driven scheduler & high-volume logistics:** Replace
-  `SeededCampaign.AdvanceTo`'s `guard < 512` loop and linear entity scan with a
-  unified heap-indexed piecewise-analytical scheduler (zero per-second ticking,
-  no external ECS/database), analytic Δv/duration surface-to-orbit spaceport
-  transfers, and Phase D2 benchmarks comparing individual haulers vs. opt-in
-  `ScheduledCorridorService`.
+- **Primary runtime target:** Implement Economy Gameplay V1 on
+  `SeededCampaign` (`/api/universe/*`, evolving checkpoints to v2 /
+  `state_format = 1002` with backward-compatible v1 restore and zero SQLite
+  schema change), preserving Legacy `SystemLab` (`/api/lab`, v1–v14) intact and
+  adding dirty-only autosave/shutdown parity for `UniverseSession`.
+- **Sol surface parity (Phase A — Implemented, #130):** Preserve installed
+  scientific survey packs (`SurveyDerived`) and use a provenance-tagged
+  `PlanetaryBackbone` v2 (`6×64²`) deterministic fallback when packs are absent
+  and across all 22 applicable Sol moons, dwarf planets, and major asteroids
+  (Luna, Titan, Europa, Io, Ganymede, Callisto, Enceladus, Ceres, Pluto, etc.).
+  Attach an IAU-style mean-ellipsoid `MappingEquatorialRadiusKm` to slightly
+  triaxial bodies while retaining measured triaxial radii in physical metadata;
+  keep gas/ice giants on 1-bar atmospheric contracts and classify extreme
+  irregular small bodies explicitly as `SmallBodyAnchor`.
+- **Physical-constraint V1 economy & scheduler:** Physical scarcity of
+  materials, energy, workforce, transport, and build time governs V1 tradeoffs
+  (no abstract currency/banking in V1, retaining V2 seams); compact ~18–20
+  commodity catalog across Solid/Liquid/Gas/Refined/Parts; selectable
+  **Sol Industrialization (Luna Bootstrap)** preset targeting the First Playable
+  Luna Industrial Loop at Phase D1; unified heap-indexed piecewise-analytical
+  scheduler inside `SeededCampaign.AdvanceTo` (no external ECS or database),
+  analytic Δv/duration surface-to-orbit spaceport transfers, and Phase D2
+  benchmarks comparing individual haulers vs. opt-in `ScheduledCorridorService`.
 - **Deferred (unchanged):** Combat/weapons, live campaign migrations, and
   private Tailscale host deployment remain deferred pending separate explicit
   owner authorization.

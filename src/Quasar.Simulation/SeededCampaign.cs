@@ -281,7 +281,7 @@ public sealed class SeededCampaign
     {
         var cat = InspectSystem(summary);
         IPlanetaryEnvironmentProviderRegistry registry = summary.IsAuthored && summary.Id == GalacticSectorRegistry.AuthoredSol.Id
-            ? AuthoredPlanetaryEnvironmentRegistry.Default
+            ? new CompositeSolEnvironmentRegistry(manifest, cat, backboneCache, surveyPacks)
             : new GeneratedPlanetaryEnvironmentRegistry(manifest, cat, backboneCache);
         var geography = new PlanetaryGeography(cat.Definition.Catalogue.Bodies, packs: surveyPacks, providers: registry);
         return geography.Resolve(localBodyId);

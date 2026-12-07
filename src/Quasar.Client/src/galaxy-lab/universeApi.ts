@@ -182,6 +182,7 @@ export type ScopedBodyDefinition = {
   rotationPeriodHours?: number | null
   atmosphereCompositionSummary?: string | null
   terrestrialSummary?: BodyTerrestrialSummary | null
+  surfaceParityTier?: string | null
 }
 
 export type ScopedBelt = {

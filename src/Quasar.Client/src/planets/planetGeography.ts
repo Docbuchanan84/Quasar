@@ -14,6 +14,7 @@ export type GeographyMetadata = {
   effectiveResolutionKm: number | null
   verticalUncertaintyMetres: number | null
   maxTileLevel: number
+  status?: string | null
 }
 
 type Evidence = string

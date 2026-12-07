@@ -96,9 +96,9 @@ public sealed class SystemCatalogueBuilder
         ArgumentNullException.ThrowIfNull(summary);
         if (summary.IsAuthored && summary.Id == SystemId.Authored("sol"))
         {
-            var sol = AuthoredSystems.CreateSol();
+            var (sol, solDescriptors) = SolBodyDescriptorCatalog.BuildSeededSol(AuthoredSystems.CreateSol());
             return new(summary, StellarGenerator.AuthoredSol, sol,
-                ImmutableDictionary<string, PlanetaryGenerationDescriptor>.Empty, SolSmallBodyFields, 0);
+                solDescriptors, SolSmallBodyFields, 0);
         }
 
         var star = stellarGenerator.Generate(summary);

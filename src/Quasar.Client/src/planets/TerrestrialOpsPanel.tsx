@@ -409,7 +409,7 @@ export default function TerrestrialOpsPanel({
   }
 
   const runOrder = async (
-    operation: 'direct' | 'route' | 'controls' | 'stop' | 'hold' | 'loiter' | 'cancel',
+    operation: 'direct' | 'route' | 'update' | 'stop' | 'hold' | 'loiter' | 'cancel',
     extra?: {
       headingDegrees?: number | null
       orderedSpeedMps?: number | null
@@ -444,7 +444,7 @@ export default function TerrestrialOpsPanel({
         setOpsNotice(`Committed ${extra?.routeMode ?? routeMode} route for ${selectedEntity.label}.`)
       } else if (operation === 'direct') {
         setOpsNotice(`Direct course set for ${selectedEntity.label}.`)
-      } else if (operation === 'controls') {
+      } else if (operation === 'update') {
         setOpsNotice(`Updated speed/vertical orders for ${selectedEntity.label}.`)
       } else {
         setOpsNotice(`Issued ${operation.toUpperCase()} order to ${selectedEntity.label}.`)
@@ -856,7 +856,7 @@ export default function TerrestrialOpsPanel({
                       disabled={running || opsBusy}
                       title="Update speed or depth/altitude while keeping an active route or loiter"
                       onClick={() =>
-                        void runOrder('controls', {
+                        void runOrder('update', {
                           orderedSpeedMps: Number(directSpeed) || selectedProfile.cruiseSpeedMps,
                           targetDepthMetres: isSubSelected ? Number(directDepth) : undefined,
                           targetAltitudeKm: isAirSelected ? Number(directAltKm) : undefined,

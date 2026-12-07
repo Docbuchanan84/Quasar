@@ -1,5 +1,22 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase A: Sol Surface Parity & Unified Planetary Contracts (#130)
+
+- **Sol physical & descriptor parity (`PlanetaryModels.cs`, `PlanetaryCoordinates.cs`, `SolBodyDescriptorCatalog.cs`, `SystemCatalogueBuilder.cs`):**
+  - Added optional `MappingEquatorialRadiusKm` (`GeodeticEquatorialRadiusKm`) on `BodyReferenceShape` so slightly triaxial bodies (`moon-titan`, `moon-io`, `moon-europa`, `moon-enceladus`, `moon-rhea`, `moon-miranda`, `moon-ariel`, `asteroid-vesta`, `asteroid-pallas`) gain an IAU-style mean-ellipsoid geodetic mapping datum while preserving their exact measured triaxial radii for physical inspection and volume/density calculations.
+  - Added `SolBodyDescriptorCatalog` classifying all 40 modeled Sol bodies into explicit `SolSurfaceParityTier` values (`4` survey-pack-eligible inner planets, `22` solid moons/dwarf planets/major asteroids including Luna & Titan, `4` 1-bar giant planets, `7` `SmallBodyAnchor` irregular micro-bodies, and `3` non-surface entries) and populating 30 `PlanetaryGenerationDescriptor` entries in `SystemCatalogueBuilder.Build(AuthoredSol)` with zero ephemeris drift and zero changes to Legacy `SolarSystem.CreateCatalogue()`.
+- **Unified Sol + Generated geography registry (`PlanetaryBackbone.cs`, `SeededCampaign.cs`):**
+  - Added `CompositeSolEnvironmentRegistry` and wired `SeededCampaign.InspectBodyGeography` to preserve exact `SurveyDerived` scientific survey packs when installed while activating provenance-tagged `PlanetaryBackbone` v2 (`6×64²`) fallback terrain (paired with authored Sol atmospheres) when packs are absent, plus full `PlanetaryBackbone` v2 terrain/hydrology/geology/atmosphere on Luna, Titan (cryogenic Methane seas + 1.47 bar N₂/CH₄ atmosphere), Europa, Io, Ganymede, Callisto, Enceladus, Ceres, Pluto, and other solid Sol bodies.
+  - Upgraded `GeneratedAtmosphereProvider` to compute mole-fraction-weighted molar mass from `AtmosphereComposition` for realistic Titan/Pluto/Triton and generated-world atmospheric densities.
+- **Server, Client provenance & controls fix (`UniverseSession.cs`, `UniverseSession.Planetary.cs`, `ContextualWorkspaces.tsx`, `TerrestrialOpsPanel.tsx`, `shellApi.ts`, `planetGeography.ts`, `universeApi.ts`):**
+  - Exposed `SurfaceParityTier` on `ScopedBodyDefinitionView` and `status` on client `GeographyMetadata`.
+  - Prevented static photographic Earth/Mars textures from draping over deterministic fallback terrain so coastlines stay 1:1 aligned when offline survey packs are absent; displayed explicit provenance notices and truthful `SmallBodyAnchor` / pressure-level / non-surface status text in Celestial Body Workspace.
+  - Fixed the audited mid-course control mismatch (`TerrestrialOpsPanel.tsx` / `shellApi.ts` `'controls'` -> `'update'`, with backward-compatible `'controls'` alias in `UniverseSession.Planetary.cs`).
+- **Verification & Sol parity benchmark (`SolSurfaceParityTests.cs`, `Benchmark-PlanetaryBackbone.cs`):**
+  - Added 6 focused tests covering the 40-body Sol matrix, Luna vs. generated `AirlessRocky` geography/placement/Auto-A* routing/checkpoint parity, Titan triaxial preservation + cryogenic Methane sea `NavalShip` & `AtmosphericCraft` flight, installed `TestMarsPack` `SurveyDerived` preservation vs. honest missing-pack fallback, Jupiter 1-bar high-lift flight & `SmallBodyAnchor` rejection, and HTTP tile/placement/mid-course control aliases.
+  - Release-mode `CubedSphere res=64` (24,576 cells, `576.2 KiB` retained, `0.0` pole/seam error, acyclic drainage): `sol-luna` `25.96 ms` build / `6.92 ms` 4k samples; `sol-titan` `29.46 ms` / `10.23 ms` (`Methane`); `sol-europa` `24.19 ms` / `6.59 ms`; `sol-earth-fb` `30.37 ms` / `8.02 ms`.
+- **Next step:** Begin **Phase B (#131) — Resource geography, survey knowledge, overlays and extraction**.
+
 ## 2026-12-06 — Economy Gameplay V1 Technical Audit & Implementation Plan (Issue #128)
 
 - **Comprehensive codebase, persistence, UI, and design-record audit (`origin/main` @ `224fc1f`):**

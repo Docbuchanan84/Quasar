@@ -1525,7 +1525,8 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
     public ImmutableArray<GeographyWorldDefinition> DefaultDefinitions(IReadOnlyDictionary<string, CelestialBody> bodies)
     {
         if (catalogue.Definition.Id == SystemId.Authored("sol"))
-            return AuthoredPlanetaryEnvironmentRegistry.Default.DefaultDefinitions(bodies);
+            return new CompositeSolEnvironmentRegistry(manifest, catalogue, cache, surveyPacks: null, topology, resolution)
+                .DefaultDefinitions(bodies);
 
         var list = ImmutableArray.CreateBuilder<GeographyWorldDefinition>();
         foreach (var (localId, desc) in catalogue.Descriptors)
@@ -1539,7 +1540,8 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
     public PlanetaryEnvironmentRecipe ResolveRecipe(CelestialBody body, GeographyWorldDefinition? definition)
     {
         if (catalogue.Definition.Id == SystemId.Authored("sol"))
-            return AuthoredPlanetaryEnvironmentRegistry.Default.ResolveRecipe(body, definition);
+            return new CompositeSolEnvironmentRegistry(manifest, catalogue, cache, surveyPacks: null, topology, resolution)
+                .ResolveRecipe(body, definition);
         if (recipes.TryGetValue(body.Id, out var found))
             return found;
         return AuthoredPlanetaryEnvironmentRegistry.Default.ResolveRecipe(body, definition);
@@ -1547,12 +1549,14 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
 
     public string? ExpectedSurveyPackId(string bodyId) =>
         catalogue.Definition.Id == SystemId.Authored("sol")
-            ? AuthoredPlanetaryEnvironmentRegistry.Default.ExpectedSurveyPackId(bodyId)
+            ? new CompositeSolEnvironmentRegistry(manifest, catalogue, cache, surveyPacks: null, topology, resolution)
+                .ExpectedSurveyPackId(bodyId)
             : null;
 
     public string? InspectionDatum(string bodyId, BodyReferenceShape shape) =>
         catalogue.Definition.Id == SystemId.Authored("sol")
-            ? AuthoredPlanetaryEnvironmentRegistry.Default.InspectionDatum(bodyId, shape)
+            ? new CompositeSolEnvironmentRegistry(manifest, catalogue, cache, surveyPacks: null, topology, resolution)
+                .InspectionDatum(bodyId, shape)
             : shape.DatumId;
 
     public CelestialBody? TryGetVirtualBody(string bodyId) =>
@@ -1560,39 +1564,55 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
             ? AuthoredPlanetaryEnvironmentRegistry.Default.TryGetVirtualBody(bodyId)
             : null;
 
-    private PlanetaryEnvironmentRecipe BuildRecipe(PlanetaryGenerationDescriptor desc)
+    internal static PlanetaryEnvironmentRecipe BuildGeneratedRecipe(
+        UniverseManifest manifest,
+        PlanetaryGenerationDescriptor desc,
+        PlanetaryBackboneCache cache,
+        BackboneTopologyKind topology,
+        int resolution,
+        string? recipeIdOverride = null,
+        string? sourceOverride = null,
+        string? statusOverride = null,
+        IPlanetaryAtmosphereProvider? atmosphereOverride = null)
     {
         var isPressureLevel = desc.Family is PlanetFormationFamily.GasGiant
             or PlanetFormationFamily.IceGiant or PlanetFormationFamily.SubNeptune;
 
         if (isPressureLevel)
         {
-            return new($"generated/pressure-{desc.EnvironmentClass.ToString().ToLowerInvariant()}-v1", 1,
+            return new(recipeIdOverride ?? $"generated/pressure-{desc.EnvironmentClass.ToString().ToLowerInvariant()}-v1", 1,
                 PlanetaryEnvironmentRecipeKind.Generated, null,
                 PlanetaryHydrology.PressureLevel, PlanetaryGeology.Unavailable,
-                new GeneratedAtmosphereProvider(desc, isPressureLevel: true));
+                atmosphereOverride ?? new GeneratedAtmosphereProvider(desc, isPressureLevel: true));
         }
 
         Func<PlanetaryBackbone> getBackbone = () => cache.GetOrBuild(manifest, desc, topology, resolution);
-        var surface = new BackboneSurfaceProvider(desc, getBackbone);
+        var surface = new BackboneSurfaceProvider(desc, getBackbone, sourceOverride, statusOverride);
         var hydrology = new BackboneHydrologyProvider(desc, getBackbone);
         var geology = new BackboneGeologyProvider(desc, getBackbone);
-        var atmosphere = new GeneratedAtmosphereProvider(desc, isPressureLevel: false);
+        var atmosphere = atmosphereOverride ?? new GeneratedAtmosphereProvider(desc, isPressureLevel: false);
 
-        return new($"generated/{desc.EnvironmentClass.ToString().ToLowerInvariant()}-backbone-v2", 2,
+        return new(recipeIdOverride ?? $"generated/{desc.EnvironmentClass.ToString().ToLowerInvariant()}-backbone-v2", 2,
             PlanetaryEnvironmentRecipeKind.Generated, null,
             hydrology, geology, atmosphere, surface);
     }
 
-    private sealed class BackboneSurfaceProvider(PlanetaryGenerationDescriptor desc, Func<PlanetaryBackbone> getBackbone)
+    private PlanetaryEnvironmentRecipe BuildRecipe(PlanetaryGenerationDescriptor desc) =>
+        BuildGeneratedRecipe(manifest, desc, cache, topology, resolution);
+
+    private sealed class BackboneSurfaceProvider(
+        PlanetaryGenerationDescriptor desc,
+        Func<PlanetaryBackbone> getBackbone,
+        string? sourceOverride = null,
+        string? statusOverride = null)
         : IPlanetarySurfaceProvider
     {
         public GeographyDescription Describe(CelestialBody body, GeographyWorldDefinition? definition, string version) =>
             new(body.Id, version, HasTerrain: true,
-                $"Quasar generated {desc.EnvironmentClass} backbone ({PlanetaryBackboneBuilder.StageName} v{PlanetaryBackboneBuilder.StageVersion})",
+                sourceOverride ?? $"Quasar generated {desc.EnvironmentClass} backbone ({PlanetaryBackboneBuilder.StageName} v{PlanetaryBackboneBuilder.StageVersion})",
                 desc.Physical.Shape?.Observation?.Value.DatumId ?? "Generated datum",
                 EffectiveResolutionKm: desc.EquatorialRadiusKm * Math.PI / (PlanetaryBackboneBuilder.DefaultCubedSphereFaceSize * 2.0),
-                VerticalUncertaintyMetres: null, MaxTileLevel: 10);
+                VerticalUncertaintyMetres: null, MaxTileLevel: 10, Status: statusOverride);
 
         public GeographySurface SampleSurface(CelestialBody body, ulong seed, GeodeticPosition location, double? displaySpacingKm = null) =>
             getBackbone().SampleCanonicalSurface(location, displaySpacingKm);
@@ -1791,7 +1811,8 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
             var refP = isPressureLevel ? SystemCatalogueBuilder.OneBarPa : desc.SurfacePressurePa ?? SystemCatalogueBuilder.OneBarPa;
             var refT = Math.Max(40.0, desc.EstimatedSurfaceTemperatureK ?? desc.EquilibriumTemperatureK);
             var g = Math.Max(0.2, desc.SurfaceGravityMetresPerSecondSquared);
-            var molarMass = isPressureLevel ? 0.0023 : 0.034;
+            var comp = desc.Physical.Environment?.AtmosphereComposition?.Observation?.Value;
+            var molarMass = EstimateMolarMass(comp, isPressureLevel);
             var scaleHeightKm = GasConstant * refT / (1_000.0 * g * molarMass);
             var minH = isPressureLevel ? -scaleHeightKm * Math.Log(2.0) : -10.0;
             var maxH = Math.Clamp(scaleHeightKm * 5.0, 20.0, 300.0);
@@ -1802,7 +1823,6 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
             var pressure = refP * Math.Exp(-h / scaleHeightKm);
             var temperature = Math.Max(35.0, refT - 4.0 * Math.Clamp(h, 0, scaleHeightKm * 2.0));
             var density = pressure * molarMass / (GasConstant * temperature);
-            var comp = desc.Physical.Environment?.AtmosphereComposition?.Observation?.Value;
             var list = ImmutableArray.CreateBuilder<AtmosphericConstituent>();
             if (comp is not null)
             {
@@ -1812,6 +1832,204 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
             return new(isPressureLevel ? "1 bar" : "Generated datum", h, minH, maxH, pressure, temperature, density,
                 GeographyEvidence.Synthetic, SourceText, "Bounded isothermal/tropospheric column.", list.ToImmutable());
         }
+
+        private static double EstimateMolarMass(BodyComposition? composition, bool isPressureLevel)
+        {
+            var fallback = isPressureLevel ? 0.0023 : 0.034;
+            if (composition is null || composition.Constituents.IsDefaultOrEmpty
+                || composition.Basis == CompositionBasis.MassFraction)
+                return fallback;
+            var weighted = 0.0;
+            var totalFrac = 0.0;
+            foreach (var c in composition.Constituents)
+            {
+                var mm = c.Species switch
+                {
+                    "H2" => 0.002016,
+                    "He" => 0.004003,
+                    "CH4" => 0.016043,
+                    "H2O" => 0.018015,
+                    "N2" or "CO" => 0.028014,
+                    "O2" => 0.031998,
+                    "Ar" => 0.039948,
+                    "CO2" => 0.044010,
+                    _ => 0.0,
+                };
+                if (mm > 0 && c.Fraction > 0)
+                {
+                    weighted += mm * c.Fraction;
+                    totalFrac += c.Fraction;
+                }
+            }
+            return totalFrac >= 0.5 ? weighted / totalFrac : fallback;
+        }
+    }
+}
+
+/// <summary>
+/// Unified Sol planetary environment registry implementing Economy Gameplay V1 Phase A parity:
+/// preserves exact scientific survey packs when installed, activates provenance-tagged deterministic
+/// PlanetaryBackbone v2 fallback when packs are absent, brings Luna and all applicable Sol moons,
+/// dwarf planets, and major asteroids onto common generated-world contracts, keeps gas/ice giants
+/// on 1-bar pressure-level atmosphere models, and exposes explicit SmallBodyAnchor/NonSurface status.
+/// </summary>
+public sealed class CompositeSolEnvironmentRegistry : IPlanetaryEnvironmentProviderRegistry
+{
+    private readonly UniverseManifest manifest;
+    private readonly GeneratedSystemCatalogue catalogue;
+    private readonly PlanetaryBackboneCache cache;
+    private readonly PlanetarySurveyPacks? surveyPacks;
+    private readonly BackboneTopologyKind topology;
+    private readonly int resolution;
+    private readonly Dictionary<string, PlanetaryEnvironmentRecipe> recipes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> installedSurveyPackBodies = new(StringComparer.Ordinal);
+
+    private static readonly PlanetaryEnvironmentRecipe SmallBodyAnchorRecipe = new(
+        "sol/small-body-anchor-v1", 1, PlanetaryEnvironmentRecipeKind.Unavailable, null,
+        PlanetaryHydrology.GenericSurface, PlanetaryGeology.Unavailable, PlanetaryAtmosphere.Unavailable,
+        new NonTerrainDescriptionProvider(
+            "Small/irregular body physical reference",
+            "Small/irregular body (SmallBodyAnchor) — continuous planetographic surface mapping is inapplicable; suited for orbital or micro-gravity anchor operations."));
+
+    private static readonly PlanetaryEnvironmentRecipe PhotosphereRecipe = new(
+        "sol/photosphere-v1", 1, PlanetaryEnvironmentRecipeKind.Unavailable, null,
+        PlanetaryHydrology.PressureLevel, PlanetaryGeology.Unavailable, PlanetaryAtmosphere.Unavailable,
+        new NonTerrainDescriptionProvider(
+            "Solar photosphere reference",
+            "Stellar photosphere — planetary surface mapping is inapplicable."));
+
+    private static readonly PlanetaryEnvironmentRecipe OrbitalStationRecipe = new(
+        "sol/orbital-station-v1", 1, PlanetaryEnvironmentRecipeKind.Unavailable, null,
+        PlanetaryHydrology.PressureLevel, PlanetaryGeology.Unavailable, PlanetaryAtmosphere.Unavailable,
+        new NonTerrainDescriptionProvider(
+            "Orbital installation reference",
+            "Orbital station — managed via orbital installation contracts rather than planetary surface terrain."));
+
+    public CompositeSolEnvironmentRegistry(
+        UniverseManifest manifest,
+        GeneratedSystemCatalogue catalogue,
+        PlanetaryBackboneCache cache,
+        PlanetarySurveyPacks? surveyPacks = null,
+        BackboneTopologyKind topology = BackboneTopologyKind.CubedSphere,
+        int resolution = PlanetaryBackboneBuilder.DefaultCubedSphereFaceSize)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        ArgumentNullException.ThrowIfNull(catalogue);
+        ArgumentNullException.ThrowIfNull(cache);
+        this.manifest = manifest;
+        this.catalogue = catalogue;
+        this.cache = cache;
+        this.surveyPacks = surveyPacks;
+        this.topology = topology;
+        this.resolution = resolution;
+
+        foreach (var (localId, desc) in catalogue.Descriptors)
+        {
+            var tier = SolBodyDescriptorCatalog.ClassifyTier(localId);
+            if (tier == SolSurfaceParityTier.SurveyPackWithBackboneFallback)
+            {
+                var expectedPack = AuthoredPlanetaryEnvironmentRegistry.Default.ExpectedSurveyPackId(localId);
+                if (expectedPack is not null && surveyPacks is not null
+                    && surveyPacks.Find(new(localId, PlanetaryGeography.StableSeed(localId), PlanetaryGeography.CurrentVersion, expectedPack)) is not null)
+                {
+                    installedSurveyPackBodies.Add(localId);
+                    continue;
+                }
+
+                AuthoredPlanetaryEnvironmentRegistry.AuthoredSolRecipes.TryGetValue(localId, out var authoredSolRecipe);
+                recipes[localId] = GeneratedPlanetaryEnvironmentRegistry.BuildGeneratedRecipe(
+                    manifest,
+                    desc,
+                    cache,
+                    topology,
+                    resolution,
+                    recipeIdOverride: $"sol-fallback/{desc.EnvironmentClass.ToString().ToLowerInvariant()}-backbone-v2",
+                    sourceOverride: $"Quasar deterministic terrain fallback ({PlanetaryBackboneBuilder.StageName} v{PlanetaryBackboneBuilder.StageVersion} · survey pack '{expectedPack}' not installed)",
+                    statusOverride: $"Deterministic fallback terrain active — install survey pack '{expectedPack}' for measured real-world topography.",
+                    atmosphereOverride: authoredSolRecipe?.Atmosphere);
+            }
+            else if (tier == SolSurfaceParityTier.BackboneSolidSurface)
+            {
+                recipes[localId] = GeneratedPlanetaryEnvironmentRegistry.BuildGeneratedRecipe(
+                    manifest,
+                    desc,
+                    cache,
+                    topology,
+                    resolution,
+                    recipeIdOverride: $"sol-supplemented/{desc.EnvironmentClass.ToString().ToLowerInvariant()}-backbone-v2",
+                    sourceOverride: $"Quasar Sol supplemented {desc.EnvironmentClass} backbone ({PlanetaryBackboneBuilder.StageName} v{PlanetaryBackboneBuilder.StageVersion} · real physical baseline + deterministic terrain)",
+                    statusOverride: "Real physical baseline supplemented with deterministic terrain (no scientific DEM pack installed).");
+            }
+        }
+    }
+
+    public ImmutableArray<GeographyWorldDefinition> DefaultDefinitions(IReadOnlyDictionary<string, CelestialBody> bodies)
+    {
+        var list = ImmutableArray.CreateBuilder<GeographyWorldDefinition>();
+        foreach (var (localId, desc) in catalogue.Descriptors)
+        {
+            if (!bodies.TryGetValue(localId, out var body)
+                || body.Physical?.Shape?.Observation?.Value is not { } shape
+                || !shape.SupportsGeodeticCoordinates())
+                continue;
+
+            if (installedSurveyPackBodies.Contains(localId))
+            {
+                var packId = AuthoredPlanetaryEnvironmentRegistry.Default.ExpectedSurveyPackId(localId);
+                list.Add(new(localId, PlanetaryGeography.StableSeed(localId), PlanetaryGeography.CurrentVersion, packId));
+            }
+            else
+            {
+                var seed = manifest.RandomFor(desc.BodyId, PlanetaryBackboneBuilder.StageName, "world-def").UInt64(0);
+                list.Add(new(localId, seed, PlanetaryGeography.CurrentVersion));
+            }
+        }
+        return list.ToImmutable();
+    }
+
+    public PlanetaryEnvironmentRecipe ResolveRecipe(CelestialBody body, GeographyWorldDefinition? definition)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        if (installedSurveyPackBodies.Contains(body.Id))
+            return AuthoredPlanetaryEnvironmentRegistry.Default.ResolveRecipe(body, definition);
+        if (recipes.TryGetValue(body.Id, out var parityRecipe))
+            return parityRecipe;
+
+        var tier = SolBodyDescriptorCatalog.ClassifyTier(body.Id);
+        return tier switch
+        {
+            SolSurfaceParityTier.PressureLevelAtmosphere =>
+                AuthoredPlanetaryEnvironmentRegistry.Default.ResolveRecipe(body, definition),
+            SolSurfaceParityTier.SmallBodyAnchor => SmallBodyAnchorRecipe,
+            SolSurfaceParityTier.NonSurface when body.Kind == CelestialBodyKind.Star => PhotosphereRecipe,
+            SolSurfaceParityTier.NonSurface when body.Kind == CelestialBodyKind.Station => OrbitalStationRecipe,
+            _ => AuthoredPlanetaryEnvironmentRegistry.Default.ResolveRecipe(body, definition),
+        };
+    }
+
+    public string? ExpectedSurveyPackId(string bodyId) =>
+        installedSurveyPackBodies.Contains(bodyId)
+            ? AuthoredPlanetaryEnvironmentRegistry.Default.ExpectedSurveyPackId(bodyId)
+            : null;
+
+    public string? InspectionDatum(string bodyId, BodyReferenceShape shape) =>
+        shape.SupportsGeodeticCoordinates()
+            ? shape.DatumId ?? AuthoredPlanetaryEnvironmentRegistry.Default.InspectionDatum(bodyId, shape)
+            : shape.DatumId;
+
+    public CelestialBody? TryGetVirtualBody(string bodyId) =>
+        AuthoredPlanetaryEnvironmentRegistry.Default.TryGetVirtualBody(bodyId);
+
+    private sealed class NonTerrainDescriptionProvider(string source, string status) : IPlanetarySurfaceProvider
+    {
+        public GeographyDescription Describe(CelestialBody body, GeographyWorldDefinition? definition, string version) =>
+            new(body.Id, version, HasTerrain: false, source, body.Physical?.Shape?.Observation?.Value.DatumId,
+                null, null, 0, status);
+
+        public GeographySurface SampleSurface(CelestialBody body, ulong seed, GeodeticPosition location, double? displaySpacingKm = null) =>
+            new(null, null, GeographyEvidence.NotApplicable);
+
+        public double SlopeSpacingKm(CelestialBody body, GeographyWorldDefinition? definition) => 1.0;
     }
 }
 
