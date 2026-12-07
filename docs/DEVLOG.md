@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase B: Resource Geography, Survey Knowledge, Overlays & Extraction (#131)
+
+- **Unified V1 commodity catalog & bounded finite deposits (`PlanetaryGeology.cs`, `EconomyMaterials.cs`, `PlanetaryResourceCatalog.cs`, `PlanetaryBackbone.cs`):**
+  - Extended `PlanetaryMaterialPhase` with `Gas` and introduced `EconomyMaterials` (25 canonical commodities across Raw Solids, Raw Liquids, Raw Gases, Refined Materials, and Standardized Parts with `StorageForm` and density).
+  - Created `PlanetaryResourceCatalog` generating deterministic, bounded finite `ResourceDeposit` footprints (`DepositId`, center, radius, top/bottom depth, grade, finite `InitialReserveKg`, `RequiresSubterranean`) indexed in a per-body `10° × 10°` spatial grid with a bounded 64-body LRU cache, plus `EnvironmentalReservoir` evaluation for collisional atmospheric gas collection and surface/coastal liquid pumping.
+  - Enforced geological realism guards (crude `hydrocarbons` restricted exclusively to Earth and temperate wet terrestrial worlds; polar cold-trap `water-ice` on Luna/Mercury/Mars; cryogenic `liquid-methane` seas and N₂/CH₄ atmosphere on Titan; H₂/He at 1-bar on gas giants; zero atmospheric gas reservoirs in vacuum) and wired `BackboneGeologyProvider` to emit canonical finite occurrences.
+- **Observer-scoped survey progression, three-phase analytical extraction & Checkpoint v2 (`EconomyResourceState.cs`, `ExtractionEngine.cs`, `SeededCampaign.cs`, `SeededCampaign.Economy.cs`, `SqliteCampaignStore.Seeded.cs`):**
+  - Added sparse `ObserverResourceSurveyState` (`None` -> `OrbitalCoarse` -> `OrbitalDetailed` + per-deposit `Prospected`), timed causal survey orders (`OrbitalCoarseScan` 6h, `OrbitalDetailedScan` 24h, `SurfaceProspect` 4h), sparse `DepositDepletionRecord` (0 bytes for untouched deposits), and default `civ-sol` starting baseline (Earth `OrbitalDetailed`, Luna `OrbitalCoarse` + 2 prospected starter sites, outer Sol `None`).
+  - Implemented `ExtractionEngine` supporting `SolidExcavation`, `LiquidPumping`, and `GasCollection` with site/phase/subterranean-depth/survey validation, strict mass conservation, analytical rate integration, and exact causal stop ticks (`OutputStorageFull`, `DepositDepleted`) integrated into `SeededCampaign.AdvanceTo` with zero per-second ticking.
+  - Evolved `SeededCampaignCheckpoint` from v1 (`state_format = 1001`) to v2 (`state_format = 1002`) with automatic backward-compatible v1 -> v2 restore and zero SQLite schema changes.
+- **Anti-leak economic overlays, server endpoints & client workspace (`PlanetaryLocalGeography.cs`, `PlanetaryGeographyEndpoints.cs`, `UniverseSession.cs`, `UniverseSession.Economy.cs`, `UniverseEndpoints.cs`, `terrainTiles.ts`, `PlanetGeographyInspector.tsx`, `ResourceEconomyPanel.tsx`, `ContextualWorkspaces.tsx`, `shellApi.ts`, `universeApi.ts`):**
+  - Projected `/api/universe/system/geography/point`, `/tiles`, and `/economy/resources` through `ResourceOverlayProjection` before serialization and partitioned tile caches by `surveyRevision` + `bodyLevel` so unsurveyed deposits never leak across observers or survey states.
+  - Added `/api/universe/economy/materials`, `/economy/resources`, `/economy/survey/start`, and `/economy/extractor/configure`.
+  - Extended 2D/3D planetary maps with 4 survey-gated economic layers (`resource-abundance`, `resource-depth`, `survey-confidence`, `site-suitability`) and added the mobile/desktop `ResourceEconomyPanel` for orbital scans, point prospecting, deposit inspection, and facility extractor configuration.
+- **Verification & benchmark (`EconomyResourcesAndExtractionTests.cs`, `Benchmark-PlanetaryResources.cs`):**
+  - Added 5 end-to-end simulation & HTTP tests covering deterministic parallel deposit generation, geological realism guards, omniscient vs. civilization anti-leak & tile cache isolation across timed survey completion, three-phase extraction + subterranean depth rejection + analytical equivalence + conservation, and SQLite v1 -> v2 upgrade + v2 round-trip.
+  - Release benchmark (`Benchmark-PlanetaryResources.cs`): 10,000 spatial deposit lookups in `0.33–0.35 ms` warm (`16.36 ms` JIT warmup on Luna); 64 economic overlay tiles across Luna, Earth, Titan, and a generated wet world in `9.42–11.84 ms` median, using `7,239.5 KiB` (`~7.07 MiB`) of the `16.0 MiB` tile cache budget (`0` evictions).
+- **Next step:** Begin **Phase C (#132) — Composable facilities, recipes, physical inventories and analytical scheduler**.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase A: Sol Surface Parity & Unified Planetary Contracts (#130)
 
 - **Sol physical & descriptor parity (`PlanetaryModels.cs`, `PlanetaryCoordinates.cs`, `SolBodyDescriptorCatalog.cs`, `SystemCatalogueBuilder.cs`):**

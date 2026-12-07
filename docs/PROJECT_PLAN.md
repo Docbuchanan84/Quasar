@@ -47,10 +47,12 @@ and generated worlds (combat deferred).
   Logistics & Terminals -> **E** Population Cohorts & Settlement Support ->
   **F** Component-Up Civilian Engineering & Compact Technology Graph -> **G**
   Economy Management, Integrated Sol Scenario, Scale Benchmarks & V1 Gate).
-- **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))
-  implemented and verified** (Sol 40-body surface parity, Luna/Titan/moons on
-  `PlanetaryBackbone` v2, survey-pack preservation + honest fallback). Next:
-  **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**.
+- **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))**
+  (Sol 40-body surface parity) and **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**
+  (V1 material taxonomy, bounded finite deposits & environmental reservoirs,
+  observer-gated surveys, economic map overlays, three-phase analytical
+  extraction, and v2 checkpoints) are implemented and verified. Next:
+  **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**.
   Live campaign migrations and private host deployments remain outside scope
   until separately authorized.
 

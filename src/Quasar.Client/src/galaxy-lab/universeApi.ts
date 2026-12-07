@@ -272,6 +272,7 @@ export function buildScopedGeographyEndpoint(
   bodyId: string,
   mode: UniverseMode,
   observerId: string,
+  surveyRevision?: number,
 ): GeographyEndpoint {
   const queryParams: Record<string, string> = {
     systemId: system.systemId,
@@ -286,7 +287,7 @@ export function buildScopedGeographyEndpoint(
     baseUrl: '/api/universe/system/geography',
     queryParams,
     headers: observerHeaders(mode),
-    cacheScope: `${mode}:${observerId}:${system.systemId}:${bodyId}`,
+    cacheScope: `${mode}:${observerId}:${system.systemId}:${bodyId}:sr${surveyRevision ?? 0}`,
   }
 }
 

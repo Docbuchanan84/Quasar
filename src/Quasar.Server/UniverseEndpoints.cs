@@ -103,7 +103,7 @@ internal static class UniverseEndpoints
             Handle(() =>
             {
                 var observer = Authorize(context, session, mode, observerId);
-                var (_, _, world) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
+                var (_, _, world, _) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
                 return Results.Ok(world.Describe());
             }));
 
@@ -114,7 +114,7 @@ internal static class UniverseEndpoints
             HandleAsync(async () =>
             {
                 var observer = Authorize(context, session, mode, observerId);
-                var (instanceId, _, world) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
+                var (instanceId, _, world, overlay) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
                 var definition = world.Describe();
                 RequireVersion(version, definition);
                 var point = PlanetaryCoordinates.Normalize(new GeodeticPosition(
@@ -123,6 +123,8 @@ internal static class UniverseEndpoints
                     heightKm ?? 0.0));
                 var canonical = await work.Service.QueryPointAsync(world, point, depthKm ?? 5.0, cancellationToken);
                 var sample = canonical.Sample;
+                var projectedGeology = overlay.ProjectPointGeology(sample.Geology);
+                var reservoirs = PlanetaryResourceCatalog.EvaluateEnvironmentalReservoirs(world, point, sample);
                 return Results.Ok(new
                 {
                     systemId,
@@ -146,10 +148,13 @@ internal static class UniverseEndpoints
                     definition.EffectiveResolutionKm,
                     canonical.VerticalUncertaintyMetres,
                     sample.Water,
-                    sample.Geology,
+                    Geology = projectedGeology,
                     sample.Atmosphere,
                     sample.Biome,
                     canonical.NearbyRiverName,
+                    BodySurveyLevel = overlay.BodyLevel.ToString(),
+                    overlay.SurveyRevision,
+                    EnvironmentalReservoirs = reservoirs,
                 });
             }));
 
@@ -160,16 +165,20 @@ internal static class UniverseEndpoints
             HandleAsync(async () =>
             {
                 var observer = Authorize(context, session, mode, observerId);
-                var (_, scopeKey, world) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
+                var (_, scopeKey, world, overlay) = session.CaptureScopedGeography(observer, systemId, bodyId, SectorHint(sectorX, sectorY, sectorZ));
                 var definition = world.Describe();
                 RequireVersion(version, definition);
                 if (!definition.HasTerrain)
                     return Results.NotFound(new { error = definition.Status });
                 if (level < 0 || level > definition.MaxTileLevel || x < 0 || x >= (2 << level) || y < 0 || y >= (1 << level))
                     return Results.BadRequest(new { error = "Invalid visible tile address." });
-                var tile = await work.GetTile(world, definition, level, x, y, cancellationToken, scopeKey);
+                var tile = await work.GetTile(world, definition, level, x, y, cancellationToken, scopeKey, overlay);
                 if (version is not null && tile.HeightsMetres.Any(height => height.HasValue))
-                    context.Response.Headers.CacheControl = "private, max-age=300";
+                {
+                    context.Response.Headers.CacheControl = observer.Mode == UniverseViewMode.Omniscient
+                        ? "private, max-age=300"
+                        : "private, no-cache";
+                }
                 return Results.Ok(tile);
             }));
 
@@ -382,6 +391,42 @@ internal static class UniverseEndpoints
                 return Results.Ok(session.RemovePlanetaryEntity(request.Version, observer, request.SystemId, request.BodyId,
                     SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.EntityId));
             }));
+
+        api.MapGet("/economy/materials", () => Results.Ok(EconomyMaterials.All));
+
+        api.MapGet("/economy/resources", (string systemId, string bodyId,
+            double? latitudeDegrees, double? longitudeDegrees, double? heightKm,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetBodyResources(observer, systemId, bodyId,
+                    SectorHint(sectorX, sectorY, sectorZ), latitudeDegrees, longitudeDegrees, heightKm));
+            }));
+
+        api.MapPost("/economy/survey/start", (StartResourceSurveyRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.StartResourceSurvey(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.Kind, request.LatitudeDegrees, request.LongitudeDegrees, request.TargetDepositId),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/economy/extractor/configure", (ConfigureExtractorRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.ConfigureExtractor(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.EntityId, request.ModeKind, request.CommodityId, request.TargetDepositId,
+                    request.NominalRateKgPerHour, request.StorageCapacityKg, request.Enabled ?? true));
+            }));
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
@@ -546,6 +591,21 @@ internal static class UniverseEndpoints
     private sealed record RemovePlanetaryEntityRequest(string InstanceId, long Revision, string SystemId, string BodyId,
         string EntityId, string? Mode = null, string? ObserverId = null,
         int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record StartResourceSurveyRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string Kind, double? LatitudeDegrees = null, double? LongitudeDegrees = null, string? TargetDepositId = null,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record ConfigureExtractorRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string EntityId, string ModeKind, string CommodityId, double NominalRateKgPerHour, double StorageCapacityKg,
+        string? TargetDepositId = null, bool? Enabled = true,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);
     }

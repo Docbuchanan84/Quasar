@@ -238,6 +238,106 @@ async function postJson<T>(url: string, body: unknown, headers?: Record<string, 
   return (await response.json()) as T
 }
 
+export type EconomyCommodityView = {
+  readonly id: string
+  readonly name: string
+  readonly phase: 'Solid' | 'Liquid' | 'Gas'
+  readonly storageForm: string
+  readonly tier: string
+  readonly densityKgPerCubicMetre: number
+  readonly summary: string
+}
+
+export type ProjectedDepositView = {
+  readonly depositId: string
+  readonly name: string
+  readonly commodityId: string
+  readonly phase: 'Solid' | 'Liquid' | 'Gas'
+  readonly centreLatitudeDegrees: number
+  readonly centreLongitudeDegrees: number
+  readonly radiusKm: number
+  readonly topDepthKm: number | null
+  readonly bottomDepthKm: number | null
+  readonly gradeMassFraction: number | null
+  readonly remainingReserveKg: number | null
+  readonly initialReserveKg: number | null
+  readonly requiresSubterranean: boolean | null
+  readonly surveyTier: 'None' | 'CoarseOrbital' | 'DetailedOrbital' | 'Prospected'
+  readonly confidence: number
+  readonly evidence: string
+  readonly qualification: string
+}
+
+export type EnvironmentalReservoirView = {
+  readonly reservoirId: string
+  readonly name: string
+  readonly commodityId: string
+  readonly phase: 'Solid' | 'Liquid' | 'Gas'
+  readonly maxRateKgPerHourPerUnit: number
+  readonly localDensityKgPerCubicMetre: number | null
+  readonly partialPressurePa: number | null
+  readonly localDepthKm: number | null
+  readonly evidence: string
+  readonly source: string
+  readonly qualification: string
+}
+
+export type ResourceSurveyOrderView = {
+  readonly orderId: string
+  readonly observerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly kind: 'OrbitalCoarseScan' | 'OrbitalDetailedScan' | 'SurfaceProspect'
+  readonly latitudeDegrees: number | null
+  readonly longitudeDegrees: number | null
+  readonly targetDepositId: string | null
+  readonly startedAtTicks: string
+  readonly completesAtTicks: string
+}
+
+export type ExtractionSiteView = {
+  readonly entityId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly ownerId: string
+  readonly mode: 'SolidExcavation' | 'LiquidPumping' | 'GasCollection'
+  readonly commodityId: string
+  readonly targetDepositId: string | null
+  readonly nominalRateKgPerHour: number
+  readonly effectiveRateKgPerHour: number
+  readonly storageCapacityKg: number
+  readonly storedOutputKg: number
+  readonly remainingDepositKg: number | null
+  readonly enabled: boolean
+  readonly bottleneck: string
+  readonly statusMessage: string | null
+  readonly nextCausalTick: string | null
+}
+
+export type BodyResourcesView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly systemId: string
+  readonly bodyId: string
+  readonly mode: string
+  readonly observerId: string
+  readonly atTicks: string
+  readonly bodySurveyLevel: 'None' | 'OrbitalCoarse' | 'OrbitalDetailed'
+  readonly surveyRevision: number
+  readonly deposits: readonly ProjectedDepositView[]
+  readonly environmentalReservoirs: readonly EnvironmentalReservoirView[]
+  readonly activeSurveyOrders: readonly ResourceSurveyOrderView[]
+  readonly extractionSites: readonly ExtractionSiteView[]
+}
+
+export type EconomyMutationView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly resources: BodyResourcesView
+  readonly startedOrder?: ResourceSurveyOrderView | null
+  readonly configuredSite?: ExtractionSiteView | null
+}
+
 export const shellApi = {
   getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
   listCheckpoints: (campaignId: string, signal?: AbortSignal) =>
@@ -501,6 +601,77 @@ export const shellApi = {
   ) =>
     postJson<ScopedPlanetaryEntitiesResponse>(
       '/api/universe/system/planetary/remove',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  getEconomyMaterials: (signal?: AbortSignal) =>
+    getJson<readonly EconomyCommodityView[]>('/api/universe/economy/materials', signal),
+  getBodyResources: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    bodyId: string,
+    sectorHint?: { readonly x: number; readonly y: number; readonly z: number },
+    location?: { readonly latitudeDegrees: number; readonly longitudeDegrees: number; readonly heightKm?: number } | null,
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ systemId, bodyId, mode, observerId })
+    if (sectorHint) {
+      params.set('sectorX', String(sectorHint.x))
+      params.set('sectorY', String(sectorHint.y))
+      params.set('sectorZ', String(sectorHint.z))
+    }
+    if (location) {
+      params.set('latitudeDegrees', String(location.latitudeDegrees))
+      params.set('longitudeDegrees', String(location.longitudeDegrees))
+      if (location.heightKm != null) params.set('heightKm', String(location.heightKm))
+    }
+    return getJson<BodyResourcesView>(`/api/universe/economy/resources?${params.toString()}`, signal, observerHeaders(mode))
+  },
+  startResourceSurvey: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly kind: 'OrbitalCoarseScan' | 'OrbitalDetailedScan' | 'SurfaceProspect'
+      readonly latitudeDegrees?: number
+      readonly longitudeDegrees?: number
+      readonly targetDepositId?: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<EconomyMutationView>(
+      '/api/universe/economy/survey/start',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  configureExtractor: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId: string
+      readonly modeKind: 'SolidExcavation' | 'LiquidPumping' | 'GasCollection'
+      readonly commodityId: string
+      readonly targetDepositId?: string | null
+      readonly nominalRateKgPerHour: number
+      readonly storageCapacityKg: number
+      readonly enabled?: boolean
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<EconomyMutationView>(
+      '/api/universe/economy/extractor/configure',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),

@@ -944,8 +944,8 @@ public sealed partial class UniverseSession
             flightPathVersions);
     }
 
-    /// <summary>Visibility-checked planetary world resolution with authority-aware cache scope. Never activates contexts.</summary>
-    public (string InstanceId, string AuthorityScopeKey, PlanetaryGeography.PlanetaryWorld World) CaptureScopedGeography(
+    /// <summary>Visibility-checked planetary world resolution with authority- and survey-aware cache scope. Never activates contexts.</summary>
+    public (string InstanceId, string AuthorityScopeKey, PlanetaryGeography.PlanetaryWorld World, ResourceOverlayProjection ResourceOverlay) CaptureScopedGeography(
         UniverseObserver observer, string systemIdText, string localBodyId, SectorAddress? sectorHint = null)
     {
         if (string.IsNullOrWhiteSpace(localBodyId))
@@ -961,7 +961,16 @@ public sealed partial class UniverseSession
         }
 
         var world = current.InspectBodyGeography(summary, localBodyId, surveyPacks);
-        return (currentInstance, observer.AuthorityCacheScope(currentInstance, level), world);
+        var overlay = current.BuildResourceOverlayProjection(
+            observer.ObserverId,
+            observer.Mode == UniverseViewMode.Omniscient,
+            summary,
+            localBodyId,
+            surveyPacks);
+        var scopeKey = observer.Mode == UniverseViewMode.Omniscient
+            ? $"{observer.AuthorityCacheScope(currentInstance, level)}:omni"
+            : $"{observer.AuthorityCacheScope(currentInstance, level)}:sr{overlay.SurveyRevision}:bl{(int)overlay.BodyLevel}";
+        return (currentInstance, scopeKey, world, overlay);
     }
 
     public UniverseSessionStatus ActivateSystem(SessionVersion expected, string systemIdText,

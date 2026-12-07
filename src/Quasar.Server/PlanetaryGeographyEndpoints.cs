@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Quasar.Simulation;
 
 namespace Quasar.Server;
@@ -5,7 +6,11 @@ namespace Quasar.Server;
 internal sealed record GeographyTile(int Level, int X, int Y, int Side, double?[] HeightsMetres, double?[] BedMetres,
     double?[] LiquidSurfacesMetres, string?[] HydrologyClasses, string?[] GeologyUnits, string?[] ResourceMaterials,
     double[][][]? RiverLines, string? WorldVersion = null, string? Source = null, string? VerticalDatum = null,
-    double? TileSpacingKm = null, string?[]? BiomeIds = null, int[]? RiverOrders = null, double[]? RiverWidthsKm = null);
+    double? TileSpacingKm = null, string?[]? BiomeIds = null, int[]? RiverOrders = null, double[]? RiverWidthsKm = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] short[]? ResourceAbundance = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? ResourceDepthMetres = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] short[]? SurveyConfidence = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] short[]? SiteSuitability = null);
 
 internal sealed class PlanetaryGeographyWork : IDisposable
 {
@@ -17,12 +22,15 @@ internal sealed class PlanetaryGeographyWork : IDisposable
         service.RunBoundedAsync(run, cancellationToken);
 
     internal async Task<GeographyTile> GetTile(PlanetaryGeography.PlanetaryWorld world, GeographyDescription description,
-        int level, int x, int y, CancellationToken cancellationToken, string? scopeKey = null)
+        int level, int x, int y, CancellationToken cancellationToken, string? scopeKey = null,
+        ResourceOverlayProjection? resourceOverlay = null)
     {
-        var tile = await service.GetTileAsync(world, level, x, y, scopeKey, cancellationToken);
+        var tile = await service.GetTileAsync(world, level, x, y, scopeKey, cancellationToken, resourceOverlay);
         return new(tile.Level, tile.X, tile.Y, tile.Side, tile.HeightsMetres, tile.BedMetres,
             tile.LiquidSurfacesMetres, tile.HydrologyClasses, tile.GeologyUnits, tile.ResourceMaterials,
-            tile.RiverLines, tile.WorldVersion, tile.Source, tile.VerticalDatum, tile.TileSpacingKm, tile.BiomeIds, tile.RiverOrders, tile.RiverWidthsKm);
+            tile.RiverLines, tile.WorldVersion, tile.Source, tile.VerticalDatum, tile.TileSpacingKm, tile.BiomeIds,
+            tile.RiverOrders, tile.RiverWidthsKm, tile.ResourceAbundance, tile.ResourceDepthMetres,
+            tile.SurveyConfidence, tile.SiteSuitability);
     }
 
     public void Dispose() => service.Dispose();

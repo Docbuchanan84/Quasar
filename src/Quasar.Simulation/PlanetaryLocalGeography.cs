@@ -74,7 +74,11 @@ public sealed record CanonicalGeographyTile(
     long EstimatedBytes,
     string?[]? BiomeIds = null,
     int[]? RiverOrders = null,
-    double[]? RiverWidthsKm = null)
+    double[]? RiverWidthsKm = null,
+    short[]? ResourceAbundance = null,
+    double?[]? ResourceDepthMetres = null,
+    short[]? SurveyConfidence = null,
+    short[]? SiteSuitability = null)
 {
     /// <summary>Canonical geodetic coordinate for a vertex on the equirectangular display tile grid.</summary>
     public static GeodeticPosition PointAtVertex(int level, int x, int y, int side, int row, int column)
@@ -190,7 +194,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
 
     /// <summary>Synchronously builds a canonical view tile without mutating cache state.</summary>
     public CanonicalGeographyTile SampleTile(PlanetaryGeography.PlanetaryWorld world, int level, int x, int y,
-        int? sideOverride = null)
+        int? sideOverride = null, ResourceOverlayProjection? resourceOverlay = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         var description = world.Describe();
@@ -210,6 +214,10 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         var geology = new string?[length];
         var resources = new string?[length];
         var biomes = new string?[length];
+        var resourceAbundance = resourceOverlay is not null ? new short[length] : null;
+        var resourceDepthMetres = resourceOverlay is not null ? new double?[length] : null;
+        var surveyConfidence = resourceOverlay is not null ? new short[length] : null;
+        var siteSuitability = resourceOverlay is not null ? new short[length] : null;
 
         for (var row = 0; row < side; row++)
         {
@@ -228,8 +236,23 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
                 liquid[index] = Metres(water.LiquidSurfaceHeightKm + datumOffset);
                 hydro[index] = HydroName(water.Coverage);
                 geology[index] = unit?.Name;
-                resources[index] = unit is null ? null : world.SampleTileResource(point, surface, water);
                 biomes[index] = biome.BiomeId;
+
+                if (resourceOverlay is null)
+                {
+                    resources[index] = unit is null ? null : world.SampleTileResource(point, surface, water);
+                }
+                else
+                {
+                    EvaluateOverlayVertex(
+                        point, water, unit, atmo, resourceOverlay,
+                        out var matId, out var abund, out var depthM, out var conf, out var suit);
+                    resources[index] = matId;
+                    resourceAbundance![index] = abund;
+                    resourceDepthMetres![index] = depthM;
+                    surveyConfidence![index] = conf;
+                    siteSuitability![index] = suit;
+                }
             }
         }
 
@@ -237,7 +260,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         var west = x * tileDegrees - 180.0;
         var north = 90.0 - y * tileDegrees;
         var (rivers, riverOrders, riverWidthsKm) = world.MappedRiverFeatures(west, north - tileDegrees, west + tileDegrees, north);
-        var estimatedBytes = EstimateTileBytes(length, rivers, riverOrders, riverWidthsKm);
+        var estimatedBytes = EstimateTileBytes(length, rivers, riverOrders, riverWidthsKm, hasEconomicOverlays: resourceOverlay is not null);
         return new(
             level, x, y, side,
             relief, bed, liquid, hydro, geology, resources, rivers,
@@ -248,17 +271,107 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             estimatedBytes,
             biomes,
             riverOrders,
-            riverWidthsKm);
+            riverWidthsKm,
+            resourceAbundance,
+            resourceDepthMetres,
+            surveyConfidence,
+            siteSuitability);
 
         static double? Metres(double? heightKm) => heightKm is { } value ? Math.Round(value * 1000.0, 1) : null;
     }
+
+    private static void EvaluateOverlayVertex(
+        GeodeticPosition point,
+        PlanetaryWaterSample water,
+        PlanetaryGeologicUnit? unit,
+        PlanetaryAtmosphereSample atmo,
+        ResourceOverlayProjection overlay,
+        out string? materialId,
+        out short abundance,
+        out double? depthMetres,
+        out short confidence,
+        out short suitability)
+    {
+        materialId = null;
+        abundance = 0;
+        depthMetres = null;
+        confidence = 0;
+        suitability = 0;
+
+        var latDeg = double.RadiansToDegrees(point.LatitudeRadians);
+        var lonDeg = double.RadiansToDegrees(point.LongitudeRadians);
+        var isOpenLiquid = water.Coverage is PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid or PlanetaryWaterCoverage.River;
+        var bodyConfidence = overlay.IsOmniscient
+            ? 1.0
+            : overlay.BodyLevel switch
+            {
+                BodyResourceSurveyLevel.OrbitalDetailed => 0.75,
+                BodyResourceSurveyLevel.OrbitalCoarse => 0.45,
+                _ => 0.0,
+            };
+
+        if (overlay.DepositIndex is not null && overlay.DepositIndex.PrimaryAt(latDeg, lonDeg) is { } dep)
+        {
+            var (tier, depConf) = overlay.VisibilityFor(dep);
+            if (tier != DepositSurveyTier.None)
+            {
+                var remainingRatio = dep.InitialReserveKg > 0
+                    ? Math.Clamp(overlay.RemainingReserveKg(dep) / dep.InitialReserveKg, 0.0, 1.0)
+                    : 0.0;
+                materialId = dep.CommodityId;
+                var effectiveGrade = tier == DepositSurveyTier.CoarseOrbital
+                    ? Math.Round(dep.GradeMassFraction * 20.0) / 20.0
+                    : dep.GradeMassFraction;
+                abundance = ToByteScore(Math.Clamp(effectiveGrade * 1.45, 0.08, 1.0) * Math.Max(0.15, remainingRatio));
+                depthMetres = tier >= DepositSurveyTier.DetailedOrbital ? Math.Round(dep.TopDepthKm * 1_000.0, 1) : null;
+                confidence = ToByteScore(depConf);
+
+                // Site suitability rewards rich, shallow, dry/ice-accessible deposits and penalizes deep or ocean-covered sites.
+                var depthFactor = dep.RequiresSubterranean ? 0.58 : 1.0;
+                var terrainFactor = isOpenLiquid ? (dep.Phase == PlanetaryMaterialPhase.Liquid ? 0.85 : 0.35) : 1.0;
+                suitability = ToByteScore(Math.Clamp((0.35 + effectiveGrade * 0.85) * depthFactor * terrainFactor * Math.Max(0.2, remainingRatio), 0.05, 1.0));
+                return;
+            }
+        }
+
+        // No visible finite deposit at this vertex; check surveyed surface liquid or grounded ice reservoirs.
+        confidence = ToByteScore(bodyConfidence);
+        if (bodyConfidence > 0.0)
+        {
+            if (isOpenLiquid && EconomyMaterials.FromPlanetaryLiquid(water.Liquid) is { } liqId)
+            {
+                materialId = liqId;
+                abundance = ToByteScore(0.72);
+                depthMetres = 0.0;
+                suitability = ToByteScore(0.78);
+                return;
+            }
+            if (water.Coverage == PlanetaryWaterCoverage.GroundedIce)
+            {
+                materialId = EconomyMaterials.WaterIce;
+                abundance = ToByteScore(0.55);
+                depthMetres = 0.0;
+                suitability = ToByteScore(0.68);
+                return;
+            }
+            if (unit is not null && !isOpenLiquid)
+            {
+                // Baseline suitability for dry buildable ground (regolith / atmospheric intake if collisional).
+                var hasAtmo = atmo.DensityKgPerCubicMetre is > 1e-4;
+                suitability = ToByteScore(hasAtmo ? 0.40 : 0.28);
+            }
+        }
+    }
+
+    private static short ToByteScore(double normalized) =>
+        (short)Math.Clamp((int)Math.Round(normalized * 255.0), 0, 255);
 
     /// <summary>
     /// Retrieves or builds a view tile with byte-budgeted LRU caching, single-flight coalescing
     /// across concurrent misses, and bounded worker/queue admission.
     /// </summary>
     public Task<CanonicalGeographyTile> GetTileAsync(PlanetaryGeography.PlanetaryWorld world, int level, int x, int y,
-        string? scopeKey = null, CancellationToken cancellationToken = default)
+        string? scopeKey = null, CancellationToken cancellationToken = default, ResourceOverlayProjection? resourceOverlay = null)
     {
         ArgumentNullException.ThrowIfNull(world);
         var description = world.Describe();
@@ -275,7 +388,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         var entry = inFlight.GetOrAdd(key, _ =>
         {
             created = true;
-            return new Lazy<Task<CanonicalGeographyTile>>(() => BuildAndStoreAsync(key, world, level, x, y),
+            return new Lazy<Task<CanonicalGeographyTile>>(() => BuildAndStoreAsync(key, world, level, x, y, resourceOverlay),
                 LazyThreadSafetyMode.ExecutionAndPublication);
         });
         if (!created)
@@ -324,12 +437,12 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
     };
 
     private async Task<CanonicalGeographyTile> BuildAndStoreAsync(string key, PlanetaryGeography.PlanetaryWorld world,
-        int level, int x, int y)
+        int level, int x, int y, ResourceOverlayProjection? resourceOverlay)
     {
         try
         {
             Interlocked.Increment(ref cacheMisses);
-            var tile = await RunBoundedAsync(() => SampleTile(world, level, x, y), CancellationToken.None).ConfigureAwait(false);
+            var tile = await RunBoundedAsync(() => SampleTile(world, level, x, y, resourceOverlay: resourceOverlay), CancellationToken.None).ConfigureAwait(false);
             StoreCached(key, tile);
             return tile;
         }
@@ -389,10 +502,13 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             ? FormattableString.Invariant($"{worldVersion}/{level}/{x}/{y}")
             : FormattableString.Invariant($"{scopeKey}|{worldVersion}/{level}/{x}/{y}");
 
-    private static long EstimateTileBytes(int length, double[][][]? rivers, int[]? riverOrders = null, double[]? riverWidthsKm = null)
+    private static long EstimateTileBytes(int length, double[][][]? rivers, int[]? riverOrders = null,
+        double[]? riverWidthsKm = null, bool hasEconomicOverlays = false)
     {
-        // 3 double?[] arrays (16 B/elem) + 3 string?[] ref arrays (8 B/elem) + object/string overhead
-        long bytes = length * (3L * 16 + 3L * 8) + 2_048;
+        // 3 double?[] arrays (16 B/elem) + 4 string?[] ref arrays (8 B/elem) + object/string overhead
+        long bytes = length * (3L * 16 + 4L * 8) + 2_048;
+        if (hasEconomicOverlays)
+            bytes += length * (3L * sizeof(short) + 16L) + 128;
         if (rivers is not null)
         {
             foreach (var line in rivers)
