@@ -1,4 +1,15 @@
-export type TerrainLayer = 'imagery' | 'biomes' | 'elevation' | 'relief' | 'water' | 'geology' | 'resources'
+export type TerrainLayer =
+  | 'imagery'
+  | 'biomes'
+  | 'elevation'
+  | 'relief'
+  | 'water'
+  | 'geology'
+  | 'resources'
+  | 'resource-abundance'
+  | 'resource-depth'
+  | 'survey-confidence'
+  | 'site-suitability'
 
 export type TileAddress = { level: number; x: number; y: number }
 
@@ -14,6 +25,10 @@ export type TerrainTile = TileAddress & {
   geologyUnits?: (string | null)[] | null
   resourceMaterials?: (string | null)[] | null
   biomeIds?: (string | null)[] | null
+  resourceAbundance?: number[] | null
+  resourceDepthMetres?: (number | null)[] | null
+  surveyConfidence?: number[] | null
+  siteSuitability?: number[] | null
   worldVersion?: string | null
   source?: string | null
   verticalDatum?: string | null
@@ -605,7 +620,10 @@ export function makeTerrainRasterCanvas(
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = targetSize
   const context = canvas.getContext('2d')!
-  const { side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres, resourceMaterials, biomeIds } = tile
+  const {
+    side, heightsMetres, bedMetres, geologyUnits, hydrologyClasses, liquidSurfacesMetres,
+    resourceMaterials, biomeIds, resourceAbundance, resourceDepthMetres, surveyConfidence, siteSuitability,
+  } = tile
   const cells = side - 1
   const bounds = tileBounds(tile)
   const renderProceduralImagery = layer === 'imagery' && !imageryTheme?.hasStaticPhoto
@@ -744,6 +762,39 @@ export function makeTerrainRasterCanvas(
           alpha = 240
         } else if (layer === 'geology' && geologyUnits?.[i]) rgb = categoryColor(geologyUnits[i], geologyPalette)
         else if (layer === 'resources' && resourceMaterials?.[i]) rgb = categoryColor(resourceMaterials[i], resourcePalette)
+        else if (layer === 'resource-abundance') {
+          const score = resourceAbundance?.[i] ?? 0
+          if (score > 0) {
+            const t = score / 255
+            rgb = [clampByte(55 + 200 * t), clampByte(90 + 135 * Math.sin(t * Math.PI * 0.85)), clampByte(45 + 35 * (1 - t))]
+            alpha = 215
+          }
+        } else if (layer === 'resource-depth') {
+          const depthM = resourceDepthMetres?.[i]
+          if (depthM != null) {
+            const t = Math.min(1, Math.max(0, depthM / 1200))
+            // Shallow/surface = bright cyan-green, deep subterranean = warm magenta-purple
+            rgb = [clampByte(48 + 185 * t), clampByte(215 - 145 * t), clampByte(195 + 35 * t)]
+            alpha = 215
+          }
+        } else if (layer === 'survey-confidence') {
+          const score = surveyConfidence?.[i] ?? 0
+          if (score > 0) {
+            const t = score / 255
+            rgb = [clampByte(45 + 45 * (1 - t)), clampByte(115 + 125 * t), clampByte(185 + 55 * t)]
+            alpha = 205
+          } else {
+            rgb = [34, 44, 56]
+            alpha = 140
+          }
+        } else if (layer === 'site-suitability') {
+          const score = siteSuitability?.[i] ?? 0
+          if (score > 0) {
+            const t = score / 255
+            rgb = [clampByte(195 * (1 - t) + 55 * t), clampByte(80 + 165 * t), clampByte(55 + 65 * t)]
+            alpha = 210
+          }
+        }
         if (!rgb) continue
         const destination = (row * cells + column) * 4
         data[destination] = rgb[0]

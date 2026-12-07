@@ -1716,38 +1716,32 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
                     strata.Add(new(unit.MaterialId, topEnd, maximumDepthKm, unit.MaterialId == "basalt" ? 2_900 : 2_750, GeographyEvidence.Synthetic));
             }
             var occurrences = ImmutableArray.CreateBuilder<PlanetaryOccurrence>();
-            var resourceId = TileResource(bodyId, seed, location, surface, water, equatorialRadiusKm);
-            if (resourceId is not null)
+            var normalized = PlanetaryCoordinates.Normalize(location);
+            var latDeg = double.RadiansToDegrees(normalized.LatitudeRadians);
+            var lonDeg = double.RadiansToDegrees(normalized.LongitudeRadians);
+            var depositIndex = PlanetaryResourceCatalog.ForBody(
+                bodyId, seed, desc, equatorialRadiusKm ?? desc.EquatorialRadiusKm);
+            foreach (var dep in depositIndex.QueryAt(latDeg, lonDeg, maximumDepthKm))
             {
-                var dir = PlanetaryBackbone.DirectionFromGeodetic(location);
-                var richness = 0.5 + 0.5 * BackboneNoise.ValueNoise(dir * 7.4, seed ^ 0xa0761d6478bd642fUL);
-                var coreBoost = Math.Clamp(desc.CoreMassFraction / 0.32, 0.5, 1.8);
-                var (name, topDepth, bottomDepth, grade) = resourceId switch
-                {
-                    "titanium-ilmenite" => ("Ilmenite volcanic seam", 0.08, Math.Min(2.4, maximumDepthKm), Math.Clamp(0.06 + 0.12 * richness * coreBoost, 0.03, 0.35)),
-                    "sulfide-ore" => ("Hydrothermal sulfide vein", 0.15, Math.Min(3.2, maximumDepthKm), Math.Clamp(0.05 + 0.14 * richness * coreBoost, 0.02, 0.38)),
-                    "rare-earth-elements" => ("Refractory highland enrichment", 0.04, Math.Min(1.8, maximumDepthKm), Math.Clamp(0.015 + 0.045 * richness, 0.008, 0.12)),
-                    "hydrocarbons" => ("Sedimentary hydrocarbon reservoir", 0.25, Math.Min(3.8, maximumDepthKm), Math.Clamp(0.12 + 0.28 * richness, 0.06, 0.65)),
-                    "water-ice" => ("Subsurface volatile ice lens", 0.0, Math.Min(Math.Max(0.4, water.IceThicknessKm ?? 0.8), maximumDepthKm), Math.Clamp(0.55 + 0.35 * richness, 0.35, 0.96)),
-                    _ => ("Banded iron-oxide province", 0.05, Math.Min(2.8, maximumDepthKm), Math.Clamp(0.18 + 0.32 * richness * coreBoost, 0.10, 0.68)),
-                };
-                if (topDepth < maximumDepthKm)
-                {
-                    occurrences.Add(new(
-                        $"{bodyId}-{resourceId}",
-                        name,
-                        resourceId,
-                        topDepth,
-                        Math.Max(topDepth + 0.05, bottomDepth),
-                        Math.Round(grade, 3),
-                        null,
-                        Math.Round(double.RadiansToDegrees(location.LatitudeRadians), 2),
-                        Math.Round(double.RadiansToDegrees(location.LongitudeRadians), 2),
-                        null,
-                        GeographyEvidence.Synthetic,
-                        SourceText,
-                        "Province-coupled synthetic geological occurrence."));
-                }
+                if (dep.TopDepthKm < maximumDepthKm)
+                    occurrences.Add(dep.ToOccurrence());
+            }
+            if (occurrences.Count == 0 && water.Liquid is PlanetaryLiquid.Methane or PlanetaryLiquid.Ethane)
+            {
+                occurrences.Add(new(
+                    $"{bodyId}-surface-liquid-methane",
+                    "Cryogenic liquid methane basin",
+                    EconomyMaterials.LiquidMethane,
+                    0.0,
+                    Math.Min(Math.Max(0.05, water.LiquidDepthKm ?? 0.25), maximumDepthKm),
+                    0.85,
+                    null,
+                    Math.Round(latDeg, 2),
+                    Math.Round(lonDeg, 2),
+                    null,
+                    GeographyEvidence.Synthetic,
+                    SourceText,
+                    "Dispersed cryogenic surface liquid reservoir bounded by local pump intake."));
             }
             return new(unit, maximumDepthKm, depthRef, strata.ToImmutable(), occurrences.ToImmutable());
         }
@@ -1755,30 +1749,18 @@ public sealed class GeneratedPlanetaryEnvironmentRegistry : IPlanetaryEnvironmen
         public string? TileResource(string bodyId, ulong seed, GeodeticPosition location,
             GeographySurface surface, PlanetaryWaterSample water, double? equatorialRadiusKm = null)
         {
-            if (water.Coverage == PlanetaryWaterCoverage.GroundedIce)
-                return "water-ice";
+            var normalized = PlanetaryCoordinates.Normalize(location);
+            var latDeg = double.RadiansToDegrees(normalized.LatitudeRadians);
+            var lonDeg = double.RadiansToDegrees(normalized.LongitudeRadians);
+            var depositIndex = PlanetaryResourceCatalog.ForBody(
+                bodyId, seed, desc, equatorialRadiusKm ?? desc.EquatorialRadiusKm);
+            if (depositIndex.PrimaryAt(latDeg, lonDeg) is { } primary)
+                return primary.CommodityId;
             if (water.Liquid is PlanetaryLiquid.Methane or PlanetaryLiquid.Ethane)
-                return "hydrocarbons";
-
-            var backbone = getBackbone();
-            var dir = PlanetaryBackbone.DirectionFromGeodetic(PlanetaryCoordinates.Normalize(location));
-            var province = water.Coverage is PlanetaryWaterCoverage.Ocean or PlanetaryWaterCoverage.InlandLiquid
-                or PlanetaryWaterCoverage.River or PlanetaryWaterCoverage.FloatingIce
-                ? (byte)1
-                : PlanetaryBackboneBuilder.EvaluateProvinceId(dir, backbone.Seed);
-            var deposit = BackboneNoise.GradNoise(dir.X * 6.5, dir.Y * 6.5, dir.Z * 6.5, seed ^ 0x6c62272e07bb0142UL);
-            return province switch
-            {
-                2 => deposit > 0.22
-                    ? (desc.CoreMassFraction >= 0.32 ? "titanium-ilmenite" : "sulfide-ore")
-                    : deposit > -0.15 ? "iron-oxide-ore" : null,
-                1 => deposit > 0.32 && (desc.EnvironmentClass == PlanetaryEnvironmentClass.WetTerrestrial || desc.VolatileFraction >= 0.08)
-                    ? "hydrocarbons"
-                    : deposit > 0.05 ? "iron-oxide-ore" : null,
-                _ => deposit > 0.42
-                    ? "rare-earth-elements"
-                    : deposit < -0.45 && desc.CoreMassFraction >= 0.28 ? "sulfide-ore" : null,
-            };
+                return EconomyMaterials.LiquidMethane;
+            if (water.Coverage == PlanetaryWaterCoverage.GroundedIce)
+                return EconomyMaterials.WaterIce;
+            return null;
         }
     }
 

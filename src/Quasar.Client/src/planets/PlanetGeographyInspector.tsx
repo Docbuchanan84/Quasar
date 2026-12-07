@@ -11,8 +11,19 @@ const layers: { id: TerrainLayer; label: string }[] = [
   { id: 'relief', label: 'Shaded relief' },
   { id: 'water', label: 'Water and ice' },
   { id: 'geology', label: 'Geology' },
-  { id: 'resources', label: 'Resources' },
+  { id: 'resources', label: 'Resources (type)' },
+  { id: 'resource-abundance', label: 'Resource abundance' },
+  { id: 'resource-depth', label: 'Resource depth' },
+  { id: 'survey-confidence', label: 'Survey confidence' },
+  { id: 'site-suitability', label: 'Site suitability' },
 ]
+
+const economicLayerLegends: Partial<Record<TerrainLayer, string>> = {
+  'resource-abundance': 'Low → high surveyed deposit grade & remaining reserve',
+  'resource-depth': 'Cyan: surface accessible (≤80 m) · Magenta: subterranean depth',
+  'survey-confidence': 'Dark: unsurveyed · Mid blue: orbital · Bright cyan: prospected',
+  'site-suitability': 'Amber → green: combined deposit quality & surface access',
+}
 
 const intervals = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
 
@@ -60,6 +71,7 @@ export function GeographyControls({ metadata, style, onStyle, manualInterval, on
         </>
       )}
       {(style.layer !== 'imagery' || style.contours) && metadata.verticalDatum && <small>{metadata.verticalDatum}</small>}
+      {economicLayerLegends[style.layer] && <small>{economicLayerLegends[style.layer]}</small>}
       {error && <small role="status">{error} <button type="button" onClick={retry}>Try again</button></small>}
     </div>
   )

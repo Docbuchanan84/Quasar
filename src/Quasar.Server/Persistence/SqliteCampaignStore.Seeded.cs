@@ -185,11 +185,13 @@ public sealed partial class SqliteCampaignStore
             || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(payload), Convert.FromHexString(info.Sha256)))
             throw new InvalidDataException("Invalid checkpoint payload size, type, or SHA-256.");
 
-        var restored = SeededCampaign.Restore(payload, supportedPins);
-        var checkpoint = restored.ExportCheckpoint();
-        var expectedStorageFormat = SeededCampaignCheckpoint.StorageFormatVersionBase + checkpoint.FormatVersion;
-        if (expectedStorageFormat != info.StateFormatVersion || checkpoint.AtTicks != info.SimulationTicks)
+        var parsedCheckpoint = SeededCampaign.ParseCheckpoint(payload);
+        var expectedStorageFormat = SeededCampaignCheckpoint.StorageFormatVersionBase + parsedCheckpoint.FormatVersion;
+        if (expectedStorageFormat != info.StateFormatVersion || parsedCheckpoint.AtTicks != info.SimulationTicks)
             throw new InvalidDataException("Seeded checkpoint metadata disagrees with the payload.");
+
+        var restored = SeededCampaign.RestoreCheckpoint(parsedCheckpoint, supportedPins);
+        var checkpoint = restored.ExportCheckpoint();
         return new(info, checkpoint, restored);
     }
 

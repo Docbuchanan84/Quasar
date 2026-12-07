@@ -126,14 +126,18 @@ public sealed record SeededCampaignCheckpoint(
     ImmutableArray<CampaignEvent> Events,
     ImmutableArray<CivilizationKnowledgeState> Knowledge,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<ScopedPlanetaryEntityRecord> PlanetaryEntities = default)
+    ImmutableArray<ScopedPlanetaryEntityRecord> PlanetaryEntities = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    EconomyStateDelta? Economy = null)
 {
-    public const int CurrentFormatVersion = 1;
+    public const int MinimumSupportedFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
     public const int StorageFormatVersionBase = 1000;
     public static int CurrentStorageFormatVersion => StorageFormatVersionBase + CurrentFormatVersion;
 
     public static bool IsSeededStorageFormatVersion(int storageVersion) =>
-        storageVersion >= StorageFormatVersionBase + 1 && storageVersion <= StorageFormatVersionBase + CurrentFormatVersion;
+        storageVersion >= StorageFormatVersionBase + MinimumSupportedFormatVersion
+        && storageVersion <= StorageFormatVersionBase + CurrentFormatVersion;
 }
 
 /// <summary>
@@ -141,7 +145,7 @@ public sealed record SeededCampaignCheckpoint(
 /// dynamic context activation/deactivation on the shared MultiSystemCampaign clock,
 /// sparse civilization knowledge, and bounded manifest-based persistence without dormant catalogues.
 /// </summary>
-public sealed class SeededCampaign
+public sealed partial class SeededCampaign
 {
     public const int DefaultMaxCachedCatalogues = 64;
 
@@ -224,8 +228,14 @@ public sealed class SeededCampaign
             var solCiv = CivilizationKnowledgeState.CreateDefault();
             knowledgeMap[solCiv.ObserverId] = solCiv;
         }
-        return new(manifest, sectors, builder, backbones, sim, new(StringComparer.Ordinal), knowledgeMap,
+        var created = new SeededCampaign(manifest, sectors, builder, backbones, sim, new(StringComparer.Ordinal), knowledgeMap,
             new(StringComparer.Ordinal), maxCachedCatalogues);
+        if (includeDefaultSolKnowledge)
+        {
+            lock (created.gate)
+                created.InitializeDefaultSolEconomyLocked();
+        }
+        return created;
     }
 
     /// <summary>
@@ -359,20 +369,24 @@ public sealed class SeededCampaign
         if (deadline < simulation.AtTicks)
             throw new ArgumentOutOfRangeException(nameof(deadline), "Campaign clock cannot move backward.");
 
-        // Fast path: zero moving terrestrial entities -> zero overhead on spacecraft/galaxy advances.
-        if (!HasMovingPlanetaryEntities())
+        // Fast path: zero moving terrestrial entities and zero active economy deadlines -> zero overhead.
+        if (!HasMovingPlanetaryEntities() && !HasActiveEconomyDeadlines())
             return simulation.AdvanceTo(deadline);
 
         var allEvents = ImmutableArray.CreateBuilder<CampaignEvent>();
         var totalProbes = 0;
         var totalCommits = 0;
         var worldCache = new Dictionary<string, PlanetaryGeography.PlanetaryWorld>(StringComparer.Ordinal);
+        var depositCache = new Dictionary<string, PlanetaryBodyDepositIndex>(StringComparer.Ordinal);
         var guard = 0;
 
         while (simulation.AtTicks < deadline && guard++ < 512)
         {
             var nextTerrestrial = EarliestPlanetaryEventTick(deadline);
-            var stepTarget = nextTerrestrial is { } nt ? Math.Min(deadline, nt) : deadline;
+            var nextEconomy = EarliestEconomyEventTick(deadline, depositCache, surveyPacks);
+            var stepTarget = deadline;
+            if (nextTerrestrial is { } nt) stepTarget = Math.Min(stepTarget, nt);
+            if (nextEconomy is { } ne) stepTarget = Math.Min(stepTarget, ne);
 
             var sub = simulation.AdvanceTo(stepTarget);
             totalProbes += sub.ContextProbes;
@@ -380,6 +394,7 @@ public sealed class SeededCampaign
             allEvents.AddRange(sub.Events);
 
             var terrestrialInterrupted = AdvancePlanetaryEntitiesTo(sub.AtTicks, surveyPacks, worldCache, allEvents);
+            AdvanceEconomyToTick(sub.AtTicks, surveyPacks, depositCache, allEvents);
 
             if (sub.Interrupted || terrestrialInterrupted)
                 return new(sub.AtTicks, true, allEvents.ToImmutable(), totalProbes, totalCommits);
@@ -994,6 +1009,7 @@ public sealed class SeededCampaign
                 || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
                 return false;
             planetaryEntities.Remove(entityId);
+            RemoveExtractionSiteLocked(entityId);
             if (planetaryEntitiesByBody.TryGetValue(bodyKey, out var bodyMap))
             {
                 bodyMap.Remove(entityId);
@@ -1202,7 +1218,8 @@ public sealed class SeededCampaign
                 deltas.ToImmutable(),
                 simulation.AllEvents(),
                 [.. knowledge.Values.OrderBy(k => k.ObserverId, StringComparer.Ordinal)],
-                entities);
+                entities,
+                ExportEconomyLocked());
         }
     }
 
@@ -1214,22 +1231,22 @@ public sealed class SeededCampaign
     /// sparse active contexts, and event history before returning a new SeededCampaign instance.
     /// Materializes ONLY active contexts (0 dormant catalogues built).
     /// </summary>
-    public static SeededCampaign Restore(ReadOnlySpan<byte> bytes, UniverseGeneratorPins? supportedPins = null,
-        int maxCachedCatalogues = DefaultMaxCachedCatalogues)
+    public static SeededCampaignCheckpoint ParseCheckpoint(ReadOnlySpan<byte> bytes)
     {
-        SeededCampaignCheckpoint checkpoint;
         try
         {
-            checkpoint = JsonSerializer.Deserialize<SeededCampaignCheckpoint>(bytes, SimulationStateJson.Options)
+            return JsonSerializer.Deserialize<SeededCampaignCheckpoint>(bytes, SimulationStateJson.Options)
                 ?? throw new InvalidDataException("Missing seeded campaign checkpoint.");
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or FormatException or ArithmeticException)
         {
             throw new InvalidDataException("Malformed seeded campaign checkpoint JSON.", exception);
         }
-
-        return RestoreCheckpoint(checkpoint, supportedPins, maxCachedCatalogues);
     }
+
+    public static SeededCampaign Restore(ReadOnlySpan<byte> bytes, UniverseGeneratorPins? supportedPins = null,
+        int maxCachedCatalogues = DefaultMaxCachedCatalogues) =>
+        RestoreCheckpoint(ParseCheckpoint(bytes), supportedPins, maxCachedCatalogues);
 
     public static SeededCampaign RestoreCheckpoint(SeededCampaignCheckpoint checkpoint,
         UniverseGeneratorPins? supportedPins = null, int maxCachedCatalogues = DefaultMaxCachedCatalogues)
@@ -1237,9 +1254,10 @@ public sealed class SeededCampaign
         ArgumentNullException.ThrowIfNull(checkpoint);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCachedCatalogues, 1);
 
-        if (checkpoint.FormatVersion != SeededCampaignCheckpoint.CurrentFormatVersion)
+        if (checkpoint.FormatVersion < SeededCampaignCheckpoint.MinimumSupportedFormatVersion
+            || checkpoint.FormatVersion > SeededCampaignCheckpoint.CurrentFormatVersion)
             throw new InvalidDataException(
-                $"Unsupported seeded campaign checkpoint format version {checkpoint.FormatVersion} (supported: {SeededCampaignCheckpoint.CurrentFormatVersion}).");
+                $"Unsupported seeded campaign checkpoint format version {checkpoint.FormatVersion} (supported: {SeededCampaignCheckpoint.MinimumSupportedFormatVersion}..{SeededCampaignCheckpoint.CurrentFormatVersion}).");
         if (checkpoint.Manifest is null || checkpoint.AtTicks < 0 || checkpoint.LastEventSequence < 0
             || checkpoint.ActiveContexts.IsDefault || checkpoint.Events.IsDefault || checkpoint.Knowledge.IsDefault
             || !Enum.IsDefined(checkpoint.Interruption))
@@ -1320,6 +1338,8 @@ public sealed class SeededCampaign
         var campaign = new SeededCampaign(checkpoint.Manifest, sectors, builder, backbones, sim, sectorMap, knowledgeMap,
             restoredEntities, maxCachedCatalogues);
         campaign.cataloguesMaterialized = materialized;
+        lock (campaign.gate)
+            campaign.RestoreEconomyLocked(checkpoint.Economy, seedSolDefaultsIfEmpty: checkpoint.FormatVersion == 1);
         return campaign;
     }
 

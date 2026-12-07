@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Quasar.Simulation;
 
 [JsonConverter(typeof(JsonStringEnumConverter<PlanetaryMaterialPhase>))]
-public enum PlanetaryMaterialPhase { Solid, Liquid }
+public enum PlanetaryMaterialPhase { Solid, Liquid, Gas }
 
 public sealed record PlanetaryMaterial(string Id, string Name, PlanetaryMaterialPhase Phase, double DensityKgPerCubicMetre);
 

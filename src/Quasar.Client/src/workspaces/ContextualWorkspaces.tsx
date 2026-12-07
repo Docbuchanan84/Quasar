@@ -17,6 +17,7 @@ import {
   type PlanetaryWaypoint,
 } from '../planets/planetary.ts'
 import TerrestrialOpsPanel from '../planets/TerrestrialOpsPanel.tsx'
+import ResourceEconomyPanel from '../planets/ResourceEconomyPanel.tsx'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
 import earthTexture from '../planets/textures/earth.webp'
 import marsTexture from '../planets/textures/mars.webp'
@@ -34,6 +35,8 @@ import {
 } from '../map-multiscale/types.ts'
 import {
   shellApi,
+  type BodyResourcesView,
+  type EconomyCommodityView,
   type ScopedPlanetaryEntityView,
   type ScopedSystemDefinitionWithFrame,
 } from '../shell/shellApi.ts'
@@ -136,6 +139,8 @@ function SeededBodyGeographyPanel({
   const [routeMode, setRouteMode] = useState<PlanetaryRouteMode>('Auto')
   const [draftWaypoints, setDraftWaypoints] = useState<PlanetaryWaypoint[]>([])
   const [draftPreview, setDraftPreview] = useState<PlanetaryRoutePlan | null>(null)
+  const [bodyResources, setBodyResources] = useState<BodyResourcesView | null>(null)
+  const [economyMaterials, setEconomyMaterials] = useState<readonly EconomyCommodityView[]>([])
 
   const endpoint = useMemo(
     () =>
@@ -149,8 +154,9 @@ function SeededBodyGeographyPanel({
         body.localId,
         mode,
         observerId,
+        bodyResources?.surveyRevision,
       ),
-    [system, body.localId, mode, observerId],
+    [system, body.localId, mode, observerId, bodyResources?.surveyRevision],
   )
 
   const metadataResult = useGeographyMetadata(body.localId, instanceId, true, endpoint)
@@ -211,6 +217,50 @@ function SeededBodyGeographyPanel({
       })
     return () => controller.abort()
   }, [mode, observerId, system.systemId, system.sectorHint, body.localId, instanceId, revision, atTicks])
+
+  // Fetch economy commodity catalog once per workspace mount.
+  useEffect(() => {
+    const controller = new AbortController()
+    void shellApi
+      .getEconomyMaterials(controller.signal)
+      .then((list) => {
+        if (!controller.signal.aborted) setEconomyMaterials(list)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  // Fetch observer-gated body resources, surveys, and analytically projected extraction sites.
+  useEffect(() => {
+    const controller = new AbortController()
+    void shellApi
+      .getBodyResources(
+        mode,
+        observerId,
+        system.systemId,
+        body.localId,
+        system.sectorHint,
+        inspectLocation,
+        controller.signal,
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) setBodyResources(res)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setBodyResources(null)
+      })
+    return () => controller.abort()
+  }, [
+    mode,
+    observerId,
+    system.systemId,
+    system.sectorHint,
+    body.localId,
+    instanceId,
+    revision,
+    atTicks,
+    inspectLocation,
+  ])
 
   const datum: MapDatum = useMemo(
     () => ({
@@ -380,6 +430,30 @@ function SeededBodyGeographyPanel({
           onDraftPreviewChange={setDraftPreview}
           onEntitiesUpdated={(nextEntities, nextRev) => {
             setPlacedEntities(nextEntities)
+            onRevisionBump?.(nextRev)
+          }}
+        />
+      )}
+
+      {canRenderMap && (
+        <ResourceEconomyPanel
+          systemId={system.systemId}
+          sectorHint={system.sectorHint}
+          bodyId={body.localId}
+          bodyName={body.name}
+          instanceId={instanceId}
+          revision={revision}
+          running={running}
+          mode={mode}
+          observerId={observerId}
+          resources={bodyResources}
+          materials={economyMaterials}
+          entities={placedEntities}
+          selectedEntityId={selectedEntityId}
+          inspectLocation={inspectLocation}
+          onSelectLocation={(coord) => setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })}
+          onResourcesUpdated={(nextRes, nextRev) => {
+            setBodyResources(nextRes)
             onRevisionBump?.(nextRev)
           }}
         />
