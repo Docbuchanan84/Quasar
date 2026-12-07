@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Quasar.Simulation.Tests;
 
+[Collection("EconomyV1")]
 public sealed class EconomyFacilitiesAndSchedulerTests
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
