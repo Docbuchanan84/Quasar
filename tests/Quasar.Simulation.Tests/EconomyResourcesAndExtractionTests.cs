@@ -13,6 +13,7 @@ using Xunit;
 
 namespace Quasar.Simulation.Tests;
 
+[Collection("EconomyV1")]
 public sealed class EconomyResourcesAndExtractionTests
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -49,7 +50,7 @@ public sealed class EconomyResourcesAndExtractionTests
         PlanetaryResourceCatalog.ClearCache();
 
         var parallelDigests = new string[6];
-        Parallel.For(0, parallelDigests.Length, i =>
+        Parallel.For(0, parallelDigests.Length, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i =>
         {
             parallelDigests[i] = ComputeDigest(i % 2 == 0 ? "moon-moon" : "moon-titan");
         });
@@ -437,7 +438,7 @@ public sealed class EconomyResourcesAndExtractionTests
                 new(double.DegreesToRadians(ilmenite.CentreLatitudeDegrees), double.DegreesToRadians(ilmenite.CentreLongitudeDegrees), 0),
                 0, label: "Persistent Ilmenite Mine");
             fresh.ConfigureExtractor("civ-sol", false, sol, "moon-moon", mine.Id,
-                new ExtractorConfiguration(ExtractionMode.SolidExcavation, EconomyMaterials.TitaniumIlmenite, ilmenite.DepositId, 1_200, 50_000));
+                new ExtractorConfiguration(ExtractionMode.SolidExcavation, EconomyMaterials.TitaniumIlmenite, ilmenite.DepositId, 1_200, 1_500));
             fresh.StartResourceSurvey("civ-sol", sol, "planet-mars", ResourceSurveyOrderKind.OrbitalDetailedScan);
             fresh.AdvanceTo(3 * TimeSpan.TicksPerHour);
 

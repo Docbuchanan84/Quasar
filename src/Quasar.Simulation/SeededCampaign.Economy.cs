@@ -50,12 +50,15 @@ public sealed partial class SeededCampaign
         activeSurveyOrders.Clear();
         depositDepletions.Clear();
         extractionSites.Clear();
+        economicFacilities.Clear();
         nextSurveyOrderSeq = 1;
+        nextFacilityItemSeq = 1;
 
         if (delta is null || delta.IsEmpty)
         {
             if (seedSolDefaultsIfEmpty && knowledge.ContainsKey("civ-sol"))
                 InitializeDefaultSolEconomyLocked();
+            RebuildAllBoundariesLocked();
             return;
         }
 
@@ -122,6 +125,9 @@ public sealed partial class SeededCampaign
                 extractionSites[site.EntityId] = site;
             }
         }
+
+        RestoreFacilitiesLocked(delta.Facilities);
+        RebuildAllBoundariesLocked();
     }
 
     private EconomyStateDelta? ExportEconomyLocked()
@@ -144,8 +150,9 @@ public sealed partial class SeededCampaign
             .ThenBy(s => s.BodyId, StringComparer.Ordinal)
             .ThenBy(s => s.EntityId, StringComparer.Ordinal)
             .ToImmutableArray();
+        var facilities = ExportFacilitiesLocked();
 
-        var delta = new EconomyStateDelta(surveys, orders, depletions, sites);
+        var delta = new EconomyStateDelta(surveys, orders, depletions, sites, facilities);
         return delta.IsEmpty ? null : delta;
     }
 
@@ -156,7 +163,11 @@ public sealed partial class SeededCampaign
         return found;
     }
 
-    private void RemoveExtractionSiteLocked(string entityId) => extractionSites.Remove(entityId);
+    private void RemoveExtractionSiteLocked(string entityId)
+    {
+        if (extractionSites.Remove(entityId))
+            ScheduleBoundaryLocked(ScheduledBoundaryDomain.ExtractionSite, entityId, null);
+    }
 
     /// <summary>Resolves the deterministic finite deposit index for a body (returns empty for pressure-level giants).</summary>
     public PlanetaryBodyDepositIndex GetBodyDepositIndex(SystemSummary summary, string localBodyId,
@@ -346,6 +357,7 @@ public sealed partial class SeededCampaign
                 now,
                 checked(now + duration));
             activeSurveyOrders[orderId] = order;
+            ScheduleBoundaryLocked(ScheduledBoundaryDomain.SurveyOrder, orderId, order.CompletesAtTicks);
             return order;
         }
     }
@@ -419,6 +431,8 @@ public sealed partial class SeededCampaign
                 bottleneck,
                 statusMsg);
             extractionSites[entityId] = record;
+            var remNow = TryGetRemainingDepositLocked(record, depositIndex);
+            ScheduleBoundaryLocked(ScheduledBoundaryDomain.ExtractionSite, entityId, ExtractionEngine.NextCausalTick(record, remNow));
             return record;
         }
     }
@@ -461,12 +475,15 @@ public sealed partial class SeededCampaign
                 nextStatus = $"Resumed extracting {flushed.Config.CommodityId} at {flushed.EffectiveRateKgPerHour:N1} kg/hr.";
             }
 
-            extractionSites[entityId] = flushed with
+            var updatedSite = flushed with
             {
                 StoredOutputKg = Math.Round(remainingStored, 4),
                 Bottleneck = nextBottleneck,
                 StatusMessage = nextStatus,
             };
+            extractionSites[entityId] = updatedSite;
+            var remAfter = TryGetRemainingDepositLocked(updatedSite, depositIndex);
+            ScheduleBoundaryLocked(ScheduledBoundaryDomain.ExtractionSite, entityId, ExtractionEngine.NextCausalTick(updatedSite, remAfter));
             return withdrawn;
         }
     }
@@ -535,75 +552,19 @@ public sealed partial class SeededCampaign
         }
     }
 
-    private bool HasActiveEconomyDeadlines()
-    {
-        lock (gate)
-        {
-            if (activeSurveyOrders.Count > 0)
-                return true;
-            foreach (var site in extractionSites.Values)
-            {
-                if (site.Config.Enabled && site.Bottleneck == ExtractionBottleneck.None && site.EffectiveRateKgPerHour > 0)
-                    return true;
-            }
-            return false;
-        }
-    }
-
-    private long? EarliestEconomyEventTick(long deadline, Dictionary<string, PlanetaryBodyDepositIndex> depositCache,
-        PlanetarySurveyPacks? surveyPacks)
-    {
-        long? earliest = null;
-        List<ExtractionSiteRecord> runningSites;
-        Dictionary<string, double> depletionsSnapshot;
-        lock (gate)
-        {
-            foreach (var order in activeSurveyOrders.Values)
-            {
-                if (order.CompletesAtTicks <= deadline)
-                    earliest = earliest is { } cur ? Math.Min(cur, order.CompletesAtTicks) : order.CompletesAtTicks;
-            }
-            runningSites = extractionSites.Values
-                .Where(s => s.Config.Enabled && s.Bottleneck == ExtractionBottleneck.None && s.EffectiveRateKgPerHour > 0)
-                .ToList();
-            if (runningSites.Count == 0)
-                return earliest;
-            depletionsSnapshot = new Dictionary<string, double>(depositDepletions, StringComparer.Ordinal);
-        }
-
-        foreach (var site in runningSites)
-        {
-            double? rem = null;
-            if (site.Config.TargetDepositId is { } depId)
-            {
-                var idx = GetOrCacheDepositIndex(site.SystemId, site.BodyId, depositCache, surveyPacks);
-                if (idx.TryGetById(depId, out var dep))
-                {
-                    var key = $"{site.SystemId}/{site.BodyId}/{depId}";
-                    var used = depletionsSnapshot.TryGetValue(key, out var d) ? d : 0.0;
-                    rem = Math.Max(0.0, dep.InitialReserveKg - used);
-                }
-            }
-            var next = ExtractionEngine.NextCausalTick(site, rem);
-            if (next is { } tick && tick <= deadline)
-                earliest = earliest is { } cur ? Math.Min(cur, tick) : tick;
-        }
-        return earliest;
-    }
-
-    private void AdvanceEconomyToTick(
+    private void CompleteDueSurveyOrders(
+        HashSet<string> orderIds,
         long targetTicks,
         PlanetarySurveyPacks? surveyPacks,
         Dictionary<string, PlanetaryBodyDepositIndex> depositCache,
-        ImmutableArray<CampaignEvent>.Builder emitted)
+        List<TerrestrialEventSpec> pendingEvents)
     {
-        var pendingEvents = new List<TerrestrialEventSpec>();
-
-        // 1. Complete due resource survey orders deterministically.
         List<ResourceSurveyOrder> dueOrders;
         lock (gate)
         {
-            dueOrders = activeSurveyOrders.Values
+            dueOrders = orderIds
+                .Where(id => activeSurveyOrders.ContainsKey(id))
+                .Select(id => activeSurveyOrders[id])
                 .Where(o => o.CompletesAtTicks <= targetTicks)
                 .OrderBy(o => o.CompletesAtTicks)
                 .ThenBy(o => o.SystemId, StringComparer.Ordinal)
@@ -619,6 +580,7 @@ public sealed partial class SeededCampaign
             {
                 if (!activeSurveyOrders.Remove(order.OrderId))
                     continue;
+                ScheduleBoundaryLocked(ScheduledBoundaryDomain.SurveyOrder, order.OrderId, null);
                 var survey = GetOrCreateSurveyLocked(order.ObserverId);
                 var bodyKey = $"{order.SystemId}/{order.BodyId}";
                 var currentLevel = survey.BodyLevels.TryGetValue(bodyKey, out var lvl) ? lvl : BodyResourceSurveyLevel.None;
@@ -669,12 +631,21 @@ public sealed partial class SeededCampaign
                 }
             }
         }
+    }
 
-        // 2. Advance active extraction sites analytically in canonical deterministic order.
+    private void AdvanceDueExtractionSites(
+        HashSet<string> siteIds,
+        long targetTicks,
+        PlanetarySurveyPacks? surveyPacks,
+        Dictionary<string, PlanetaryBodyDepositIndex> depositCache,
+        List<TerrestrialEventSpec> pendingEvents)
+    {
         List<ExtractionSiteRecord> sites;
         lock (gate)
         {
-            sites = extractionSites.Values
+            sites = siteIds
+                .Where(id => extractionSites.ContainsKey(id))
+                .Select(id => extractionSites[id])
                 .Where(s => s.LastUpdatedTicks < targetTicks
                     && s.Config.Enabled
                     && s.Bottleneck == ExtractionBottleneck.None
@@ -696,29 +667,37 @@ public sealed partial class SeededCampaign
                     continue;
                 var rem = TryGetRemainingDepositLocked(current, depositIndex);
                 var (updated, deltaKg, ev) = ExtractionEngine.AdvanceToTick(current, rem, targetTicks);
-                extractionSites[site.EntityId] = updated;
                 if (deltaKg > 0 && updated.Config.TargetDepositId is { } depId)
                     AddDepositDepletionLocked(updated.SystemId, updated.BodyId, depId, deltaKg);
+
+                // If a co-located EconomicFacility is bound to this entity, move extracted buffer into its LocationInventory cleanly.
+                if (updated.StoredOutputKg > 1e-6 && economicFacilities.ContainsKey(updated.EntityId))
+                {
+                    var fac = FlushFacilityLocked(updated.EntityId);
+                    var (nextInv, moved) = fac.Inventory.Deposit(updated.Config.CommodityId, updated.StoredOutputKg, allowPartial: true);
+                    if (moved > 1e-6)
+                    {
+                        var nextFac = EconomicSimulationEngine.PullConstructionMaterials(fac with { Inventory = nextInv });
+                        economicFacilities[updated.EntityId] = nextFac;
+                        ScheduleFacilityLocked(nextFac);
+
+                        var leftover = Math.Max(0.0, updated.StoredOutputKg - moved);
+                        var nextBottleneck = updated.Bottleneck == ExtractionBottleneck.OutputStorageFull
+                            && updated.Config.Enabled && (updated.Config.StorageCapacityKg - leftover) > 1e-4
+                            ? ExtractionBottleneck.None
+                            : updated.Bottleneck;
+                        updated = updated with { StoredOutputKg = Math.Round(leftover, 4), Bottleneck = nextBottleneck };
+                        if (nextBottleneck == ExtractionBottleneck.None)
+                            ev = null;
+                    }
+                }
+
+                extractionSites[site.EntityId] = updated;
+                var remAfter = TryGetRemainingDepositLocked(updated, depositIndex);
+                ScheduleBoundaryLocked(ScheduledBoundaryDomain.ExtractionSite, site.EntityId, ExtractionEngine.NextCausalTick(updated, remAfter));
                 if (ev is { } emittedSpec)
                     pendingEvents.Add(emittedSpec);
             }
-        }
-
-        pendingEvents.Sort((a, b) =>
-        {
-            var cmp = a.AtTicks.CompareTo(b.AtTicks);
-            if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(a.SystemId, b.SystemId);
-            if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(a.EntityId, b.EntityId);
-            if (cmp != 0) return cmp;
-            return string.CompareOrdinal(a.Kind, b.Kind);
-        });
-
-        foreach (var spec in pendingEvents)
-        {
-            var ev = simulation.AppendExternalEvent(spec.SystemId, spec.EntityId, spec.AtTicks, spec.Kind);
-            emitted.Add(ev);
         }
     }
 

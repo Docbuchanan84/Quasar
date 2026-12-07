@@ -427,6 +427,73 @@ internal static class UniverseEndpoints
                     request.EntityId, request.ModeKind, request.CommodityId, request.TargetDepositId,
                     request.NominalRateKgPerHour, request.StorageCapacityKg, request.Enabled ?? true));
             }));
+
+        api.MapGet("/economy/catalog", (UniverseSession session) => Results.Ok(session.GetEconomyCatalog()));
+
+        api.MapGet("/economy/facilities", (string systemId, string bodyId,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetBodyFacilities(observer, systemId, bodyId,
+                    SectorHint(sectorX, sectorY, sectorZ)));
+            }));
+
+        api.MapPost("/economy/facilities/initialize", (InitializeFacilityRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.InitializeFacility(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.EntityId, request.Name, request.StarterModuleBlueprints,
+                        request.SeedWorkforceCapacity, request.StartOperational ?? true),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/economy/facilities/module/queue", (QueueFacilityModuleRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.QueueFacilityModule(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.FacilityId, request.BlueprintId, request.Scale ?? 1.0));
+            }));
+
+        api.MapPost("/economy/facilities/order/set", (SetFacilityOrderRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.SetFacilityOrder(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.FacilityId, request.RecipeId, request.Priority ?? 5, request.OrderMode ?? "Continuous",
+                    request.TargetBatches, request.Enabled ?? true, request.ExistingOrderId));
+            }));
+
+        api.MapPost("/economy/facilities/order/remove", (RemoveFacilityOrderRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.RemoveFacilityOrder(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.FacilityId, request.OrderId));
+            }));
+
+        api.MapPost("/economy/facilities/inventory/transfer", (TransferFacilityStockRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.TransferFacilityStock(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                    request.FromFacilityId, request.ToFacilityId, request.CommodityId, request.MassKg,
+                    request.AllowPartial ?? false));
+            }));
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
@@ -605,6 +672,43 @@ internal static class UniverseEndpoints
     private sealed record ConfigureExtractorRequest(string InstanceId, long Revision, string SystemId, string BodyId,
         string EntityId, string ModeKind, string CommodityId, double NominalRateKgPerHour, double StorageCapacityKg,
         string? TargetDepositId = null, bool? Enabled = true,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record InitializeFacilityRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string? EntityId = null, string? Name = null, IReadOnlyList<string>? StarterModuleBlueprints = null,
+        double? SeedWorkforceCapacity = null, bool? StartOperational = true,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record QueueFacilityModuleRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string FacilityId, string BlueprintId, double? Scale = 1.0,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SetFacilityOrderRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string FacilityId, string RecipeId, int? Priority = 5, string? OrderMode = "Continuous",
+        double? TargetBatches = null, bool? Enabled = true, string? ExistingOrderId = null,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RemoveFacilityOrderRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string FacilityId, string OrderId,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record TransferFacilityStockRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string FromFacilityId, string ToFacilityId, string CommodityId, double MassKg, bool? AllowPartial = false,
         string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);

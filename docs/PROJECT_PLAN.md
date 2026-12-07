@@ -48,11 +48,13 @@ and generated worlds (combat deferred).
   **F** Component-Up Civilian Engineering & Compact Technology Graph -> **G**
   Economy Management, Integrated Sol Scenario, Scale Benchmarks & V1 Gate).
 - **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))**
-  (Sol 40-body surface parity) and **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**
-  (V1 material taxonomy, bounded finite deposits & environmental reservoirs,
-  observer-gated surveys, economic map overlays, three-phase analytical
-  extraction, and v2 checkpoints) are implemented and verified. Next:
-  **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**.
+  (Sol 40-body surface parity), **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**
+  (resource geography, surveys, overlays, three-phase extraction, v2 checkpoints),
+  and **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**
+  (atomic `InventoryLedger`, composable surface/subterranean/orbital facilities,
+  15 mass-conserving recipes, material-limited construction, and the unified
+  min-heap analytical scheduler) are implemented and verified. Next:
+  **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133)) — First Playable Luna Industrial Loop Gate**.
   Live campaign migrations and private host deployments remain outside scope
   until separately authorized.
 

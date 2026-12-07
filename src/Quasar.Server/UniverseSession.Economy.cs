@@ -56,6 +56,50 @@ public sealed record EconomyMutationView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResourceSurveyOrderView? StartedOrder = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ExtractionSiteView? ConfiguredSite = null);
 
+public sealed record EconomyCatalogView(
+    ImmutableArray<EconomyCommodity> Materials,
+    ImmutableArray<FacilityModuleBlueprint> ModuleBlueprints,
+    ImmutableArray<ProductionRecipe> Recipes);
+
+public sealed record FacilityView(
+    string FacilityId,
+    string SystemId,
+    string BodyId,
+    string OwnerId,
+    string Name,
+    string EnvironmentKind,
+    string OperationalState,
+    double SeedWorkforceCapacity,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long LastMaterializedTicks,
+    double PowerGeneratedKw,
+    double PowerDemandedKw,
+    double LaborAvailable,
+    double LaborUsed,
+    double OverallThroughputFactor,
+    string PrimaryBottleneck,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long? NextCausalTick,
+    ImmutableArray<InstalledFacilityModule> Modules,
+    ImmutableArray<ProductionOrder> Orders,
+    ImmutableArray<EvaluatedOrderState> EvaluatedOrders,
+    ImmutableArray<ConstructionProject> ConstructionQueue,
+    EvaluatedConstructionState? ActiveConstruction,
+    ImmutableArray<StoragePoolUsage> StoragePools,
+    ImmutableArray<CommodityStock> Stocks);
+
+public sealed record BodyFacilitiesView(
+    string InstanceId,
+    long Revision,
+    string SystemId,
+    string BodyId,
+    [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] long AtTicks,
+    ImmutableArray<FacilityView> Facilities);
+
+public sealed record FacilityMutationView(
+    string InstanceId,
+    long Revision,
+    BodyFacilitiesView BodyFacilities,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FacilityView? Facility = null);
+
 public sealed partial class UniverseSession
 {
     public BodyResourcesView GetBodyResources(
@@ -229,6 +273,232 @@ public sealed partial class UniverseSession
         var resources = GetBodyResources(observer, systemIdText, localBodyId, sectorHint);
         var configuredView = resources.ExtractionSites.FirstOrDefault(s => string.Equals(s.EntityId, configured.EntityId, StringComparison.Ordinal));
         return new(currentInstance, nextRev, resources, ConfiguredSite: configuredView);
+    }
+
+    public EconomyCatalogView GetEconomyCatalog() =>
+        new(EconomyMaterials.All, ProductionCatalog.ModuleBlueprints, ProductionCatalog.Recipes);
+
+    public BodyFacilitiesView GetBodyFacilities(
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint = null)
+    {
+        if (string.IsNullOrWhiteSpace(localBodyId))
+            throw new ArgumentException("Body ID is required.", nameof(localBodyId));
+
+        var (current, currentInstance, summary, level, knowledge) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        var scopedBody = new ScopedBodyId(summary.Id, localBodyId);
+        if (observer.Mode == UniverseViewMode.Civilization
+            && level < SystemKnowledgeLevel.Surveyed
+            && !knowledge.IsBodySurveyed(scopedBody))
+        {
+            throw new KeyNotFoundException("Facility state is not visible to this observer.");
+        }
+
+        long currentRev;
+        long atTicks;
+        lock (gate)
+        {
+            currentRev = revision;
+            atTicks = current.AtTicks;
+        }
+
+        var isOmniscient = observer.Mode == UniverseViewMode.Omniscient;
+        var facilities = current.GetBodyFacilities(summary.Id, localBodyId)
+            .Where(f => isOmniscient || string.Equals(f.ProjectedFacility.OwnerId, observer.ObserverId, StringComparison.Ordinal))
+            .Select(ToFacilityView)
+            .ToImmutableArray();
+
+        return new(currentInstance, currentRev, summary.Id.Value, localBodyId, atTicks, facilities);
+    }
+
+    public FacilityMutationView InitializeFacility(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string? entityId,
+        string? name,
+        IReadOnlyList<string>? starterModuleBlueprints,
+        double? seedWorkforceCapacity,
+        bool startOperational)
+    {
+        var (current, currentInstance, summary, level, knowledge) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        if (observer.Mode == UniverseViewMode.Civilization
+            && level < SystemKnowledgeLevel.Surveyed
+            && !knowledge.IsBodySurveyed(new(summary.Id, localBodyId)))
+        {
+            throw new KeyNotFoundException("Body is not visible to this observer.");
+        }
+
+        var owner = observer.Mode == UniverseViewMode.Omniscient ? "civ-sol" : observer.ObserverId;
+        EconomicFacility created;
+        long nextRev;
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before initializing a facility.");
+            created = current.InitializeEconomicFacility(
+                owner, summary, localBodyId, entityId, name, starterModuleBlueprints,
+                initialStock: null, seedWorkforceCapacity: seedWorkforceCapacity ?? 24.0,
+                startOperational: startOperational);
+            AdvanceRevisionLocked();
+            dirty = true;
+            nextRev = revision;
+        }
+
+        var bodyFacilities = GetBodyFacilities(observer, systemIdText, localBodyId, sectorHint);
+        var view = bodyFacilities.Facilities.FirstOrDefault(f => string.Equals(f.FacilityId, created.FacilityId, StringComparison.Ordinal));
+        return new(currentInstance, nextRev, bodyFacilities, view);
+    }
+
+    public FacilityMutationView QueueFacilityModule(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string facilityId,
+        string blueprintId,
+        double scale)
+    {
+        var (current, currentInstance, _, _, _) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        long nextRev;
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before queuing facility construction.");
+            current.QueueFacilityModuleConstruction(facilityId, blueprintId, scale);
+            AdvanceRevisionLocked();
+            dirty = true;
+            nextRev = revision;
+        }
+        var bodyFacilities = GetBodyFacilities(observer, systemIdText, localBodyId, sectorHint);
+        var view = bodyFacilities.Facilities.FirstOrDefault(f => string.Equals(f.FacilityId, facilityId, StringComparison.Ordinal));
+        return new(currentInstance, nextRev, bodyFacilities, view);
+    }
+
+    public FacilityMutationView SetFacilityOrder(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string facilityId,
+        string recipeId,
+        int priority,
+        string modeText,
+        double? targetBatches,
+        bool enabled,
+        string? existingOrderId)
+    {
+        var (current, currentInstance, _, _, _) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        var orderMode = string.Equals(modeText, "FixedBatches", StringComparison.OrdinalIgnoreCase)
+            ? ProductionOrderMode.FixedBatches
+            : ProductionOrderMode.Continuous;
+        long nextRev;
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before editing production orders.");
+            current.UpsertProductionOrder(facilityId, recipeId, priority, orderMode, targetBatches, enabled, existingOrderId);
+            AdvanceRevisionLocked();
+            dirty = true;
+            nextRev = revision;
+        }
+        var bodyFacilities = GetBodyFacilities(observer, systemIdText, localBodyId, sectorHint);
+        var view = bodyFacilities.Facilities.FirstOrDefault(f => string.Equals(f.FacilityId, facilityId, StringComparison.Ordinal));
+        return new(currentInstance, nextRev, bodyFacilities, view);
+    }
+
+    public FacilityMutationView RemoveFacilityOrder(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string facilityId,
+        string orderId)
+    {
+        var (current, currentInstance, _, _, _) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        long nextRev;
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before removing production orders.");
+            current.RemoveProductionOrder(facilityId, orderId);
+            AdvanceRevisionLocked();
+            dirty = true;
+            nextRev = revision;
+        }
+        var bodyFacilities = GetBodyFacilities(observer, systemIdText, localBodyId, sectorHint);
+        var view = bodyFacilities.Facilities.FirstOrDefault(f => string.Equals(f.FacilityId, facilityId, StringComparison.Ordinal));
+        return new(currentInstance, nextRev, bodyFacilities, view);
+    }
+
+    public FacilityMutationView TransferFacilityStock(
+        SessionVersion expected,
+        UniverseObserver observer,
+        string systemIdText,
+        string localBodyId,
+        SectorAddress? sectorHint,
+        string fromFacilityId,
+        string toFacilityId,
+        string commodityId,
+        double massKg,
+        bool allowPartial)
+    {
+        var (current, currentInstance, _, _, _) = ResolveVisibleSystem(observer, systemIdText, sectorHint);
+        long nextRev;
+        lock (gate)
+        {
+            RequireCurrentLocked(expected);
+            if (running)
+                throw new InvalidOperationException("Stop time processing before transferring stock.");
+            current.TransferBetweenFacilities(fromFacilityId, toFacilityId, commodityId, massKg, allowPartial);
+            AdvanceRevisionLocked();
+            dirty = true;
+            nextRev = revision;
+        }
+        var bodyFacilities = GetBodyFacilities(observer, systemIdText, localBodyId, sectorHint);
+        var view = bodyFacilities.Facilities.FirstOrDefault(f => string.Equals(f.FacilityId, toFacilityId, StringComparison.Ordinal));
+        return new(currentInstance, nextRev, bodyFacilities, view);
+    }
+
+    private static FacilityView ToFacilityView(SampledFacilityState sampled)
+    {
+        var f = sampled.ProjectedFacility;
+        var flow = sampled.Flow;
+        return new(
+            f.FacilityId,
+            f.SystemId,
+            f.BodyId,
+            f.OwnerId,
+            f.Name,
+            f.EnvironmentKind.ToString(),
+            f.OperationalState.ToString(),
+            f.SeedWorkforceCapacity,
+            f.LastMaterializedTicks,
+            flow.PowerGeneratedKw,
+            flow.PowerDemandedKw,
+            flow.LaborAvailable,
+            flow.LaborUsed,
+            flow.OverallThroughputFactor,
+            flow.PrimaryBottleneck.ToString(),
+            flow.NextCausalTick,
+            f.Modules,
+            f.Orders,
+            flow.Orders,
+            f.ConstructionQueue,
+            flow.ActiveConstruction,
+            sampled.StoragePools,
+            f.Inventory.Stocks);
     }
 
     private static ResourceSurveyOrderKind ParseSurveyKind(string? text) =>

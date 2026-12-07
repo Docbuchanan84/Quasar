@@ -12,6 +12,7 @@ using Quasar.Server.Persistence;
 
 namespace Quasar.Simulation.Tests;
 
+[Collection("Patched course integration")]
 public sealed class CampaignHttpTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("quasar-http-").FullName;
