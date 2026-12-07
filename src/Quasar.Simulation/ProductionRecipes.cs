@@ -21,6 +21,10 @@ public static class ProductionCatalog
     public const string CapAirfieldTerminal = "airfield-terminal";
     public const string CapSpaceportPad = "spaceport-pad";
     public const string CapOrbitalDock = "orbital-dock";
+    public const string CapHabitation = "habitation";
+    public const string CapLifeSupport = "life-support";
+    public const string CapHydroponics = "hydroponics";
+    public const string CapCivicServices = "civic-services";
 
     private static readonly ImmutableArray<FacilityEnvironmentKind> AllEnvs =
         [FacilityEnvironmentKind.Surface, FacilityEnvironmentKind.Subterranean, FacilityEnvironmentKind.Orbital];
@@ -214,6 +218,65 @@ public static class ProductionCatalog
             ],
             ConstructionBom: [new(EconomyMaterials.StructuralFrames, 1_200), new(EconomyMaterials.TitaniumAlloy, 500), new(EconomyMaterials.MachineryParts, 500), new(EconomyMaterials.ElectronicComponents, 300)],
             ConstructionWorkHours: 110),
+        new(
+            "habitation-module",
+            "Pressurized Habitation Module",
+            "Provides 40 pressurized crew quarters with closed-loop thermal and atmosphere recycling.",
+            [CapHabitation],
+            AllEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 40,
+            LaborDemand: 1,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage:
+            [
+                new(StorageForm.LiquidTank, 8_000, 10),
+                new(StorageForm.PressurizedGas, 6_000, 12),
+                new(StorageForm.CratedParts, 8_000, 15),
+            ],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 700), new(EconomyMaterials.TitaniumAlloy, 250), new(EconomyMaterials.ElectronicComponents, 150)],
+            ConstructionWorkHours: 64,
+            BedCapacity: 40),
+        new(
+            "life-support-plant",
+            "Closed-Loop Life Support Plant",
+            "Melts and electrolyzes water ice into potable water and breathable oxygen for pressurized settlements.",
+            [CapLifeSupport],
+            AllEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 70,
+            LaborDemand: 2,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage: [],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 500), new(EconomyMaterials.MachineryParts, 400), new(EconomyMaterials.ElectronicComponents, 200)],
+            ConstructionWorkHours: 56),
+        new(
+            "hydroponics-bay",
+            "Bioregenerative Hydroponics Bay",
+            "Cultivates staple food and biological life-support consumables while releasing breathable oxygen.",
+            [CapHydroponics],
+            AllEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 85,
+            LaborDemand: 2,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage: [],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 600), new(EconomyMaterials.PolymersFeedstock, 300), new(EconomyMaterials.ElectronicComponents, 150)],
+            ConstructionWorkHours: 64),
+        new(
+            "civic-services-module",
+            "Medical & Civic Services Hub",
+            "Provides medical care, recreation, and crew support for up to 60 inhabitants, maintaining peak workforce efficiency.",
+            [CapCivicServices],
+            AllEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 35,
+            LaborDemand: 2,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage: [],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 550), new(EconomyMaterials.PolymersFeedstock, 200), new(EconomyMaterials.ElectronicComponents, 200)],
+            ConstructionWorkHours: 52,
+            ServicesCapacity: 60),
     ];
 
     public static ImmutableArray<ProductionRecipe> Recipes { get; } =
@@ -375,6 +438,26 @@ public static class ProductionCatalog
             BaseDurationHours: 1.0,
             PowerDemandKw: 90,
             LaborDemand: 3),
+        new(
+            "life-support-ice-melt",
+            "Life Support Ice Melt & O₂ Recovery",
+            CapLifeSupport,
+            Inputs: [new(EconomyMaterials.WaterIce, 1_000)],
+            Outputs: [new(EconomyMaterials.Water, 750), new(EconomyMaterials.Oxygen, 220)],
+            TailingsKg: 30,
+            BaseDurationHours: 1.0,
+            PowerDemandKw: 70,
+            LaborDemand: 2),
+        new(
+            "hydroponics-consumables",
+            "Bioregenerative Hydroponics Harvest",
+            CapHydroponics,
+            Inputs: [new(EconomyMaterials.Water, 400), new(EconomyMaterials.CarbonDioxide, 100)],
+            Outputs: [new(EconomyMaterials.LifeSupportConsumables, 420), new(EconomyMaterials.Oxygen, 80)],
+            TailingsKg: 0,
+            BaseDurationHours: 2.0,
+            PowerDemandKw: 85,
+            LaborDemand: 2),
     ];
 
     private static readonly ImmutableDictionary<string, FacilityModuleBlueprint> BlueprintMap =

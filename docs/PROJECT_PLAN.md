@@ -50,10 +50,11 @@ and generated worlds (combat deferred).
 - **Progress:** **Phase A ([#130](https://github.com/Docbuchanan84/Quasar/issues/130))**,
   **Phase B ([#131](https://github.com/Docbuchanan84/Quasar/issues/131))**,
   **Phase C ([#132](https://github.com/Docbuchanan84/Quasar/issues/132))**,
-  **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133) — First Playable Luna Industrial Loop Gate)**, and
-  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134) — Multi-Domain Sea/Air/Space Logistics, Terminals & Automated Corridor Services)**
-  are implemented and verified (Titan/Earth maritime tankers, Mars/Earth cargo aircraft, intermodal terminals, analytical pipelines/conveyors, Δv-coupled orbital freighters & spaceport shuttle transfers, demand-driven resupply, and 57.5× faster scheduled corridor services). Next:
-  **Phase E ([#135](https://github.com/Docbuchanan84/Quasar/issues/135)) — Population cohorts, workforce allocation & settlement support**.
+  **Phase D1 ([#133](https://github.com/Docbuchanan84/Quasar/issues/133))**,
+  **Phase D2 ([#134](https://github.com/Docbuchanan84/Quasar/issues/134))**, and
+  **Phase E ([#135](https://github.com/Docbuchanan84/Quasar/issues/135) — Population Cohorts, Workforce Allocation & Settlement Support)**
+  are implemented and verified (non-double-booked skill-weighted workforce allocation, environment-aware breathable vs pressurized life-support drawdown on the analytical heap, conserved passenger cohort transfers, and 500,000-inhabitant scale benchmark). Next:
+  **Phase F ([#137](https://github.com/Docbuchanan84/Quasar/issues/137)) — Civilian component-up engineering, persistent design catalog & compact technology graph**.
   Live campaign migrations and private host deployments remain outside scope
   until separately authorized.
 

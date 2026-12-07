@@ -1,5 +1,22 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase E: Population Cohorts, Workforce Allocation & Settlement Support (#135)
+
+- **Population cohorts, environment-aware life support & non-double-booked workforce allocator (`PopulationCohorts.cs`, `IndustrialFacilities.cs`, `ProductionRecipes.cs`):**
+  - Introduced `PopulationCohort` (`General`, `Technician`, `Engineer` skill tiers with `1.0× / 1.25× / 1.50×` weighted labor output), `HabitatEnvironmentMode` (`BreathableOpen` vs `PressurizedClosedLoop`), `PassengerTransferOrder`, and `SettlementSupportStatus`.
+  - Added 4 composable settlement modules (`habitation-module` 40 beds, `life-support-plant`, `hydroponics-bay`, `civic-services-module` 60 services) and 2 strictly mass-conserving life-support recipes (`life-support-ice-melt`, `hydroponics-consumables`), plus `AutomationFactor`, `LifeSupportShortage`, `InsufficientHousing`, and `LowServices` bottleneck diagnostics.
+  - Implemented `WorkforceAllocator`: evaluates surface atmospheres via `PlanetaryGeography` (so Earth's breathable atmosphere requires `0.0 kg/day` bottled O₂ while Luna/Mars/orbital stations continuously consume `0.85 kg/person/day` O₂ alongside recycled water and consumables), enforces `sum(LaborAllocated) <= sum(EffectiveLaborOutput)` in facility priority order across local commute basins (`<= 25 km` or road-linked), and degrades productivity gracefully when services or life support run dry while keeping transparent `SeedWorkforceCapacity` fallback on unpopulated fixtures.
+- **Analytical heap integration & conserved passenger relocation (`EconomicSimulationEngine.cs`, `SeededCampaign.Population.cs`, `SeededCampaign.Facilities.cs`, `SeededCampaign.Economy.cs`, `SeededCampaign.Logistics.cs`, `EconomyResourceState.cs`):**
+  - Folded habitat life-support consumption directly into `EconomicSimulationEngine.SolveFlow` / `AdvanceToTick`, waking the unified min-heap only on exact exhaustion boundaries and emitting urgent `economy-life-support-shortage` interrupts (`ShouldInterrupt: true`) with zero per-second ticking.
+  - Implemented `RelocatePopulationCohort` (`ScheduledBoundaryDomain.PassengerTransfer`) conserving every resident across embarkation, transit, mid-transit checkpoint restore, and destination bed-capacity checks (`Blocked` retention without overcrowding).
+  - Staffed **Lunar Base Alpha** (`36` inhabitants) and **Earth Staryard** (`32` inhabitants) with habitats, civic services, and life-support stocks inside the `SolIndustrialization` starter preset; persisted `PopulationCohorts` and `PassengerTransfers` inside Checkpoint v2.
+- **Scoped HTTP endpoints & Settlement UI (`UniverseSession.Population.cs`, `UniverseEndpoints.cs`, `SettlementPopulationPanel.tsx`, `ContextualWorkspaces.tsx`, `shellApi.ts`):**
+  - Added `/api/universe/economy/population`, `/population/priority`, and `/population/relocate`, plus the mobile/desktop `SettlementPopulationPanel` mounted on both planetary and orbital station workspaces.
+- **Verification & 500k-population scale benchmark (`EconomyPopulationAndWorkforceTests.cs`, `Benchmark-PopulationScale.cs`):**
+  - Verified non-double-booking priority reallocation, Earth (`BreathableOpen`) vs Luna (`PressurizedClosedLoop`) life-support behavior, bed-cap rejection, `LowServices` efficiency impact, `LifeSupportShortage` interrupt & recovery, and conserved mid-transit passenger relocation across save/restore.
+  - Release benchmark (`Benchmark-PopulationScale.cs`): **50 settlements / 150 cohorts / 500,000 inhabitants** over a **30-day jump** (including 50 causal life-support events on day 23.5) completed in **`35.74 ms`** (`7.0 MiB` transient alloc, **`207.5 KiB`** checkpoint size).
+- **Next step:** Begin **Phase F (#137) — Civilian component-up engineering, persistent design catalog and compact technology graph**.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase D2: Multi-Domain Logistics (Sea, Air, Space), Terminals & Automated Corridor Services (#134)
 
 - **Multi-domain civilian carriers & Tsiolkovsky cargo Δv coupling (`SystemLab.Planetary.cs`, `PlanetaryOperations.cs`, `PlanetarySurfacePlacement.cs`, `SpacecraftPropulsion.cs`, `SystemFlightOperations.cs`, `LogisticsContracts.cs`):**

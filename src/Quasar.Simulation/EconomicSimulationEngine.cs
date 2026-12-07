@@ -52,6 +52,8 @@ public static class EconomicSimulationEngine
     public const string EventConstructionComplete = "economy-construction-complete";
     public const string EventStockExhausted = "economy-stock-exhausted";
     public const string EventStorageFull = "economy-storage-full";
+    public const string EventLifeSupportShortage = "economy-life-support-shortage";
+    public const string EventLowLifeSupportWarning = "economy-low-life-support-warning";
 
     private const double Epsilon = 1e-9;
     private const double BaselineBootstrapWorkRatePerHour = 10.0;
@@ -61,7 +63,12 @@ public static class EconomicSimulationEngine
     /// Evaluates steady-state power/labor/capability allocation, chained producer-consumer flow rates,
     /// construction work rate, and exact next causal boundary tick without mutating <paramref name="facility"/>.
     /// </summary>
-    public static FacilityFlowSolution SolveFlow(EconomicFacility facility, double externalPowerGridBonusKw = 0.0)
+    public static FacilityFlowSolution SolveFlow(
+        EconomicFacility facility,
+        double externalPowerGridBonusKw = 0.0,
+        double? allocatedWorkforceOverride = null,
+        ImmutableDictionary<string, double>? externalConsumptionKgPerSec = null,
+        ProductionBottleneck externalShortageFlag = ProductionBottleneck.None)
     {
         ArgumentNullException.ThrowIfNull(facility);
 
@@ -81,12 +88,14 @@ public static class EconomicSimulationEngine
                 if (!ProductionCatalog.TryGetBlueprint(mod.BlueprintId, out var bp))
                     continue;
                 var scale = Math.Max(0.0, mod.Scale);
+                var autoMult = Math.Clamp(1.0 - bp.AutomationFactor, 0.0, 1.0);
                 powerGenKw += bp.PowerGenerationKw * scale;
-                // Only non-production infrastructure modules draw baseline overhead; production lines draw power/labor via active orders.
-                if (bp.PowerGenerationKw > 0 || bp.ConstructionWorkRatePerHour > 0 || bp.AddedStorage.Length > 0)
+                // Only non-production infrastructure/habitat modules draw baseline overhead; production lines draw via active orders.
+                if (bp.PowerGenerationKw > 0 || bp.ConstructionWorkRatePerHour > 0 || bp.AddedStorage.Length > 0
+                    || bp.BedCapacity > 0 || bp.ServicesCapacity > 0)
                 {
                     basePowerOverheadKw += bp.PowerDemandKw * scale;
-                    baseLaborOverhead += bp.LaborDemand * scale;
+                    baseLaborOverhead += bp.LaborDemand * scale * autoMult;
                 }
                 constructionWorkCapPerHour += bp.ConstructionWorkRatePerHour * scale;
                 foreach (var tag in bp.CapabilityTags)
@@ -96,7 +105,7 @@ public static class EconomicSimulationEngine
 
         // Allow modest bootstrap construction rate (10 work-hr/hr) if no Construction Bay is installed yet.
         var effectiveConstructionRateMax = constructionWorkCapPerHour > 0 ? constructionWorkCapPerHour : BaselineBootstrapWorkRatePerHour;
-        var laborAvailable = Math.Max(0.0, facility.SeedWorkforceCapacity);
+        var laborAvailable = Math.Max(0.0, allocatedWorkforceOverride ?? facility.SeedWorkforceCapacity);
         var remPowerKw = Math.Max(0.0, powerGenKw - basePowerOverheadKw);
         var remLabor = Math.Max(0.0, laborAvailable - baseLaborOverhead);
         var totalPowerDemandedKw = basePowerOverheadKw;
@@ -348,7 +357,30 @@ public static class EconomicSimulationEngine
             }
         }
 
-        // Input exhaustion causal tick.
+        // Merge external life-support consumption (population cohorts) directly into analytical net rates!
+        if (externalConsumptionKgPerSec is { Count: > 0 })
+        {
+            foreach (var (cid, extRate) in externalConsumptionKgPerSec)
+            {
+                if (extRate <= Epsilon) continue;
+                var avail = facility.Inventory.AvailableKg(cid);
+                var currentNet = netRates.TryGetValue(cid, out var cur) ? cur : 0.0;
+                if (avail > 1e-5)
+                {
+                    netRates[cid] = currentNet - extRate;
+                }
+                else if (currentNet > Epsilon)
+                {
+                    // Consume only up to local production rate when buffer is empty (never negative!).
+                    netRates[cid] = Math.Max(0.0, currentNet - extRate);
+                }
+            }
+        }
+
+        if (externalShortageFlag != ProductionBottleneck.None && primaryBottleneck == ProductionBottleneck.None)
+            primaryBottleneck = externalShortageFlag;
+
+        // Input & life-support exhaustion causal tick.
         foreach (var (cid, rate) in netRates)
         {
             if (rate < -Epsilon)
@@ -460,21 +492,32 @@ public static class EconomicSimulationEngine
     }
 
     /// <summary>Pure read-only analytical projection of a facility at <paramref name="atTicks"/> without mutating campaign state.</summary>
-    public static SampledFacilityState SampleAt(EconomicFacility facility, long atTicks, double externalPowerGridBonusKw = 0.0)
+    public static SampledFacilityState SampleAt(
+        EconomicFacility facility,
+        long atTicks,
+        double externalPowerGridBonusKw = 0.0,
+        double? allocatedWorkforceOverride = null,
+        ImmutableDictionary<string, double>? externalConsumptionKgPerSec = null,
+        ProductionBottleneck externalShortageFlag = ProductionBottleneck.None)
     {
-        var (projected, _) = AdvanceToTick(facility, atTicks, externalPowerGridBonusKw);
-        var flow = SolveFlow(projected, externalPowerGridBonusKw);
+        var (projected, _) = AdvanceToTick(facility, atTicks, externalPowerGridBonusKw,
+            allocatedWorkforceOverride, externalConsumptionKgPerSec, externalShortageFlag);
+        var flow = SolveFlow(projected, externalPowerGridBonusKw,
+            allocatedWorkforceOverride, externalConsumptionKgPerSec, externalShortageFlag);
         return new(projected, flow, projected.Inventory.AllPoolUsages());
     }
 
     /// <summary>
     /// Analytically advances an <see cref="EconomicFacility"/> from <c>LastMaterializedTicks</c> to <paramref name="targetTicks"/>,
-    /// integrating production batches, inventory conservation, and construction progress cleanly across arbitrary step sizes.
+    /// integrating production batches, inventory conservation, life-support drawdown, and construction progress cleanly across arbitrary step sizes.
     /// </summary>
     public static (EconomicFacility Updated, ImmutableArray<TerrestrialEventSpec> Events) AdvanceToTick(
         EconomicFacility facility,
         long targetTicks,
-        double externalPowerGridBonusKw = 0.0)
+        double externalPowerGridBonusKw = 0.0,
+        double? allocatedWorkforceOverride = null,
+        ImmutableDictionary<string, double>? externalConsumptionKgPerSec = null,
+        ProductionBottleneck externalShortageFlag = ProductionBottleneck.None)
     {
         var current = PullConstructionMaterials(facility);
         if (targetTicks <= current.LastMaterializedTicks)
@@ -486,7 +529,8 @@ public static class EconomicSimulationEngine
         while (current.LastMaterializedTicks < targetTicks && guard++ < 64)
         {
             current = PullConstructionMaterials(current);
-            var flow = SolveFlow(current, externalPowerGridBonusKw);
+            var flow = SolveFlow(current, externalPowerGridBonusKw,
+                allocatedWorkforceOverride, externalConsumptionKgPerSec, externalShortageFlag);
             var stepEnd = flow.NextCausalTick is { } nt && nt < targetTicks ? nt : targetTicks;
             var dtSeconds = (double)(stepEnd - current.LastMaterializedTicks) / TimeSpan.TicksPerSecond;
 
@@ -605,6 +649,7 @@ public static class EconomicSimulationEngine
                 }
             }
 
+            var prevInventory = current.Inventory;
             current = current with
             {
                 Inventory = nextInv,
@@ -617,10 +662,26 @@ public static class EconomicSimulationEngine
             if (recomputeStorage)
                 current = current.WithRecomputedStorage();
 
-            // Emit stock-exhausted or storage-full notice when transitioning cleanly onto a causal boundary.
+            // Emit life-support shortage (urgent interrupt!) or stock-exhausted/storage-full notices on causal boundaries.
+            if (externalConsumptionKgPerSec is { Count: > 0 })
+            {
+                foreach (var (cid, extRate) in externalConsumptionKgPerSec)
+                {
+                    if (extRate > Epsilon
+                        && prevInventory.AvailableKg(cid) > 1e-4
+                        && current.Inventory.AvailableKg(cid) <= 1e-4)
+                    {
+                        events.Add(new(current.SystemId, current.BodyId, current.FacilityId, stepEnd,
+                            EventLifeSupportShortage,
+                            $"Settlement '{current.Name}' exhausted '{cid}' life-support reserves!", ShouldInterrupt: true));
+                    }
+                }
+            }
+
             if (flow.NextCausalTick == stepEnd)
             {
-                var postFlow = SolveFlow(current, externalPowerGridBonusKw);
+                var postFlow = SolveFlow(current, externalPowerGridBonusKw,
+                    allocatedWorkforceOverride, externalConsumptionKgPerSec, externalShortageFlag);
                 if (flow.PrimaryBottleneck == ProductionBottleneck.None
                     && postFlow.PrimaryBottleneck == ProductionBottleneck.InsufficientInput)
                 {
@@ -638,7 +699,8 @@ public static class EconomicSimulationEngine
             }
 
             // If no more causal work remains, fast-forward timestamp directly to targetTicks.
-            var afterFlow = SolveFlow(current, externalPowerGridBonusKw);
+            var afterFlow = SolveFlow(current, externalPowerGridBonusKw,
+                allocatedWorkforceOverride, externalConsumptionKgPerSec, externalShortageFlag);
             if (afterFlow.NextCausalTick is null && afterFlow.NetCommodityRatesKgPerSec.IsEmpty
                 && (afterFlow.ActiveConstruction is null || afterFlow.ActiveConstruction.WorkRatePerHour <= 0))
             {

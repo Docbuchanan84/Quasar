@@ -652,6 +652,37 @@ internal static class UniverseEndpoints
                 return Results.Ok(session.RemoveCorridorService(request.Version, observer, request.SystemId, request.BodyId,
                     SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.ServiceId));
             }));
+
+        api.MapGet("/economy/population", (string systemId, string bodyId,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetBodyPopulation(observer, systemId, bodyId,
+                    SectorHint(sectorX, sectorY, sectorZ)));
+            }));
+
+        api.MapPost("/economy/population/priority", (SetWorkforcePriorityRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.SetFacilityWorkforcePriority(request.Version, observer, request.SystemId, request.BodyId,
+                    request.FacilityId, request.Priority, SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
+            }));
+
+        api.MapPost("/economy/population/relocate", (RelocatePopulationRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.RelocatePopulationCohort(request.Version, observer, request.SystemId, request.OriginBodyId,
+                        request.OriginFacilityId, request.DestinationBodyId, request.DestinationFacilityId,
+                        request.SkillTier, request.Count, SectorHint(request.SectorX, request.SectorY, request.SectorZ)),
+                    statusCode: StatusCodes.Status201Created);
+            }));
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
@@ -961,6 +992,21 @@ internal static class UniverseEndpoints
 
     private sealed record RemoveCorridorServiceRequest(string InstanceId, long Revision, string SystemId, string BodyId,
         string ServiceId,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record SetWorkforcePriorityRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string FacilityId, int Priority,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record RelocatePopulationRequest(string InstanceId, long Revision, string SystemId,
+        string OriginBodyId, string OriginFacilityId, string DestinationBodyId, string DestinationFacilityId,
+        string SkillTier, int Count,
         string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);

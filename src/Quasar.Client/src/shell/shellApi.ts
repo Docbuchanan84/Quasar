@@ -645,6 +645,87 @@ export type LogisticsMutationView = {
   readonly transferredKg?: number
 }
 
+export type PopulationCohortView = {
+  readonly cohortId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly settlementFacilityId: string
+  readonly count: number
+  readonly skillTier: string
+  readonly notes?: string | null
+}
+
+export type SettlementSupportStatusView = {
+  readonly facilityId: string
+  readonly facilityName: string
+  readonly totalPopulation: number
+  readonly generalCount: number
+  readonly technicianCount: number
+  readonly engineerCount: number
+  readonly bedCapacity: number
+  readonly servicesCapacity: number
+  readonly environmentMode: string
+  readonly waterConsumptionKgPerDay: number
+  readonly oxygenConsumptionKgPerDay: number
+  readonly consumablesConsumptionKgPerDay: number
+  readonly waterDaysOfSupply: number | null
+  readonly oxygenDaysOfSupply: number | null
+  readonly consumablesDaysOfSupply: number | null
+  readonly serviceSatisfaction: number
+  readonly lifeSupportHealth: number
+  readonly effectiveWorkforceEfficiency: number
+  readonly effectiveLaborOutput: number
+  readonly primaryIssue: string
+  readonly bottleneckFlag: string
+}
+
+export type FacilityWorkforceAllocationView = {
+  readonly facilityId: string
+  readonly facilityName: string
+  readonly priority: number
+  readonly laborDemanded: number
+  readonly laborAllocated: number
+  readonly allocationRatio: number
+  readonly usesPopulationCohorts: boolean
+}
+
+export type PassengerTransferView = {
+  readonly transferId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly originBodyId: string
+  readonly originFacilityId: string
+  readonly destinationBodyId: string
+  readonly destinationFacilityId: string
+  readonly skillTier: string
+  readonly count: number
+  readonly departedAtTicks: string
+  readonly arrivesAtTicks: string
+  readonly state: string
+  readonly statusMessage: string | null
+}
+
+export type BodyPopulationView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly systemId: string
+  readonly bodyId: string
+  readonly atTicks: string
+  readonly totalPopulation: number
+  readonly cohorts: readonly PopulationCohortView[]
+  readonly settlements: readonly SettlementSupportStatusView[]
+  readonly workforceAllocations: readonly FacilityWorkforceAllocationView[]
+  readonly passengerTransfers: readonly PassengerTransferView[]
+}
+
+export type PopulationMutationView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly population: BodyPopulationView
+  readonly passengerTransfer?: PassengerTransferView | null
+}
+
 export const shellApi = {
   getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
   listCheckpoints: (campaignId: string, signal?: AbortSignal) =>
@@ -1404,6 +1485,65 @@ export const shellApi = {
   ) =>
     postJson<LogisticsMutationView>(
       '/api/universe/economy/corridor/remove',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  getBodyPopulation: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    bodyId: string,
+    sectorHint?: { readonly x: number; readonly y: number; readonly z: number } | null,
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams({ systemId, bodyId, mode, observerId })
+    if (sectorHint) {
+      qs.set('sectorX', String(sectorHint.x))
+      qs.set('sectorY', String(sectorHint.y))
+      qs.set('sectorZ', String(sectorHint.z))
+    }
+    return getJson<BodyPopulationView>(`/api/universe/economy/population?${qs}`, signal, observerHeaders(mode))
+  },
+  setWorkforcePriority: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly facilityId: string
+      readonly priority: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<PopulationMutationView>(
+      '/api/universe/economy/population/priority',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  relocatePopulation: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly originBodyId: string
+      readonly originFacilityId: string
+      readonly destinationBodyId: string
+      readonly destinationFacilityId: string
+      readonly skillTier: 'General' | 'Technician' | 'Engineer'
+      readonly count: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<PopulationMutationView>(
+      '/api/universe/economy/population/relocate',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),

@@ -15,6 +15,7 @@ public sealed partial class SeededCampaign
         ContinuousLink = 6,
         CorridorService = 7,
         ResupplyCheck = 8,
+        PassengerTransfer = 9,
     }
 
     private readonly record struct BoundaryKey(ScheduledBoundaryDomain Domain, string Id);
@@ -70,12 +71,10 @@ public sealed partial class SeededCampaign
         }
 
         foreach (var fac in economicFacilities.Values)
-        {
-            var flow = EconomicSimulationEngine.SolveFlow(fac, ComputeExternalPowerGridBonusKwLocked(fac.FacilityId));
-            ScheduleBoundaryLocked(ScheduledBoundaryDomain.EconomicFacility, fac.FacilityId, flow.NextCausalTick);
-        }
+            ScheduleFacilityLocked(fac);
 
         ScheduleAllLogisticsBoundariesLocked();
+        ScheduleAllPopulationBoundariesLocked();
     }
 
     private bool HasScheduledBoundariesLocked() => activeBoundaries.Count > 0;
@@ -444,7 +443,7 @@ public sealed partial class SeededCampaign
     /// <summary>Returns read-only analytically sampled facility states for one body (or orbital station) at the current clock.</summary>
     public ImmutableArray<SampledFacilityState> GetBodyFacilities(SystemId systemId, string localBodyId)
     {
-        List<(EconomicFacility Fac, double PowerBonusKw)> list;
+        List<(EconomicFacility Fac, double PowerBonusKw, double? LaborOverride, ImmutableDictionary<string, double>? ExtCons, ProductionBottleneck ExtFlag)> list;
         long now;
         lock (gate)
         {
@@ -453,28 +452,34 @@ public sealed partial class SeededCampaign
                 .Where(f => string.Equals(f.SystemId, systemId.Value, StringComparison.Ordinal)
                     && string.Equals(f.BodyId, localBodyId, StringComparison.Ordinal))
                 .OrderBy(f => f.FacilityId, StringComparer.Ordinal)
-                .Select(f => (f, ComputeExternalPowerGridBonusKwLocked(f.FacilityId)))
+                .Select(f =>
+                {
+                    var inputs = GetFacilityFlowInputsLocked(f);
+                    return (f, inputs.PowerBonusKw, inputs.AllocatedWorkforce, inputs.ExternalConsumption, inputs.ExternalFlag);
+                })
                 .ToList();
         }
         if (list.Count == 0) return [];
         var result = ImmutableArray.CreateBuilder<SampledFacilityState>(list.Count);
-        foreach (var (fac, bonus) in list)
-            result.Add(EconomicSimulationEngine.SampleAt(fac, now, bonus));
+        foreach (var (fac, bonus, labor, extCons, extFlag) in list)
+            result.Add(EconomicSimulationEngine.SampleAt(fac, now, bonus, labor, extCons, extFlag));
         return result.ToImmutable();
     }
 
     public SampledFacilityState? TryGetFacilityState(string facilityId)
     {
         EconomicFacility? fac;
-        double bonus;
+        (double PowerBonusKw, double? AllocatedWorkforce, ImmutableDictionary<string, double>? ExternalConsumption, ProductionBottleneck ExternalFlag) inputs = default;
         long now;
         lock (gate)
         {
             now = simulation.AtTicks;
-            economicFacilities.TryGetValue(facilityId, out fac);
-            bonus = fac is not null ? ComputeExternalPowerGridBonusKwLocked(facilityId) : 0.0;
+            if (economicFacilities.TryGetValue(facilityId, out fac) && fac is not null)
+                inputs = GetFacilityFlowInputsLocked(fac);
         }
-        return fac is null ? null : EconomicSimulationEngine.SampleAt(fac, now, bonus);
+        return fac is null
+            ? null
+            : EconomicSimulationEngine.SampleAt(fac, now, inputs.PowerBonusKw, inputs.AllocatedWorkforce, inputs.ExternalConsumption, inputs.ExternalFlag);
     }
 
     private EconomicFacility FlushFacilityLocked(string facilityId)
@@ -484,7 +489,9 @@ public sealed partial class SeededCampaign
         var now = simulation.AtTicks;
         if (fac.LastMaterializedTicks < now)
         {
-            var (updated, _) = EconomicSimulationEngine.AdvanceToTick(fac, now, ComputeExternalPowerGridBonusKwLocked(facilityId));
+            var inputs = GetFacilityFlowInputsLocked(fac);
+            var (updated, _) = EconomicSimulationEngine.AdvanceToTick(fac, now,
+                inputs.PowerBonusKw, inputs.AllocatedWorkforce, inputs.ExternalConsumption, inputs.ExternalFlag);
             economicFacilities[facilityId] = updated;
             return updated;
         }
@@ -493,7 +500,8 @@ public sealed partial class SeededCampaign
 
     private void ScheduleFacilityLocked(EconomicFacility facility)
     {
-        var flow = EconomicSimulationEngine.SolveFlow(facility, ComputeExternalPowerGridBonusKwLocked(facility.FacilityId));
+        var (powerBonus, laborOverride, extCons, extFlag) = GetFacilityFlowInputsLocked(facility);
+        var flow = EconomicSimulationEngine.SolveFlow(facility, powerBonus, laborOverride, extCons, extFlag);
         ScheduleBoundaryLocked(ScheduledBoundaryDomain.EconomicFacility, facility.FacilityId, flow.NextCausalTick);
     }
 
@@ -519,6 +527,7 @@ public sealed partial class SeededCampaign
         var dueContinuousLinks = new HashSet<string>(StringComparer.Ordinal);
         var dueCorridors = new HashSet<string>(StringComparer.Ordinal);
         var dueResupply = new HashSet<string>(StringComparer.Ordinal);
+        var duePax = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var key in dueKeys)
         {
@@ -533,6 +542,7 @@ public sealed partial class SeededCampaign
                 case ScheduledBoundaryDomain.ContinuousLink: dueContinuousLinks.Add(key.Id); break;
                 case ScheduledBoundaryDomain.CorridorService: dueCorridors.Add(key.Id); break;
                 case ScheduledBoundaryDomain.ResupplyCheck: dueResupply.Add(key.Id); break;
+                case ScheduledBoundaryDomain.PassengerTransfer: duePax.Add(key.Id); break;
             }
         }
 
@@ -571,6 +581,10 @@ public sealed partial class SeededCampaign
         // 9. Due automated demand-driven resupply checks.
         if (dueResupply.Count > 0)
             EvaluateDueResupplyPolicies(dueResupply, atTicks, surveyPacks, worldCache, pendingEvents);
+
+        // 10. Due passenger cohort relocation transfers.
+        if (duePax.Count > 0)
+            AdvanceDuePassengerTransfers(duePax, atTicks, pendingEvents);
 
         if (pendingEvents.Count == 0)
             return false;
@@ -620,7 +634,8 @@ public sealed partial class SeededCampaign
             {
                 if (!economicFacilities.TryGetValue(facId, out var current))
                     continue;
-                var (updated, events) = EconomicSimulationEngine.AdvanceToTick(current, targetTicks, ComputeExternalPowerGridBonusKwLocked(facId));
+                var (powerBonus, laborOverride, extCons, extFlag) = GetFacilityFlowInputsLocked(current);
+                var (updated, events) = EconomicSimulationEngine.AdvanceToTick(current, targetTicks, powerBonus, laborOverride, extCons, extFlag);
                 economicFacilities[facId] = updated;
                 ScheduleFacilityLocked(updated);
                 RescheduleContinuousLinksForFacilityLocked(facId);
