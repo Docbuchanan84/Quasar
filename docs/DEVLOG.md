@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-06 — Global Deployed-Forces Object Hierarchy & 2D/3D Galactic/System Asset Icons
+
+- **Sparse campaign asset directory & galaxy counts (`SeededCampaign.cs`, `UniverseSession.cs`, `UniverseSession.Planetary.cs`, `UniverseEndpoints.cs`):**
+  - Added `GET /api/universe/assets` returning observer-scoped deployed starships and terrestrial forces across the entire campaign grouped by `System -> Ships & Bodies -> Units/Facilities` without activating or materializing unpopulated systems.
+  - Added O(1) `SpacecraftCount` and `TerrestrialCount` to `GalaxySystemView` so galaxy queries report asset presence immediately without loading dormant catalogues.
+- **Global asset finder in Object Navigator (`ObjectNavigator.tsx`, `UnifiedGameApp.tsx`, `shellApi.ts`):**
+  - Added a collapsible **Deployed Forces** hierarchy at the top of `ObjectNavigator` (searchable across all systems, bodies, ships, and surface units from anywhere in the galaxy; tapping a surface unit opens its parent planet workspace with that unit selected, tapping a system or ship jumps straight to it), plus an **Assets** filter chip, **Sort: Assets** option, and inline `▲`/`◆` asset badges on Star System rows.
+- **2D PixiJS & 3D Babylon.js Galactic and System presence badges (`MultiscaleMap2d.tsx`, `MultiscaleMap3d.tsx`, `mapDataTypes.ts`, `multiscaleMap.css`):**
+  - Rendered emerald ship chevron (`▲`) and amber surface diamond (`◆`) presence badges next to populated star systems on 2D/3D Galactic maps (with boosted priority and visible count cues even when zoomed far out) and amber surface diamond (`◆`) badges next to planets/moons hosting terrestrial units in 2D/3D System view without ever leaking surface coordinates or individual surface markers onto space maps.
+
 ## 2026-12-06 — Simulation Clock Controls in Celestial Body & Details Workspace
 
 - **Mobile & desktop time controls in Details views (`UnifiedGameApp.tsx`, `shell.css`):**

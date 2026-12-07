@@ -73,7 +73,9 @@ public sealed record GalaxySystemView(
     int? WetWorldCount = null,
     int? FrozenWorldCount = null,
     int? RockyWorldCount = null,
-    int? GiantWorldCount = null);
+    int? GiantWorldCount = null,
+    int SpacecraftCount = 0,
+    int TerrestrialCount = 0);
 
 public sealed record GalaxyPageView(
     string InstanceId,
@@ -458,7 +460,7 @@ public sealed partial class UniverseSession
         {
             var page = current.Sectors.FindInSphere(sphere, limit, cursor);
             var items = page.Items
-                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
+                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, knowledge, includeSummary))
                 .ToImmutableArray();
             return new(currentInstance, "omniscient", observer.ObserverId, items, page.NextCursor, items.Length, current.ActiveContextCount, page.Truncated);
         }
@@ -484,7 +486,7 @@ public sealed partial class UniverseSession
             if (startIndex < 0) startIndex = candidates.Count;
         }
         var slice = candidates.Skip(startIndex).Take(limit)
-            .Select(c => BuildGalaxySystemView(current, c.Summary, UniverseViewMode.Civilization, c.Level, includeSummary))
+            .Select(c => BuildGalaxySystemView(current, c.Summary, UniverseViewMode.Civilization, c.Level, knowledge, includeSummary))
             .ToImmutableArray();
         var nextCursor = startIndex + slice.Length < candidates.Count && slice.Length > 0
             ? slice[^1].SystemId
@@ -522,7 +524,7 @@ public sealed partial class UniverseSession
         {
             var page = current.Sectors.FindInBounds(bounds, limit, cursor);
             var items = page.Items
-                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
+                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, knowledge, includeSummary))
                 .ToImmutableArray();
             return new(currentInstance, "omniscient", observer.ObserverId, items, page.NextCursor, items.Length, current.ActiveContextCount, page.Truncated);
         }
@@ -546,7 +548,7 @@ public sealed partial class UniverseSession
             if (startIndex < 0) startIndex = candidates.Count;
         }
         var slice = candidates.Skip(startIndex).Take(limit)
-            .Select(c => BuildGalaxySystemView(current, c.Summary, UniverseViewMode.Civilization, c.Level, includeSummary))
+            .Select(c => BuildGalaxySystemView(current, c.Summary, UniverseViewMode.Civilization, c.Level, knowledge, includeSummary))
             .ToImmutableArray();
         var nextCursor = startIndex + slice.Length < candidates.Count && slice.Length > 0
             ? slice[^1].SystemId
@@ -580,7 +582,7 @@ public sealed partial class UniverseSession
         {
             var nearest = current.Sectors.FindNearest(center, maxRadiusParsecs, count);
             var items = nearest
-                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, includeSummary))
+                .Select(s => BuildGalaxySystemView(current, s, UniverseViewMode.Omniscient, SystemKnowledgeLevel.Surveyed, knowledge, includeSummary))
                 .ToImmutableArray();
             return new(currentInstance, "omniscient", observer.ObserverId, items, null, items.Length, current.ActiveContextCount);
         }
@@ -604,7 +606,7 @@ public sealed partial class UniverseSession
             .OrderBy(m => m.Distance)
             .ThenBy(m => m.Summary.Id.Value, StringComparer.Ordinal)
             .Take(count)
-            .Select(m => BuildGalaxySystemView(current, m.Summary, UniverseViewMode.Civilization, m.Level, includeSummary))
+            .Select(m => BuildGalaxySystemView(current, m.Summary, UniverseViewMode.Civilization, m.Level, knowledge, includeSummary))
             .ToImmutableArray();
 
         return new(currentInstance, "civilization", observer.ObserverId, slice, null, slice.Length, current.ActiveContextCount);
@@ -657,6 +659,7 @@ public sealed partial class UniverseSession
         SystemSummary summary,
         UniverseViewMode mode,
         SystemKnowledgeLevel level,
+        CivilizationKnowledgeState knowledge,
         bool includeSummary)
     {
         const double lightYearsPerParsec = 3.261563777;
@@ -664,12 +667,23 @@ public sealed partial class UniverseSession
         var distanceLy = Math.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z) * lightYearsPerParsec;
         var levelText = mode == UniverseViewMode.Omniscient ? "omniscient" : LevelName(level);
         var isActive = current.Simulation.IsActive(summary.Id);
+        var canSeeAssets = mode == UniverseViewMode.Omniscient || level >= SystemKnowledgeLevel.Visited;
+        var spacecraftCount = canSeeAssets && isActive
+            ? current.Simulation.SpacecraftIds(summary.Id).Length
+            : 0;
+        var terrestrialCount = canSeeAssets
+            ? current.CountVisiblePlanetaryEntities(summary.Id, bodyId =>
+                mode == UniverseViewMode.Omniscient
+                || level == SystemKnowledgeLevel.Surveyed
+                || knowledge.IsBodySurveyed(new(summary.Id, bodyId)))
+            : 0;
 
         if (!includeSummary)
         {
             return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
                 summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
-                summary.IsAuthored, isActive, levelText, distanceLy);
+                summary.IsAuthored, isActive, levelText, distanceLy,
+                SpacecraftCount: spacecraftCount, TerrestrialCount: terrestrialCount);
         }
 
         var cat = current.InspectSystem(summary);
@@ -678,7 +692,8 @@ public sealed partial class UniverseSession
         {
             return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
                 summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
-                summary.IsAuthored, isActive, levelText, distanceLy, spectral);
+                summary.IsAuthored, isActive, levelText, distanceLy, spectral,
+                SpacecraftCount: spacecraftCount, TerrestrialCount: terrestrialCount);
         }
 
         var planetCount = 0;
@@ -695,7 +710,8 @@ public sealed partial class UniverseSession
             return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
                 summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
                 summary.IsAuthored, isActive, levelText, distanceLy, spectral,
-                planetCount, moonCount, beltCount);
+                planetCount, moonCount, beltCount,
+                SpacecraftCount: spacecraftCount, TerrestrialCount: terrestrialCount);
         }
 
         var wet = 0;
@@ -743,7 +759,8 @@ public sealed partial class UniverseSession
         return new(summary.Id.Value, summary.DisplayName, p.X, p.Y, p.Z,
             summary.Sector.X, summary.Sector.Y, summary.Sector.Z,
             summary.IsAuthored, isActive, levelText, distanceLy, spectral,
-            planetCount, moonCount, beltCount, wet, frozen, rocky, giant);
+            planetCount, moonCount, beltCount, wet, frozen, rocky, giant,
+            spacecraftCount, terrestrialCount);
     }
 
     /// <summary>Read-only scoped static system definition, projected by observer visibility. Never activates contexts.</summary>

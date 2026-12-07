@@ -28,6 +28,8 @@ export type MapStarSystemItem = {
   readonly distanceLightYears?: number
   readonly planetCount?: number | null
   readonly wetWorldCount?: number | null
+  readonly spacecraftCount?: number
+  readonly terrestrialCount?: number
 }
 
 export type MapSystemObject = {
@@ -43,6 +45,8 @@ export type MapSystemObject = {
   readonly mapHeading?: Vec3 | null
   readonly mapThrusting?: boolean
   readonly art?: PlanetArtInput
+  readonly terrestrialCount?: number
+  readonly activeTerrestrialOrders?: number
 }
 
 export type MapBeltItem = {

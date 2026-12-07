@@ -109,6 +109,8 @@ export type GalaxySystemSummary = {
   frozenWorldCount?: number | null
   rockyWorldCount?: number | null
   giantWorldCount?: number | null
+  spacecraftCount?: number
+  terrestrialCount?: number
 }
 
 export type SystemListFilter = 'all' | 'wet' | 'planets' | 'active'

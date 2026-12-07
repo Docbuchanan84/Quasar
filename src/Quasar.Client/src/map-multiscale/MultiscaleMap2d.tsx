@@ -362,7 +362,8 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             const ref = { kind: 'system' as const, systemId: sys.systemId, sectorHint: sys.sectorHint }
             const key = objectRefKey(ref)
             systemByKey.set(key, sys)
-            const priority = (key === selectedKey ? 5 : 0) + (sys.isAuthored ? 4 : 0) + (sys.isActive ? 2 : 1)
+            const hasAssets = (sys.spacecraftCount ?? 0) > 0 || (sys.terrestrialCount ?? 0) > 0
+            const priority = (key === selectedKey ? 5 : 0) + (sys.isAuthored ? 4 : 0) + (hasAssets ? 3 : 0) + (sys.isActive ? 2 : 1)
             rawMarkers.push({
               ref,
               label: sys.displayName,
@@ -384,20 +385,51 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
             const isSelected = cluster.members.some((m) => objectRefKey(m.ref) === selectedKey)
             const hasWet = cluster.members.some((m) => (systemByKey.get(objectRefKey(m.ref))?.wetWorldCount ?? 0) > 0)
             const hasActive = cluster.members.some((m) => systemByKey.get(objectRefKey(m.ref))?.isActive)
+            let clusterShips = 0
+            let clusterTerrestrial = 0
+            for (const m of cluster.members) {
+              const memberSys = systemByKey.get(objectRefKey(m.ref))
+              if (!memberSys) continue
+              clusterShips += memberSys.spacecraftCount ?? 0
+              clusterTerrestrial += memberSys.terrestrialCount ?? 0
+            }
+            const hasAssets = clusterShips > 0 || clusterTerrestrial > 0
             const color = spectralColor(sys.spectralClass, sys.isAuthored)
             const r = sys.isAuthored ? 6 : 4.2
             const { centerX: px, centerY: py } = cluster
 
             if (hasWet) markerLayer.circle(px, py, r + 3).stroke({ color: '#5d9df0', width: 1.4, alpha: 0.8 })
-            if (hasActive) markerLayer.circle(px, py, r + 6).stroke({ color: '#87e4bd', width: 1.4, alpha: 0.9 })
+            if (hasActive || hasAssets) markerLayer.circle(px, py, r + 6).stroke({ color: '#87e4bd', width: 1.4, alpha: 0.9 })
             if (isSelected) markerLayer.circle(px, py, r + 9.5).stroke({ color: '#ffffff', width: 1.6 })
             markerLayer.circle(px, py, r).fill(color)
 
+            // Presence icons on stars hosting orbital starships (emerald chevron) and/or surface units (amber diamond)
+            if (clusterShips > 0) {
+              const bx = px - r - 7
+              const by = py - r - 4
+              markerLayer
+                .poly([bx, by - 4.5, bx + 4, by + 3.5, bx, by + 1.5, bx - 4, by + 3.5])
+                .fill('#87e4bd')
+                .stroke({ color: '#07131c', width: 1.2 })
+            }
+            if (clusterTerrestrial > 0) {
+              const bx = px + r + 5
+              const by = py - r - 4
+              markerLayer
+                .poly([bx, by - 4.2, bx + 4.2, by, bx, by + 4.2, bx - 4.2, by])
+                .fill('#efc46b')
+                .stroke({ color: '#07131c', width: 1.2 })
+            }
+
             const extra = cluster.members.length - 1
-            if (camera.overlays.labels && (showAllLabels || isSelected || sys.isAuthored || hasActive || extra > 0)) {
-              const label = getLabel(`sys:${pKey}`, isSelected ? '#ffffff' : color)
-              label.text = extra > 0 ? `${sys.displayName} +${extra}` : sys.displayName
-              label.position.set(Math.max(4, Math.min(px + r + 7, width - 115)), py - 7)
+            const assetTag =
+              hasAssets
+                ? ` ${clusterShips > 0 ? `▲${clusterShips}` : ''}${clusterShips > 0 && clusterTerrestrial > 0 ? ' ' : ''}${clusterTerrestrial > 0 ? `◆${clusterTerrestrial}` : ''}`
+                : ''
+            if (camera.overlays.labels && (showAllLabels || isSelected || sys.isAuthored || hasActive || hasAssets || extra > 0)) {
+              const label = getLabel(`sys:${pKey}`, isSelected ? '#ffffff' : hasAssets ? '#e8f7ff' : color)
+              label.text = extra > 0 ? `${sys.displayName} +${extra}${assetTag}` : `${sys.displayName}${assetTag}`
+              label.position.set(Math.max(4, Math.min(px + r + 9, width - 140)), py - 7)
             }
           }
         } else if (activeSystem && activeSystem.systemId === camera.anchor.systemId) {
@@ -741,6 +773,16 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
               markerLayer.circle(pt.x, pt.y, r).fill({ color, alpha: 0.25 }).stroke({ color, width: 2 })
             }
 
+            if (isCelestial && (obj.terrestrialCount ?? 0) > 0 && visualDiscR < 420) {
+              const offset = Math.max(9, visualDiscR * 0.72 + 5)
+              const bx = pt.x + offset
+              const by = pt.y - offset
+              markerLayer
+                .poly([bx, by - 4.8, bx + 4.8, by, bx, by + 4.8, bx - 4.8, by])
+                .fill('#efc46b')
+                .stroke({ color: '#07131c', width: 1.4 })
+            }
+
             if (isSelected) {
               const ringR =
                 isCelestial && visualDiscR < 520 ? Math.max(visualDiscR + 5, 16) : 18
@@ -769,7 +811,8 @@ export default function MultiscaleMap2d(props: MapRendererProps) {
               const color = primaryKey === selectedKey ? '#ffffff' : mapObjectColor(obj)
               const label = getLabel(`obj:${primaryKey}`, color)
               const zHint = Math.abs(pos.z) >= 1_000 ? `\nZ ${(pos.z / 1_000).toFixed(0)}k km` : ''
-              label.text = extra > 0 ? `${obj.name} (+${extra})` : `${obj.name}${zHint}`
+              const terrBadge = (obj.terrestrialCount ?? 0) > 0 ? ` ◆${obj.terrestrialCount}` : ''
+              label.text = extra > 0 ? `${obj.name}${terrBadge} (+${extra})` : `${obj.name}${terrBadge}${zHint}`
               const visualR = visualRadiusByKey.get(primaryKey) ?? 8
               const xOffset = visualR < 260 ? Math.max(14, visualR + 9) : 14
               label.position.set(

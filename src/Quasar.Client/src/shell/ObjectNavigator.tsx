@@ -3,10 +3,11 @@ import type { MapStarSystemItem, MapSystemData, MapSystemObject } from '../map-m
 import { objectRefKey, type CampaignFamily, type GlobalObjectRef } from '../map-multiscale/types.ts'
 import type { SystemTerrestrialSummary, TerrestrialTreeEntry } from '../planets/planetary.ts'
 import { operationalStateLabel } from '../planets/terrestrialMapGeometry.ts'
+import type { CampaignAssetsResponse } from './shellApi.ts'
 
-type SystemFilter = 'all' | 'wet' | 'planets' | 'active'
+type SystemFilter = 'all' | 'assets' | 'wet' | 'planets' | 'active'
 type ObjectFilter = 'all' | 'spacecraft' | 'terrestrial' | 'planet' | 'moon' | 'belt'
-type SystemSort = 'distance' | 'name' | 'planets' | 'active'
+type SystemSort = 'distance' | 'assets' | 'name' | 'planets' | 'active'
 type ObjectSort = 'orbit' | 'name' | 'radius' | 'kind'
 
 const LONG_PRESS_MS = 480
@@ -17,6 +18,7 @@ export type ObjectNavigatorProps = {
   readonly systems: readonly MapStarSystemItem[]
   readonly activeSystem: MapSystemData | null
   readonly terrestrialSummary?: SystemTerrestrialSummary | null
+  readonly campaignAssets?: CampaignAssetsResponse | null
   readonly selectedRef: GlobalObjectRef | null
   readonly onSelectAndFocus: (ref: GlobalObjectRef) => void
   readonly onOpenDetails: (ref: GlobalObjectRef) => void
@@ -110,6 +112,7 @@ export default function ObjectNavigator({
   systems,
   activeSystem,
   terrestrialSummary,
+  campaignAssets,
   selectedRef,
   onSelectAndFocus,
   onOpenDetails,
@@ -182,6 +185,7 @@ export default function ObjectNavigator({
 
   const filteredSystems = useMemo(() => {
     const list = systems.filter((sys) => {
+      if (systemFilter === 'assets' && (sys.spacecraftCount ?? 0) === 0 && (sys.terrestrialCount ?? 0) === 0) return false
       if (systemFilter === 'wet' && (sys.wetWorldCount ?? 0) === 0) return false
       if (systemFilter === 'planets' && (sys.planetCount ?? 0) === 0) return false
       if (systemFilter === 'active' && !sys.isActive) return false
@@ -192,6 +196,11 @@ export default function ObjectNavigator({
     })
 
     return list.sort((a, b) => {
+      if (systemSort === 'assets') {
+        const aTotal = (a.spacecraftCount ?? 0) + (a.terrestrialCount ?? 0)
+        const bTotal = (b.spacecraftCount ?? 0) + (b.terrestrialCount ?? 0)
+        if (bTotal !== aTotal) return bTotal - aTotal
+      }
       if (systemSort === 'name') return a.displayName.localeCompare(b.displayName, undefined, { numeric: true })
       if (systemSort === 'planets') {
         return ((b.planetCount ?? -1) - (a.planetCount ?? -1)) || (a.distanceLightYears ?? 0) - (b.distanceLightYears ?? 0)
@@ -202,6 +211,40 @@ export default function ObjectNavigator({
       return (a.distanceLightYears ?? 0) - (b.distanceLightYears ?? 0) || a.displayName.localeCompare(b.displayName)
     })
   }, [systems, systemFilter, systemSort, query])
+
+  const filteredGlobalAssets = useMemo(() => {
+    if (!campaignAssets || campaignAssets.systems.length === 0) return []
+    if (!query) return campaignAssets.systems
+    return campaignAssets.systems
+      .map((sys) => {
+        const sysMatches =
+          sys.displayName.toLowerCase().includes(query) ||
+          sys.systemId.toLowerCase().includes(query)
+        if (sysMatches) return sys
+        const spacecraft = sys.spacecraft.filter(
+          (s) => s.name.toLowerCase().includes(query) || s.id.toLowerCase().includes(query) || 'ship'.includes(query),
+        )
+        const bodies = sys.bodies
+          .map((body) => {
+            const bodyMatches =
+              body.bodyName.toLowerCase().includes(query) ||
+              body.bodyId.toLowerCase().includes(query)
+            if (bodyMatches) return body
+            const entries = body.entries.filter(
+              (e) =>
+                e.label.toLowerCase().includes(query) ||
+                e.kind.toLowerCase().includes(query) ||
+                e.domain.toLowerCase().includes(query) ||
+                e.operationalState.toLowerCase().includes(query),
+            )
+            return entries.length > 0 ? { ...body, entries } : null
+          })
+          .filter((b): b is NonNullable<typeof b> => b !== null)
+        if (spacecraft.length === 0 && bodies.length === 0) return null
+        return { ...sys, spacecraft, bodies }
+      })
+      .filter((s): s is NonNullable<typeof s> => s !== null)
+  }, [campaignAssets, query])
 
   const systemTree = useMemo(() => {
     if (!activeSystem) return null
@@ -282,8 +325,11 @@ export default function ObjectNavigator({
     [activeSystem, systems],
   )
 
-  const renderTerrestrialRow = (entry: TerrestrialTreeEntry) => {
-    const ref = terrestrialEntryRef(entry, activeSystemSector)
+  const renderTerrestrialRow = (
+    entry: TerrestrialTreeEntry,
+    sectorOverride?: { readonly x: number; readonly y: number; readonly z: number },
+  ) => {
+    const ref = terrestrialEntryRef(entry, sectorOverride ?? activeSystemSector)
     const key = objectRefKey(ref)
     return (
       <li key={key} className="nav-tree-row">
@@ -362,7 +408,7 @@ export default function ObjectNavigator({
         </div>
         {hasChildren && isExpanded && (
           <ul className="nav-tree-children">
-            {terrestrialChildren.map(renderTerrestrialRow)}
+            {terrestrialChildren.map((entry) => renderTerrestrialRow(entry))}
             {children.map(renderBranch)}
           </ul>
         )}
@@ -385,13 +431,159 @@ export default function ObjectNavigator({
         <input
           type="search"
           aria-label="Search objects and systems"
-          placeholder={family === 'seeded' ? 'Filter systems, bodies, ships…' : 'Filter bodies or ships…'}
+          placeholder={family === 'seeded' ? 'Find systems, ships, units…' : 'Filter bodies or ships…'}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
 
       <div className="nav-hint">Tap to focus · Double-click or hold for details</div>
+
+      {/* Global Deployed Forces Hierarchy (always accessible from anywhere in the galaxy!) */}
+      {family === 'seeded' && campaignAssets && (campaignAssets.totalSpacecraft > 0 || campaignAssets.totalTerrestrial > 0) && (
+        <section className="nav-section" aria-label="Deployed forces across galaxy">
+          <div className="nav-section-head">
+            <button
+              type="button"
+              className="nav-tree-toggle"
+              style={{ width: 'auto', padding: '0 0.2rem', gap: '0.25rem', display: 'inline-flex', alignItems: 'center' }}
+              aria-label={collapsed.has('section:deployed-forces') ? 'Expand Deployed Forces' : 'Collapse Deployed Forces'}
+              onClick={() => toggleCollapse('section:deployed-forces')}
+            >
+              <span>{collapsed.has('section:deployed-forces') ? '▸' : '▾'}</span>
+              <span className="nav-section-label">Deployed Forces</span>
+            </button>
+            <span className="nav-count" style={{ color: '#87e4bd' }}>
+              {campaignAssets.totalSpacecraft > 0 ? `▲${campaignAssets.totalSpacecraft}` : ''}
+              {campaignAssets.totalSpacecraft > 0 && campaignAssets.totalTerrestrial > 0 ? ' · ' : ''}
+              {campaignAssets.totalTerrestrial > 0 ? `◆${campaignAssets.totalTerrestrial}` : ''}
+            </span>
+          </div>
+
+          {!collapsed.has('section:deployed-forces') && (
+            filteredGlobalAssets.length > 0 ? (
+              <ul className="nav-tree-list">
+                {filteredGlobalAssets.map((assetSys) => {
+                  const sectorHint = { x: assetSys.sectorX, y: assetSys.sectorY, z: assetSys.sectorZ }
+                  const sysRef: GlobalObjectRef = { kind: 'system', systemId: assetSys.systemId, sectorHint }
+                  const sysKey = `assets:${assetSys.systemId}`
+                  const sysExpanded = !collapsed.has(sysKey)
+                  return (
+                    <li key={sysKey}>
+                      <div className="nav-tree-row">
+                        <button
+                          type="button"
+                          className="nav-tree-toggle"
+                          aria-label={sysExpanded ? `Collapse ${assetSys.displayName}` : `Expand ${assetSys.displayName}`}
+                          onClick={() => toggleCollapse(sysKey)}
+                        >
+                          {sysExpanded ? '▾' : '▸'}
+                        </button>
+                        <button
+                          type="button"
+                          className={`nav-tree-item ${selectedKey === objectRefKey(sysRef) ? 'selected' : ''}`}
+                          title={`${assetSys.displayName} — tap to jump to system`}
+                          {...rowHandlers(sysRef)}
+                        >
+                          <span className="nav-tree-name">
+                            <span className="nav-kind-dot" style={{ background: '#87e4bd' }} aria-hidden="true" />
+                            <span>{assetSys.displayName}</span>
+                          </span>
+                          <span className="nav-tree-tag ship">
+                            {assetSys.spacecraftCount > 0 ? `▲${assetSys.spacecraftCount}` : ''}
+                            {assetSys.spacecraftCount > 0 && assetSys.terrestrialCount > 0 ? ' ' : ''}
+                            {assetSys.terrestrialCount > 0 ? `◆${assetSys.terrestrialCount}` : ''}
+                          </span>
+                        </button>
+                      </div>
+
+                      {sysExpanded && (
+                        <ul className="nav-tree-children">
+                          {assetSys.spacecraft.map((ship) => {
+                            const shipRef: GlobalObjectRef = {
+                              kind: 'spacecraft',
+                              systemId: assetSys.systemId,
+                              spacecraftId: ship.id,
+                            }
+                            const shipKey = objectRefKey(shipRef)
+                            return (
+                              <li key={`asset-ship:${shipKey}`} className="nav-tree-row">
+                                <span className="nav-tree-toggle nav-tree-leaf" aria-hidden="true">
+                                  ▸
+                                </span>
+                                <button
+                                  type="button"
+                                  className={`nav-tree-item ${selectedKey === shipKey ? 'selected' : ''}`}
+                                  title={`${ship.name} in ${assetSys.displayName} — tap to focus, double-click or hold for details`}
+                                  {...rowHandlers(shipRef)}
+                                >
+                                  <span className="nav-tree-name">
+                                    <span className="nav-kind-dot" style={{ background: '#87e4bd' }} aria-hidden="true" />
+                                    <span>{ship.name}</span>
+                                  </span>
+                                  <span className="nav-tree-tag ship">ship</span>
+                                </button>
+                              </li>
+                            )
+                          })}
+
+                          {assetSys.bodies.map((body) => {
+                            const bodyRef: GlobalObjectRef = {
+                              kind: 'body',
+                              systemId: assetSys.systemId,
+                              bodyId: body.bodyId,
+                              sectorHint,
+                            }
+                            const bodyKey = `assets-body:${assetSys.systemId}:${body.bodyId}`
+                            const bodyExpanded = !collapsed.has(bodyKey)
+                            return (
+                              <li key={bodyKey}>
+                                <div className="nav-tree-row">
+                                  <button
+                                    type="button"
+                                    className="nav-tree-toggle"
+                                    aria-label={bodyExpanded ? `Collapse ${body.bodyName}` : `Expand ${body.bodyName}`}
+                                    onClick={() => toggleCollapse(bodyKey)}
+                                  >
+                                    {bodyExpanded ? '▾' : '▸'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`nav-tree-item ${selectedKey === objectRefKey(bodyRef) ? 'selected' : ''}`}
+                                    title={`${body.bodyName} (${body.summary.totalEntities} surface) — tap to open planetary workspace`}
+                                    onClick={() => onOpenDetails(bodyRef)}
+                                  >
+                                    <span className="nav-tree-name">
+                                      <span className="nav-kind-dot" style={{ background: '#6ab2dc' }} aria-hidden="true" />
+                                      <span>{body.bodyName}</span>
+                                    </span>
+                                    <span className="nav-tree-tag" style={{ color: '#efc46b' }}>
+                                      ◆{body.summary.totalEntities}
+                                    </span>
+                                  </button>
+                                </div>
+                                {bodyExpanded && body.entries.length > 0 && (
+                                  <ul className="nav-tree-children">
+                                    {body.entries.map((entry) => renderTerrestrialRow(entry, sectorHint))}
+                                  </ul>
+                                )}
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <p className="muted" style={{ margin: '0.15rem 0', fontSize: '0.73rem' }}>
+                No deployed units match “{search}”.
+              </p>
+            )
+          )}
+        </section>
+      )}
 
       {/* Active System Tree */}
       {activeSystem && systemTree && (
@@ -493,7 +685,7 @@ export default function ObjectNavigator({
 
           {objectFilter === 'terrestrial' && systemTree.matchingTerrestrial.length > 0 && (
             <ul className="nav-tree-list">
-              {systemTree.matchingTerrestrial.map(renderTerrestrialRow)}
+              {systemTree.matchingTerrestrial.map((entry) => renderTerrestrialRow(entry))}
             </ul>
           )}
 
@@ -520,6 +712,7 @@ export default function ObjectNavigator({
               onChange={(e) => setSystemSort(e.target.value as SystemSort)}
             >
               <option value="distance">Sort: Dist</option>
+              <option value="assets">Sort: Assets</option>
               <option value="name">Sort: Name</option>
               <option value="planets">Sort: Planets</option>
               <option value="active">Sort: Active</option>
@@ -530,6 +723,7 @@ export default function ObjectNavigator({
             {(
               [
                 ['all', 'All'],
+                ['assets', 'Assets'],
                 ['wet', 'Wet'],
                 ['planets', 'Planets'],
                 ['active', 'Active'],
@@ -550,6 +744,9 @@ export default function ObjectNavigator({
             {filteredSystems.slice(0, 150).map((sys) => {
               const ref: GlobalObjectRef = { kind: 'system', systemId: sys.systemId, sectorHint: sys.sectorHint }
               const key = objectRefKey(ref)
+              const hasShips = (sys.spacecraftCount ?? 0) > 0
+              const hasSurf = (sys.terrestrialCount ?? 0) > 0
+              const hasAnyAsset = hasShips || hasSurf
               return (
                 <li key={key} className="nav-tree-row">
                   <button
@@ -561,12 +758,14 @@ export default function ObjectNavigator({
                     <span className="nav-tree-name">
                       <span
                         className="nav-kind-dot"
-                        style={{ background: sys.isActive ? '#87e4bd' : '#efc46b' }}
+                        style={{ background: hasAnyAsset || sys.isActive ? '#87e4bd' : '#efc46b' }}
                         aria-hidden="true"
                       />
                       <span>{sys.displayName}</span>
                     </span>
-                    <span className={`nav-tree-tag ${sys.isActive ? 'ship' : ''}`}>
+                    <span className={`nav-tree-tag ${hasAnyAsset || sys.isActive ? 'ship' : ''}`}>
+                      {hasShips ? `▲${sys.spacecraftCount} ` : ''}
+                      {hasSurf ? `◆${sys.terrestrialCount} ` : ''}
                       {sys.spectralClass ? `${sys.spectralClass} ` : ''}
                       {sys.distanceLightYears != null ? `${sys.distanceLightYears.toFixed(1)} ly` : ''}
                     </span>

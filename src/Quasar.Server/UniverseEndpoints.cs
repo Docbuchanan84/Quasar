@@ -277,6 +277,14 @@ internal static class UniverseEndpoints
                     SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
             }));
 
+        api.MapGet("/assets", (string? mode, string? observerId,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetCampaignAssets(observer));
+            }));
+
         api.MapGet("/system/planetary/summary", (string systemId,
             string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
             HttpContext context, UniverseSession session) =>
