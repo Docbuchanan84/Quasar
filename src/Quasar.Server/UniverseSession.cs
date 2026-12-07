@@ -138,7 +138,8 @@ public sealed record ScopedBodyDefinitionView(
     bool? TidallyLocked = null,
     double? RotationPeriodHours = null,
     string? AtmosphereCompositionSummary = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BodyTerrestrialSummary? TerrestrialSummary = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BodyTerrestrialSummary? TerrestrialSummary = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SurfaceParityTier = null);
 
 public sealed record ScopedBeltView(
     string Id,
@@ -791,6 +792,14 @@ public sealed partial class UniverseSession
             var surfacePressurePa = desc?.SurfacePressurePa ?? envRef?.ReferencePressurePa?.Observation?.Value;
             var atmoSummary = bodySurveyed ? FormatAtmosphereComposition(envRef?.AtmosphereComposition?.Observation?.Value) : null;
             var bodySummary = bodySurveyed ? current.GetBodyTerrestrialSummary(summary.Id, body.Id) : null;
+            var parityTier = summary.IsAuthored && summary.Id == GalacticSectorRegistry.AuthoredSol.Id
+                ? SolBodyDescriptorCatalog.ClassifyTier(body.Id).ToString()
+                : shape?.Kind switch
+                {
+                    ReferenceSurfaceKind.SolidSurface => "BackboneSolidSurface",
+                    ReferenceSurfaceKind.AtmosphericPressureLevel => "PressureLevelAtmosphere",
+                    _ => "NonSurface",
+                };
             bodies.Add(new(
                 body.Id,
                 $"{summary.Id.Value}/{body.Id}",
@@ -818,7 +827,8 @@ public sealed partial class UniverseSession
                 bodySurveyed ? desc?.TidallyLocked : null,
                 bodySurveyed ? desc?.RotationPeriodHours : null,
                 atmoSummary,
-                bodySummary));
+                bodySummary,
+                parityTier));
         }
 
         var canSeeSystemTerrestrial = observer.Mode == UniverseViewMode.Omniscient || level >= SystemKnowledgeLevel.Visited;

@@ -1,5 +1,37 @@
 # Quasar decision record
 
+## Approved — Economy Gameplay V1 architecture, Sol surface parity, and phased roadmap (2026-12-07)
+
+**Status: Approved by owner ("Proceed according to your best recommendations"); Phase A implemented.**
+Authorized execution of [issue #128](https://github.com/Docbuchanan84/Quasar/issues/128)
+under the 8-phase roadmap (**A, B, C, D1, D2, E, F, G**, subordinate issues
+[#130](https://github.com/Docbuchanan84/Quasar/issues/130)–[#137](https://github.com/Docbuchanan84/Quasar/issues/137)):
+
+- **Primary runtime target:** Implement Economy Gameplay V1 on
+  `SeededCampaign` (`/api/universe/*`, evolving checkpoints to v2 /
+  `state_format = 1002` with backward-compatible v1 restore and zero SQLite
+  schema change), preserving Legacy `SystemLab` (`/api/lab`, v1–v14) intact and
+  adding dirty-only autosave/shutdown parity for `UniverseSession`.
+- **Sol surface parity (Phase A — Implemented, #130):** Preserve installed
+  scientific survey packs (`SurveyDerived`) and use a provenance-tagged
+  `PlanetaryBackbone` v2 (`6×64²`) deterministic fallback when packs are absent
+  and across all 22 applicable Sol moons, dwarf planets, and major asteroids
+  (Luna, Titan, Europa, Io, Ganymede, Callisto, Enceladus, Ceres, Pluto, etc.).
+  Attach an IAU-style mean-ellipsoid `MappingEquatorialRadiusKm` to slightly
+  triaxial bodies while retaining measured triaxial radii in physical metadata;
+  keep gas/ice giants on 1-bar atmospheric contracts and classify extreme
+  irregular small bodies explicitly as `SmallBodyAnchor`.
+- **Physical-constraint V1 economy & scheduler:** Physical scarcity of
+  materials, energy, workforce, transport, and build time governs V1 tradeoffs
+  (no abstract currency/banking in V1, retaining V2 seams); compact ~18–20
+  commodity catalog across Solid/Liquid/Gas/Refined/Parts; selectable
+  **Sol Industrialization (Luna Bootstrap)** preset targeting the First Playable
+  Luna Industrial Loop at Phase D1; unified heap-indexed piecewise-analytical
+  scheduler inside `SeededCampaign.AdvanceTo` (no external ECS or database).
+- **Deferred (unchanged):** Combat/weapons, live campaign migrations, and
+  private Tailscale host deployment remain deferred pending separate explicit
+  owner authorization.
+
 ## Approved — Unified Game Interface 0.1 shell, multiscale map, and host adapters (2026-12-05)
 
 **Status: Approved & Implemented (pending owner device/UX acceptance).** The owner

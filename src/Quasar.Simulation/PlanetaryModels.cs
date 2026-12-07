@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Quasar.Simulation;
 
@@ -41,18 +42,26 @@ public enum BodyPlacementCapabilities { None = 0, Ground = 1, Atmospheric = 2 }
 
 /// <summary>
 /// Reference geometry, independent of the legacy spacecraft clearance radius. An intermediate axis
-/// records a triaxial figure for inspection. Its geodetic mapping is not implemented in this model.
+/// records a triaxial figure for physical inspection and volume/density calculations. Slightly triaxial
+/// bodies may supply an IAU-style mean-ellipsoid <paramref name="MappingEquatorialRadiusKm"/> so
+/// geodetic mapping, tiles, and placement remain well-defined without falsifying measured triaxial radii.
 /// </summary>
 public sealed record BodyReferenceShape(double EquatorialRadiusKm, double PolarRadiusKm, ReferenceSurfaceKind Kind,
-    double? IntermediateRadiusKm = null, double? ReferencePressurePa = null, string? DatumId = null)
+    double? IntermediateRadiusKm = null, double? ReferencePressurePa = null, string? DatumId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? MappingEquatorialRadiusKm = null)
 {
-    public bool SupportsGeodeticCoordinates() => IntermediateRadiusKm is null || IntermediateRadiusKm == EquatorialRadiusKm;
+    [JsonIgnore]
+    public double GeodeticEquatorialRadiusKm => MappingEquatorialRadiusKm ?? EquatorialRadiusKm;
+
+    public bool SupportsGeodeticCoordinates() =>
+        IntermediateRadiusKm is null || IntermediateRadiusKm == EquatorialRadiusKm || MappingEquatorialRadiusKm is > 0;
 
     internal void Validate()
     {
         if (!double.IsFinite(EquatorialRadiusKm) || !double.IsFinite(PolarRadiusKm)
             || EquatorialRadiusKm <= 0 || PolarRadiusKm <= 0
             || IntermediateRadiusKm is { } intermediate && (!double.IsFinite(intermediate) || intermediate <= 0)
+            || MappingEquatorialRadiusKm is { } mapping && (!double.IsFinite(mapping) || mapping <= 0)
             || !Enum.IsDefined(Kind) || DatumId is not null && string.IsNullOrWhiteSpace(DatumId))
             throw new ArgumentException("A body reference shape requires finite positive radii and a valid reference kind.");
         if (ReferencePressurePa is { } pressure && (!double.IsFinite(pressure) || pressure <= 0)

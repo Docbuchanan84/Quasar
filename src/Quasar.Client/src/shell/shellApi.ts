@@ -444,7 +444,7 @@ export const shellApi = {
       readonly systemId: string
       readonly bodyId: string
       readonly entityId: string
-      readonly operation: 'direct' | 'route' | 'controls' | 'stop' | 'hold' | 'loiter' | 'cancel'
+      readonly operation: 'direct' | 'route' | 'update' | 'stop' | 'hold' | 'loiter' | 'cancel'
       readonly headingDegrees?: number | null
       readonly orderedSpeedMps?: number | null
       readonly targetDepthMetres?: number | null

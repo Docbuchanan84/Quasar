@@ -93,9 +93,10 @@ public static class PlanetaryCoordinates
         }
         var (sinLat, cosLat) = Math.SinCos(location.LatitudeRadians);
         var (sinLon, cosLon) = Math.SinCos(location.LongitudeRadians);
-        var ratio = shape.PolarRadiusKm / shape.EquatorialRadiusKm;
+        var eqKm = shape.GeodeticEquatorialRadiusKm;
+        var ratio = shape.PolarRadiusKm / eqKm;
         var denominator = double.Hypot(cosLat, ratio * sinLat);
-        var radial = (shape.EquatorialRadiusKm / denominator + location.HeightKm) * cosLat;
+        var radial = (eqKm / denominator + location.HeightKm) * cosLat;
         var position = new Position3(radial * cosLon, radial * sinLon,
             (shape.PolarRadiusKm * (ratio / denominator) + location.HeightKm) * sinLat);
         RequireFinite(position);
@@ -117,7 +118,7 @@ public static class PlanetaryCoordinates
 
         // Solve the ellipsoid normal equation within one quadrant. The height bound excludes
         // the deep interior where multiple intersecting ellipsoid normals can describe a point.
-        var a = shape.EquatorialRadiusKm;
+        var a = shape.GeodeticEquatorialRadiusKm;
         var b = shape.PolarRadiusKm;
         var ratio = b / a;
         var eccentricitySquared = 1 - ratio * ratio;
@@ -199,8 +200,9 @@ public static class PlanetaryCoordinates
 
     private static void RequireSupportedHeight(BodyReferenceShape shape, double heightKm)
     {
-        var minimumRadius = Math.Min(shape.EquatorialRadiusKm, shape.PolarRadiusKm);
-        var maximumRadius = Math.Max(shape.EquatorialRadiusKm, shape.PolarRadiusKm);
+        var eqKm = shape.GeodeticEquatorialRadiusKm;
+        var minimumRadius = Math.Min(eqKm, shape.PolarRadiusKm);
+        var maximumRadius = Math.Max(eqKm, shape.PolarRadiusKm);
         var minimumCurvatureRadius = minimumRadius * (minimumRadius / maximumRadius);
         if (!double.IsFinite(heightKm) || heightKm <= -minimumCurvatureRadius)
             throw new ArgumentOutOfRangeException(nameof(heightKm), "Height reaches the ambiguous deep interior of the reference ellipsoid.");
