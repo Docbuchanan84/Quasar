@@ -101,7 +101,9 @@ public sealed record ExtractorConfiguration(
     string? TargetDepositId,
     double NominalRateKgPerHour,
     double StorageCapacityKg,
-    bool Enabled = true);
+    bool Enabled = true,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledDesignId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? InstalledDesignRevision = null);
 
 /// <summary>Authoritative extraction state bound to a placed planetary facility.</summary>
 public sealed record ExtractionSiteRecord(
@@ -151,9 +153,19 @@ public sealed record EconomyStateDelta(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<PopulationCohort> PopulationCohorts = default,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<PassengerTransferOrder> PassengerTransfers = default)
+    ImmutableArray<PassengerTransferOrder> PassengerTransfers = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ObserverTechnologyState> TechnologyStates = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ResearchProjectOrder> ResearchOrders = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ComponentDesignRecord> ComponentDesigns = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<AssemblyDesignRecord> AssemblyDesigns = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<ManufacturedHardwareItem> ManufacturedHardware = default)
 {
-    public static EconomyStateDelta Empty { get; } = new([], [], [], [], [], [], [], [], [], [], [], [], []);
+    public static EconomyStateDelta Empty { get; } = new([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []);
 
     public bool IsEmpty =>
         ResourceSurveys.IsDefaultOrEmpty
@@ -168,7 +180,12 @@ public sealed record EconomyStateDelta(
         && ResupplyPolicies.IsDefaultOrEmpty
         && ScheduledCorridorServices.IsDefaultOrEmpty
         && PopulationCohorts.IsDefaultOrEmpty
-        && PassengerTransfers.IsDefaultOrEmpty;
+        && PassengerTransfers.IsDefaultOrEmpty
+        && TechnologyStates.IsDefaultOrEmpty
+        && ResearchOrders.IsDefaultOrEmpty
+        && ComponentDesigns.IsDefaultOrEmpty
+        && AssemblyDesigns.IsDefaultOrEmpty
+        && ManufacturedHardware.IsDefaultOrEmpty;
 }
 
 /// <summary>Observer-gated view of one finite deposit after applying survey knowledge and depletion.</summary>

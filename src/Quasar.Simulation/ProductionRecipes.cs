@@ -25,6 +25,7 @@ public static class ProductionCatalog
     public const string CapLifeSupport = "life-support";
     public const string CapHydroponics = "hydroponics";
     public const string CapCivicServices = "civic-services";
+    public const string CapResearchLab = "research-lab";
 
     private static readonly ImmutableArray<FacilityEnvironmentKind> AllEnvs =
         [FacilityEnvironmentKind.Surface, FacilityEnvironmentKind.Subterranean, FacilityEnvironmentKind.Orbital];
@@ -277,6 +278,19 @@ public static class ProductionCatalog
             ConstructionBom: [new(EconomyMaterials.StructuralFrames, 550), new(EconomyMaterials.PolymersFeedstock, 200), new(EconomyMaterials.ElectronicComponents, 200)],
             ConstructionWorkHours: 52,
             ServicesCapacity: 60),
+        new(
+            "research-lab",
+            "Engineering Research Laboratory",
+            "Applies Engineer cohorts and instrumentation power to unlock technologies in the civilian industrialization graph.",
+            [CapResearchLab],
+            AllEnvs,
+            PowerGenerationKw: 0,
+            PowerDemandKw: 110,
+            LaborDemand: 4,
+            ConstructionWorkRatePerHour: 0,
+            AddedStorage: [],
+            ConstructionBom: [new(EconomyMaterials.StructuralFrames, 650), new(EconomyMaterials.ElectronicComponents, 450), new(EconomyMaterials.MachineryParts, 250)],
+            ConstructionWorkHours: 72),
     ];
 
     public static ImmutableArray<ProductionRecipe> Recipes { get; } =

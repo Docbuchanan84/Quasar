@@ -1819,6 +1819,15 @@ export default function UnifiedGameApp() {
           activeTab={route.tab}
           activeSystem={activeSystemData}
           legacyShips={activeControlSnapshot?.world.objects.filter((o) => o.kind === 'spacecraft') ?? []}
+          seededInstanceId={seededInstanceId}
+          seededRevision={seededStatus?.revision ?? 0}
+          seededAtTicks={seededStatus?.atTicks}
+          seededRunning={Boolean(seededStatus?.running)}
+          observerMode={observerMode}
+          observerId={observerId}
+          onSeededRevisionBump={(nextRev) =>
+            setSeededStatus((prev) => (prev ? { ...prev, revision: nextRev, dirty: true } : prev))
+          }
           onTabChange={(tab) => goEngineering(tab)}
           onBackToMap={activeFamily && activeCampaignId ? goMap : undefined}
         />

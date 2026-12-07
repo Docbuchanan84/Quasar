@@ -1,5 +1,21 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase F: Civilian Component-Up Engineering, Persistent Design Catalog & Compact Technology Graph (#137)
+
+- **Compact 14-node technology graph & analytical research execution (`TechnologyGraph.cs`, `ProductionRecipes.cs`, `SeededCampaign.Engineering.cs`):**
+  - Added a declarative 4-tier, 14-node civilian industrialization technology DAG (`TechnologyCatalog`) spanning starter surface industry, deep subterranean drilling, cryogenic fluid handling, thin-atmosphere compression, heavy cargo frames, bioregenerative life support, multi-junction photovoltaics, high-density fission cores, robotics/automation, cislunar freight architectures, high-field torch nozzles, and outer-Sol cryo rigs.
+  - Added the composable `research-lab` module (included on **Lunar Base Alpha** in `SolIndustrialization`) executing analytical `ResearchProjectOrder`s on the unified min-heap (`ScheduledBoundaryDomain.ResearchOrder`) scaled by resident `Engineer` cohorts with zero per-second ticking.
+- **Parametric civilian engineering engine, immutable revision catalog & live hardware impact (`EngineeringDesignCatalog.cs`, `SeededCampaign.Engineering.cs`, `EconomyResourceState.cs`):**
+  - Implemented `ParametricEngineeringEvaluator` across 5 civilian component families (`ExcavationDrill`, `FluidPump`, `GasSeparator`, `CargoModule`, `PowerGenerator`) plus unified `FusionTorchDrive`, producing deterministic C# performance metrics, strict tech-prerequisite validation, exact BOMs, and contextual *"Teach While Designing"* explanations.
+  - Enforced immutable design revisions (`DesignId@Revision`): editing a validated design creates Revision `N+1` without ever mutating already-manufactured/installed Revision `N` hardware across save/restore.
+  - Added BOM-consuming `ManufactureComponentDesign`, live-impact `InstallManufacturedHardware` (upgrading real extractor nominal rates, facility power generation, and carrier cargo hold capacities), component-up `SaveAssemblyDesign` rollups, and `RefitSeededSpacecraftTorch` unifying Fusion Torch refits for Seeded campaigns.
+- **Scoped HTTP endpoints & Parametric SVG Engineering Workspace (`UniverseSession.Engineering.cs`, `UniverseEndpoints.cs`, `CivilianEngineeringPanel.tsx`, `EngineeringWorkspace.tsx`, `UnifiedGameApp.tsx`, `shellApi.ts`):**
+  - Added `/api/universe/engineering/state`, `/preview`, `/design/save`, `/assembly/save`, `/manufacture`, `/install`, `/research/start`, and `/torch/refit`.
+  - Upgraded `EngineeringWorkspace` with live auto-reshaping **parametric SVG technical schematics** for all 5 civilian component families, inline teaching cards, Vehicle/Ship/Facility Assembler, interactive 4-tier Technology Graph, and preserved Fusion Torch Designer.
+- **Verification (`EconomyEngineeringAndTechTests.cs`):**
+  - Verified the complete `Research -> Validate -> Manufacture (real BOM) -> Install` loop on Luna (`deep-drilling` -> `2.2 m` titanium `ExcavationDrill` boosting real `Tranquillitatis Mine` output > 4× baseline), Revision 1 immutability across Revision 2 edits & checkpoint restore, `CargoModule` rover hold upgrade, `PowerGenerator` solar array upgrade, component-up `AssemblyDesign` rollup, and live Seeded Fusion Torch refit.
+- **Next step:** Begin **Phase G (#136) — Multi-scale economy overview, Seeded campaign autosave lifecycle, Sol & generated-system parity, scale benchmarks & Economy Gameplay V1 gate**.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase E: Population Cohorts, Workforce Allocation & Settlement Support (#135)
 
 - **Population cohorts, environment-aware life support & non-double-booked workforce allocator (`PopulationCohorts.cs`, `IndustrialFacilities.cs`, `ProductionRecipes.cs`):**

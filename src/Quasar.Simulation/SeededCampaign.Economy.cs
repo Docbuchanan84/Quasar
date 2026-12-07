@@ -53,6 +53,7 @@ public sealed partial class SeededCampaign
         economicFacilities.Clear();
         ClearLogisticsStateLocked();
         ClearPopulationStateLocked();
+        ClearEngineeringStateLocked();
         nextSurveyOrderSeq = 1;
         nextFacilityItemSeq = 1;
 
@@ -137,6 +138,12 @@ public sealed partial class SeededCampaign
             delta.ResupplyPolicies,
             delta.ScheduledCorridorServices);
         RestorePopulationLocked(delta.PopulationCohorts, delta.PassengerTransfers);
+        RestoreEngineeringLocked(
+            delta.TechnologyStates,
+            delta.ResearchOrders,
+            delta.ComponentDesigns,
+            delta.AssemblyDesigns,
+            delta.ManufacturedHardware);
         RebuildAllBoundariesLocked();
     }
 
@@ -163,11 +170,13 @@ public sealed partial class SeededCampaign
         var facilities = ExportFacilitiesLocked();
         var (haulOrders, links, shipCargo, stoTransfers, policies, corridors) = ExportLogisticsLocked();
         var (cohorts, paxTransfers) = ExportPopulationLocked();
+        var (tech, research, designs, assemblies, hardware) = ExportEngineeringLocked();
 
         var delta = new EconomyStateDelta(
             surveys, orders, depletions, sites, facilities,
             haulOrders, links, shipCargo, stoTransfers, policies, corridors,
-            cohorts, paxTransfers);
+            cohorts, paxTransfers,
+            tech, research, designs, assemblies, hardware);
         return delta.IsEmpty ? null : delta;
     }
 
