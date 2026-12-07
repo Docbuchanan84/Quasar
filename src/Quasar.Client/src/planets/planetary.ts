@@ -4,6 +4,7 @@ import type { ClockSnapshot } from '../SimulationClock'
 import type { TerrainDisplay } from './planetGeography'
 
 export const mvpFixtureKinds = [
+  { kind: 'cargoRover', label: 'Cargo Rover', color: 0x38d9c0, domain: 'Land (15 t Cargo)', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
   { kind: 'tankCompany', label: 'Tank Company', color: 0xe5b85a, domain: 'Land', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 14 },
   { kind: 'navalShip', label: 'Naval Ship', color: 0x5ec6f2, domain: 'Ocean / Sea (eligible fluid)', allowDepth: false, allowAltitude: false, defaultDepthMetres: 0, minDepthMetres: 0, maxDepthMetres: 0, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },
   { kind: 'submarine', label: 'Submarine', color: 0x3a82c4, domain: 'Submerged (eligible fluid)', allowDepth: true, allowAltitude: false, defaultDepthMetres: 120, minDepthMetres: 20, maxDepthMetres: 6000, defaultAltitudeKm: 0, minAltitudeKm: 0, maxAltitudeKm: 0, defaultQuantity: 1 },

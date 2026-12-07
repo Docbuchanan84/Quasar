@@ -489,6 +489,72 @@ export type FacilityMutationView = {
   readonly facility?: FacilityView | null
 }
 
+export type CargoCarrierView = {
+  readonly entityId: string
+  readonly label: string
+  readonly kind: string
+  readonly maxMassKg: number
+  readonly storedMassKg: number
+  readonly stocks: readonly CommodityStockView[]
+}
+
+export type TransportOrderView = {
+  readonly orderId: string
+  readonly ownerId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly domain: string
+  readonly carrierEntityId: string
+  readonly originFacilityId: string
+  readonly destinationFacilityId: string
+  readonly commodityId: string
+  readonly targetMassKg: number
+  readonly repeat: boolean
+  readonly state: string
+  readonly reservedMassKg: number
+  readonly loadedMassKg: number
+  readonly tripsCompleted: number
+  readonly totalDeliveredKg: number
+  readonly statusMessage: string | null
+  readonly actionCompletesAtTicks: string | null
+}
+
+export type InfrastructureLinkView = {
+  readonly linkId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly ownerId: string
+  readonly kind: string
+  readonly fromFacilityId: string
+  readonly toFacilityId: string
+  readonly fromLatitudeDegrees: number
+  readonly fromLongitudeDegrees: number
+  readonly toLatitudeDegrees: number
+  readonly toLongitudeDegrees: number
+  readonly lengthKm: number
+  readonly speedBonusFactor: number
+  readonly powerTransferCapacityKw: number
+}
+
+export type BodyLogisticsView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly systemId: string
+  readonly bodyId: string
+  readonly atTicks: string
+  readonly carriers: readonly CargoCarrierView[]
+  readonly transportOrders: readonly TransportOrderView[]
+  readonly infrastructureLinks: readonly InfrastructureLinkView[]
+}
+
+export type LogisticsMutationView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly logistics: BodyLogisticsView
+  readonly order?: TransportOrderView | null
+  readonly link?: InfrastructureLinkView | null
+}
+
 export const shellApi = {
   getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
   listCheckpoints: (campaignId: string, signal?: AbortSignal) =>
@@ -930,6 +996,86 @@ export const shellApi = {
   ) =>
     postJson<FacilityMutationView>(
       '/api/universe/economy/facilities/order/remove',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  getBodyLogistics: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    bodyId: string,
+    sectorHint?: { readonly x: number; readonly y: number; readonly z: number },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ systemId, bodyId, mode, observerId })
+    if (sectorHint) {
+      params.set('sectorX', String(sectorHint.x))
+      params.set('sectorY', String(sectorHint.y))
+      params.set('sectorZ', String(sectorHint.z))
+    }
+    return getJson<BodyLogisticsView>(`/api/universe/economy/logistics?${params.toString()}`, signal, observerHeaders(mode))
+  },
+  assignHaulOrder: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly carrierEntityId: string
+      readonly originFacilityId: string
+      readonly destinationFacilityId: string
+      readonly commodityId: string
+      readonly targetMassKg: number
+      readonly repeat?: boolean
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/logistics/haul',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  cancelHaulOrder: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly orderId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/logistics/cancel',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  buildInfrastructure: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly kind: 'GradedRoad' | 'PowerConduit'
+      readonly fromFacilityId: string
+      readonly toFacilityId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<LogisticsMutationView>(
+      '/api/universe/economy/infrastructure/build',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),

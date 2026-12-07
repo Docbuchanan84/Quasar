@@ -487,7 +487,7 @@ public sealed partial class SeededCampaign
             return string.CompareOrdinal(a.Id, b.Id);
         });
 
-        var updatedList = new List<(ScopedPlanetaryEntityRecord Record, PlanetarySpatialRegion? Region)>(moving.Count);
+        var updatedList = new List<(ScopedPlanetaryEntityRecord Record, PlanetarySpatialRegion? Region, PlanetaryGeography.PlanetaryWorld World, bool Arrived)>(moving.Count);
 
         foreach (var entity in moving)
         {
@@ -500,20 +500,21 @@ public sealed partial class SeededCampaign
             }
 
             var updated = PlanetaryOperationsEngine.AdvanceEntityToTick(entity, world, targetTicks, pendingEvents);
+            var arrived = entity.ActiveRoute is not null && updated.ActiveRoute is null;
             PlanetarySpatialRegion? region = null;
             if (world.Shape is { } shape && shape.SupportsGeodeticCoordinates())
             {
                 var sampled = PlanetaryOperationsEngine.SampleEntity(updated, world, targetTicks);
                 region = sampled.SpatialRegion;
             }
-            updatedList.Add((updated, region));
+            updatedList.Add((updated, region, world, arrived));
         }
 
         // Commit updated records, reschedule next boundary in min-heap, and sync spatial slots cleanly.
         var slotUpdates = new List<(BodySpatialSlot Slot, PlanetarySpatialEntry Entry)>();
         lock (gate)
         {
-            foreach (var (updated, region) in updatedList)
+            foreach (var (updated, region, _, _) in updatedList)
             {
                 if (!planetaryEntities.ContainsKey(updated.Id)) continue;
                 planetaryEntities[updated.Id] = updated;
@@ -526,6 +527,13 @@ public sealed partial class SeededCampaign
         }
         foreach (var (slot, entry) in slotUpdates)
             slot.Upsert(entry);
+
+        // Immediately advance any transport orders whose carrier just reached its waypoint/facility.
+        foreach (var (updated, _, world, arrived) in updatedList)
+        {
+            if (arrived && updated.Kind == PlanetaryEntityKind.CargoRover)
+                OnPlanetaryEntityArrivedForLogistics(updated.Id, world, targetTicks, pendingEvents);
+        }
     }
 
     public string? TryGetPlanetaryEntityLabel(string entityId)
@@ -639,6 +647,7 @@ public sealed partial class SeededCampaign
             {
                 case PlanetaryEntityKind.TankCompany:
                 case PlanetaryEntityKind.GroundVehicle:
+                case PlanetaryEntityKind.CargoRover:
                     ground++;
                     break;
                 case PlanetaryEntityKind.NavalShip:
@@ -780,8 +789,14 @@ public sealed partial class SeededCampaign
             TargetAltitudeKm: effectiveMobility.Domain == PlanetaryPlacementDomain.Atmospheric ? evaluation.ResolvedLocation.HeightKm : null,
             OperationalState: initialState,
             StatusReason: isFixedWing ? $"Airborne loiter at {evaluation.ResolvedLocation.HeightKm:0.2} km." : evaluation.Reason,
-            Notifications: notifications ?? PlanetaryNotificationPreferences.Default,
-            LastUpdatedTicks: nowTicks);
+            Notifications: notifications ?? (kind == PlanetaryEntityKind.CargoRover
+                ? new PlanetaryNotificationPreferences(InterruptOnArrival: false, InterruptOnWaypoint: false, InterruptOnObstruction: true, InterruptOnVerticalComplete: false, RecordEvents: false)
+                : PlanetaryNotificationPreferences.Default),
+            LastUpdatedTicks: nowTicks,
+            CargoHold: kind == PlanetaryEntityKind.CargoRover
+                ? LocationInventory.CreateEmpty(id, string.IsNullOrWhiteSpace(ownerId) ? "civ-sol" : ownerId.Trim(),
+                    CargoHoldSpec.CargoRoverDefault.ToPoolCapacities())
+                : null);
 
         var bodyKey = BodyScopeKey(systemId.Value, bodyId);
         BodySpatialSlot? slot;

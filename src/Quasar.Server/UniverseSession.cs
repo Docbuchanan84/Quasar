@@ -238,6 +238,8 @@ public sealed partial class UniverseSession
 
     public static ImmutableArray<UniversePresetOption> Presets { get; } =
     [
+        new("sol-industrialization", "Sol Industrialization (Luna Bootstrap)", UniversePresets.DevSmall.RadiusLightYears / 3.261563777,
+            UniversePresets.DevSmall.SectorWidthLightYears / 3.261563777, UniversePresets.DevSmall.SampledSystemsPerCubicParsec),
         new("dev-small", "Dev Small (~15–30 systems)", UniversePresets.DevSmall.RadiusLightYears / 3.261563777,
             UniversePresets.DevSmall.SectorWidthLightYears / 3.261563777, UniversePresets.DevSmall.SampledSystemsPerCubicParsec),
         new("dev-medium", "Dev Medium (~150–300 systems)", UniversePresets.DevMedium.RadiusLightYears / 3.261563777,
@@ -313,6 +315,7 @@ public sealed partial class UniverseSession
         var seed = string.IsNullOrWhiteSpace(seedHex)
             ? new UniverseSeed(Guid.NewGuid().ToString("N"))
             : new UniverseSeed(seedHex.Trim());
+        var normalizedPreset = presetId?.Trim().ToLowerInvariant();
         var region = ResolvePreset(presetId);
         var manifest = UniversePresets.CreateManifest(seed, region);
         var created = SeededCampaign.Create(manifest);
@@ -326,6 +329,11 @@ public sealed partial class UniverseSession
                 customName: "Pathfinder",
                 explicitShipId: SystemLab.ShipId,
                 observerIdToMarkVisited: null);
+        }
+
+        if (string.Equals(normalizedPreset, "sol-industrialization", StringComparison.Ordinal))
+        {
+            created.SeedSolIndustrializationLunaBootstrap(surveyPacks);
         }
 
         var storedInfo = store.CreateSeededCampaign(displayName.Trim(), GameBuild, created);
@@ -1132,7 +1140,7 @@ public sealed partial class UniverseSession
     private static UniverseGenerationRegion ResolvePreset(string? presetId) =>
         (presetId?.Trim().ToLowerInvariant()) switch
         {
-            null or "" or "dev-small" => UniversePresets.DevSmall,
+            null or "" or "dev-small" or "sol-industrialization" => UniversePresets.DevSmall,
             "dev-medium" => UniversePresets.DevMedium,
             "local-100ly" => UniversePresets.Local100LightYears,
             _ => throw new ArgumentException($"Unknown universe preset '{presetId}'.")

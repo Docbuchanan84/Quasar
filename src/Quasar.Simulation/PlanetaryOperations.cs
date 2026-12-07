@@ -233,12 +233,37 @@ public sealed record PlanetaryMobilityProfile(
         EligibleLiquids: [],
         ProfileName: "Stationary Facility");
 
+    public static readonly PlanetaryMobilityProfile CargoRoverDefault = new(
+        Domain: PlanetaryPlacementDomain.LandSurface,
+        Propulsion: TankCompanyDefault.Propulsion,
+        MaxSpeedMps: 14.0,
+        CruiseSpeedMps: 11.0,
+        CreepSpeedMps: 3.5,
+        MinAirspeedMps: 0.0,
+        AccelerationMps2: 1.2,
+        DecelerationMps2: 2.0,
+        TurnRateDegPerSec: 18.0,
+        MaxSlopeDegrees: 28.0,
+        MinDraftMetres: 0,
+        MinDepthMetres: 0,
+        MaxDepthMetres: 0,
+        VerticalRateMps: 0,
+        MinAtmosphereDensityKgPerM3: 0,
+        ReferenceAtmosphereDensityKgPerM3: 0,
+        MaxAltitudeKm: 0,
+        MinAglMetres: 0,
+        CanHover: false,
+        CanCrossRivers: false,
+        EligibleLiquids: [],
+        ProfileName: "Civilian Cargo Rover (15 t)");
+
     public static readonly PlanetaryMobilityProfile StationarySubterraneanDefault =
         StationaryLandDefault with { Domain = PlanetaryPlacementDomain.SubterraneanLand, ProfileName = "Subterranean Complex" };
 
     public static PlanetaryMobilityProfile DefaultFor(PlanetaryEntityKind kind) => kind switch
     {
         PlanetaryEntityKind.TankCompany => TankCompanyDefault,
+        PlanetaryEntityKind.CargoRover => CargoRoverDefault,
         PlanetaryEntityKind.GroundVehicle => TankCompanyDefault with { MaxSpeedMps = 14.0, CruiseSpeedMps = 10.0, ProfileName = "Light Ground Vehicle" },
         PlanetaryEntityKind.NavalShip => NavalShipDefault,
         PlanetaryEntityKind.Submarine => SubmarineDefault,

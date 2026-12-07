@@ -19,6 +19,7 @@ import {
 import TerrestrialOpsPanel from '../planets/TerrestrialOpsPanel.tsx'
 import ResourceEconomyPanel from '../planets/ResourceEconomyPanel.tsx'
 import FacilityIndustryPanel from '../planets/FacilityIndustryPanel.tsx'
+import LogisticsPanel from '../planets/LogisticsPanel.tsx'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
 import earthTexture from '../planets/textures/earth.webp'
 import marsTexture from '../planets/textures/mars.webp'
@@ -473,6 +474,24 @@ function SeededBodyGeographyPanel({
           mode={mode}
           observerId={observerId}
           entities={placedEntities}
+          selectedEntityId={selectedEntityId}
+          onRevisionBump={onRevisionBump}
+        />
+      )}
+
+      {canRenderMap && body.hasSolidSurface && (
+        <LogisticsPanel
+          systemId={system.systemId}
+          sectorHint={system.sectorHint}
+          bodyId={body.localId}
+          bodyName={body.name}
+          instanceId={instanceId}
+          revision={revision}
+          atTicks={atTicks}
+          running={running}
+          mode={mode}
+          observerId={observerId}
+          materials={economyMaterials}
           selectedEntityId={selectedEntityId}
           onRevisionBump={onRevisionBump}
         />

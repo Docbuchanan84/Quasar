@@ -494,6 +494,50 @@ internal static class UniverseEndpoints
                     request.FromFacilityId, request.ToFacilityId, request.CommodityId, request.MassKg,
                     request.AllowPartial ?? false));
             }));
+
+        api.MapGet("/economy/logistics", (string systemId, string bodyId,
+            string? mode, string? observerId, int? sectorX, int? sectorY, int? sectorZ,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetBodyLogistics(observer, systemId, bodyId,
+                    SectorHint(sectorX, sectorY, sectorZ)));
+            }));
+
+        api.MapPost("/economy/logistics/haul", (AssignHaulOrderRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.AssignHaulOrder(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.CarrierEntityId, request.OriginFacilityId, request.DestinationFacilityId,
+                        request.CommodityId, request.TargetMassKg, request.Repeat ?? false),
+                    statusCode: StatusCodes.Status201Created);
+            }));
+
+        api.MapPost("/economy/logistics/cancel", (CancelHaulOrderRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Ok(session.CancelHaulOrder(request.Version, observer, request.SystemId, request.BodyId,
+                    SectorHint(request.SectorX, request.SectorY, request.SectorZ), request.OrderId));
+            }));
+
+        api.MapPost("/economy/infrastructure/build", (BuildInfrastructureRequest request,
+            HttpContext context, UniverseSession session) =>
+            Handle(() =>
+            {
+                var observer = Authorize(context, session, request.Mode, request.ObserverId);
+                return Results.Json(
+                    session.BuildInfrastructure(request.Version, observer, request.SystemId, request.BodyId,
+                        SectorHint(request.SectorX, request.SectorY, request.SectorZ),
+                        request.Kind, request.FromFacilityId, request.ToFacilityId),
+                    statusCode: StatusCodes.Status201Created);
+            }));
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)
@@ -709,6 +753,28 @@ internal static class UniverseEndpoints
 
     private sealed record TransferFacilityStockRequest(string InstanceId, long Revision, string SystemId, string BodyId,
         string FromFacilityId, string ToFacilityId, string CommodityId, double MassKg, bool? AllowPartial = false,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record AssignHaulOrderRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string CarrierEntityId, string OriginFacilityId, string DestinationFacilityId, string CommodityId,
+        double TargetMassKg, bool? Repeat = false,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record CancelHaulOrderRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string OrderId,
+        string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
+    {
+        public SessionVersion Version => new(InstanceId, Revision);
+    }
+
+    private sealed record BuildInfrastructureRequest(string InstanceId, long Revision, string SystemId, string BodyId,
+        string Kind, string FromFacilityId, string ToFacilityId,
         string? Mode = null, string? ObserverId = null, int? SectorX = null, int? SectorY = null, int? SectorZ = null)
     {
         public SessionVersion Version => new(InstanceId, Revision);

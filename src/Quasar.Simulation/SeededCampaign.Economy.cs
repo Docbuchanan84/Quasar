@@ -51,8 +51,11 @@ public sealed partial class SeededCampaign
         depositDepletions.Clear();
         extractionSites.Clear();
         economicFacilities.Clear();
+        transportOrders.Clear();
+        infrastructureLinks.Clear();
         nextSurveyOrderSeq = 1;
         nextFacilityItemSeq = 1;
+        nextLogisticsSeq = 1;
 
         if (delta is null || delta.IsEmpty)
         {
@@ -127,6 +130,7 @@ public sealed partial class SeededCampaign
         }
 
         RestoreFacilitiesLocked(delta.Facilities);
+        RestoreLogisticsLocked(delta.TransportOrders, delta.InfrastructureLinks);
         RebuildAllBoundariesLocked();
     }
 
@@ -151,8 +155,9 @@ public sealed partial class SeededCampaign
             .ThenBy(s => s.EntityId, StringComparer.Ordinal)
             .ToImmutableArray();
         var facilities = ExportFacilitiesLocked();
+        var (haulOrders, links) = ExportLogisticsLocked();
 
-        var delta = new EconomyStateDelta(surveys, orders, depletions, sites, facilities);
+        var delta = new EconomyStateDelta(surveys, orders, depletions, sites, facilities, haulOrders, links);
         return delta.IsEmpty ? null : delta;
     }
 
