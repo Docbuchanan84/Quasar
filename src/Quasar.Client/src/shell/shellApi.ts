@@ -338,6 +338,157 @@ export type EconomyMutationView = {
   readonly configuredSite?: ExtractionSiteView | null
 }
 
+export type CommodityQuantityView = {
+  readonly commodityId: string
+  readonly massKg: number
+}
+
+export type StoragePoolCapacityView = {
+  readonly form: string
+  readonly maxMassKg: number
+  readonly maxVolumeM3: number
+}
+
+export type FacilityModuleBlueprintView = {
+  readonly blueprintId: string
+  readonly name: string
+  readonly summary: string
+  readonly capabilityTags: readonly string[]
+  readonly allowedEnvironments: readonly string[]
+  readonly powerGenerationKw: number
+  readonly powerDemandKw: number
+  readonly laborDemand: number
+  readonly constructionWorkRatePerHour: number
+  readonly addedStorage: readonly StoragePoolCapacityView[]
+  readonly constructionBom: readonly CommodityQuantityView[]
+  readonly constructionWorkHours: number
+}
+
+export type ProductionRecipeView = {
+  readonly recipeId: string
+  readonly name: string
+  readonly requiredCapability: string
+  readonly inputs: readonly CommodityQuantityView[]
+  readonly outputs: readonly CommodityQuantityView[]
+  readonly tailingsKg: number
+  readonly baseDurationHours: number
+  readonly powerDemandKw: number
+  readonly laborDemand: number
+  readonly requiredTechId?: string | null
+}
+
+export type EconomyCatalogView = {
+  readonly materials: readonly EconomyCommodityView[]
+  readonly moduleBlueprints: readonly FacilityModuleBlueprintView[]
+  readonly recipes: readonly ProductionRecipeView[]
+}
+
+export type InstalledFacilityModuleView = {
+  readonly moduleId: string
+  readonly blueprintId: string
+  readonly scale: number
+  readonly enabled: boolean
+  readonly state: string
+}
+
+export type ProductionOrderView = {
+  readonly orderId: string
+  readonly recipeId: string
+  readonly priority: number
+  readonly mode: string
+  readonly remainingBatches: number | null
+  readonly enabled: boolean
+  readonly completedBatches: number
+}
+
+export type EvaluatedOrderStateView = {
+  readonly orderId: string
+  readonly recipeId: string
+  readonly utilization: number
+  readonly batchesPerHour: number
+  readonly bottleneck: string
+  readonly statusMessage: string
+}
+
+export type ConstructionProjectView = {
+  readonly projectId: string
+  readonly blueprintId: string
+  readonly targetModuleId: string | null
+  readonly completesFacility: boolean
+  readonly requiredMaterials: readonly CommodityQuantityView[]
+  readonly deliveredMaterials: readonly CommodityQuantityView[]
+  readonly totalWorkHours: number
+  readonly completedWorkHours: number
+  readonly state: string
+}
+
+export type EvaluatedConstructionStateView = {
+  readonly projectId: string
+  readonly blueprintId: string
+  readonly materialFraction: number
+  readonly workFraction: number
+  readonly workRatePerHour: number
+  readonly bottleneck: string
+  readonly statusMessage: string
+}
+
+export type StoragePoolUsageView = {
+  readonly form: string
+  readonly usedMassKg: number
+  readonly maxMassKg: number
+  readonly usedVolumeM3: number
+  readonly maxVolumeM3: number
+}
+
+export type CommodityStockView = {
+  readonly commodityId: string
+  readonly storedKg: number
+  readonly reservedKg: number
+  readonly availableKg: number
+}
+
+export type FacilityView = {
+  readonly facilityId: string
+  readonly systemId: string
+  readonly bodyId: string
+  readonly ownerId: string
+  readonly name: string
+  readonly environmentKind: string
+  readonly operationalState: string
+  readonly seedWorkforceCapacity: number
+  readonly lastMaterializedTicks: string
+  readonly powerGeneratedKw: number
+  readonly powerDemandedKw: number
+  readonly laborAvailable: number
+  readonly laborUsed: number
+  readonly overallThroughputFactor: number
+  readonly primaryBottleneck: string
+  readonly nextCausalTick: string | null
+  readonly modules: readonly InstalledFacilityModuleView[]
+  readonly orders: readonly ProductionOrderView[]
+  readonly evaluatedOrders: readonly EvaluatedOrderStateView[]
+  readonly constructionQueue: readonly ConstructionProjectView[]
+  readonly activeConstruction: EvaluatedConstructionStateView | null
+  readonly storagePools: readonly StoragePoolUsageView[]
+  readonly stocks: readonly CommodityStockView[]
+}
+
+export type BodyFacilitiesView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly systemId: string
+  readonly bodyId: string
+  readonly atTicks: string
+  readonly facilities: readonly FacilityView[]
+}
+
+export type FacilityMutationView = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly bodyFacilities: BodyFacilitiesView
+  readonly facility?: FacilityView | null
+}
+
 export const shellApi = {
   getState: (signal?: AbortSignal) => getJson<ShellStateView>('/api/shell/state', signal),
   listCheckpoints: (campaignId: string, signal?: AbortSignal) =>
@@ -672,6 +823,113 @@ export const shellApi = {
   ) =>
     postJson<EconomyMutationView>(
       '/api/universe/economy/extractor/configure',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  getEconomyCatalog: (signal?: AbortSignal) =>
+    getJson<EconomyCatalogView>('/api/universe/economy/catalog', signal),
+  getBodyFacilities: (
+    mode: UniverseMode,
+    observerId: string,
+    systemId: string,
+    bodyId: string,
+    sectorHint?: { readonly x: number; readonly y: number; readonly z: number },
+    signal?: AbortSignal,
+  ) => {
+    const params = new URLSearchParams({ systemId, bodyId, mode, observerId })
+    if (sectorHint) {
+      params.set('sectorX', String(sectorHint.x))
+      params.set('sectorY', String(sectorHint.y))
+      params.set('sectorZ', String(sectorHint.z))
+    }
+    return getJson<BodyFacilitiesView>(`/api/universe/economy/facilities?${params.toString()}`, signal, observerHeaders(mode))
+  },
+  initializeFacility: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly entityId?: string | null
+      readonly name?: string | null
+      readonly starterModuleBlueprints?: readonly string[]
+      readonly seedWorkforceCapacity?: number
+      readonly startOperational?: boolean
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<FacilityMutationView>(
+      '/api/universe/economy/facilities/initialize',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  queueFacilityModule: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly facilityId: string
+      readonly blueprintId: string
+      readonly scale?: number
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<FacilityMutationView>(
+      '/api/universe/economy/facilities/module/queue',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  setFacilityOrder: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly facilityId: string
+      readonly recipeId: string
+      readonly priority?: number
+      readonly orderMode?: 'Continuous' | 'FixedBatches'
+      readonly targetBatches?: number | null
+      readonly enabled?: boolean
+      readonly existingOrderId?: string | null
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<FacilityMutationView>(
+      '/api/universe/economy/facilities/order/set',
+      { ...body, mode, observerId },
+      observerHeaders(mode),
+    ),
+  removeFacilityOrder: (
+    mode: UniverseMode,
+    observerId: string,
+    body: {
+      readonly instanceId: string
+      readonly revision: number
+      readonly systemId: string
+      readonly bodyId: string
+      readonly facilityId: string
+      readonly orderId: string
+      readonly sectorX?: number
+      readonly sectorY?: number
+      readonly sectorZ?: number
+    },
+  ) =>
+    postJson<FacilityMutationView>(
+      '/api/universe/economy/facilities/order/remove',
       { ...body, mode, observerId },
       observerHeaders(mode),
     ),

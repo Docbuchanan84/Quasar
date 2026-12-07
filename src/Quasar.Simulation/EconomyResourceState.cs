@@ -133,15 +133,18 @@ public sealed record EconomyStateDelta(
     ImmutableArray<ObserverResourceSurveyState> ResourceSurveys,
     ImmutableArray<ResourceSurveyOrder> ActiveSurveyOrders,
     ImmutableArray<DepositDepletionRecord> DepositDepletions,
-    ImmutableArray<ExtractionSiteRecord> ExtractionSites)
+    ImmutableArray<ExtractionSiteRecord> ExtractionSites,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    ImmutableArray<EconomicFacility> Facilities = default)
 {
-    public static EconomyStateDelta Empty { get; } = new([], [], [], []);
+    public static EconomyStateDelta Empty { get; } = new([], [], [], [], []);
 
     public bool IsEmpty =>
-        (ResourceSurveys.IsDefaultOrEmpty)
-        && (ActiveSurveyOrders.IsDefaultOrEmpty)
-        && (DepositDepletions.IsDefaultOrEmpty)
-        && (ExtractionSites.IsDefaultOrEmpty);
+        ResourceSurveys.IsDefaultOrEmpty
+        && ActiveSurveyOrders.IsDefaultOrEmpty
+        && DepositDepletions.IsDefaultOrEmpty
+        && ExtractionSites.IsDefaultOrEmpty
+        && Facilities.IsDefaultOrEmpty;
 }
 
 /// <summary>Observer-gated view of one finite deposit after applying survey knowledge and depletion.</summary>

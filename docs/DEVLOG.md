@@ -1,5 +1,24 @@
 # Development log
 
+## 2026-12-07 — Economy Gameplay V1 Phase C: Composable Facilities, Recipes, Inventories & Unified Min-Heap Scheduler (#132)
+
+- **Atomic physical inventory ledger & composable industrial facilities (`InventoryLedger.cs`, `IndustrialFacilities.cs`, `ProductionRecipes.cs`):**
+  - Added immutable `LocationInventory` enforcing typed `StorageForm` mass (`kg`) and volume (`m³`) pools (`BulkSolid`, `LiquidTank`, `PressurizedGas`, `CryoTank`, `CratedParts`, `EngineeredUnit`), `AvailableKg` vs. `ReservedKg` reservations, atomic transfers, and all-or-nothing multi-commodity deltas.
+  - Separated `EconomicFacility` (shared across `Surface`, `Subterranean`, and `Orbital` environments including `station-oneill` and `station-staryard`), `InstalledFacilityModule` (`8` composable `FacilityModuleBlueprint` entries), `ProductionRecipe` (`15` strictly mass-conserving V1 recipes where `TotalInputMassKg == TotalOutputMassKg + TailingsKg`), `ProductionOrder`, and material-/work-rate-limited `ConstructionProject` queues.
+- **Steady-state analytical production solver & unified generation-stamped min-heap scheduler (`EconomicSimulationEngine.cs`, `SeededCampaign.Facilities.cs`, `SeededCampaign.cs`, `SeededCampaign.Economy.cs`, `EconomyResourceState.cs`):**
+  - Implemented `EconomicSimulationEngine.SolveFlow` with priority-ordered capability/power/labor contention, steady-state chained producer-consumer flow resolution (zero step chatter on multi-tier chains), automatic construction material pulling, exact causal boundary calculation (`OutputStorageFull`, `InsufficientInput`, `OrderCompleted`, `ConstructionComplete`), and pure read-only `SampleAt` UI projection.
+  - Replaced `SeededCampaign.AdvanceTo`'s `guard++ < 512` cap and linear entity scan with a generation-stamped `PriorityQueue` coordinating `PlanetaryEntity`, `SurveyOrder`, `ExtractionSite`, and `EconomicFacility` deadlines in canonical deterministic order (`O(1)` fast path for dormant/idle states), bridging co-located Phase B extractor output directly into `EconomicFacility.Inventory` and persisting `Facilities` inside `SeededCampaignCheckpoint` v2 (`state_format = 1002`).
+- **Scoped HTTP endpoints & mobile/desktop Facility Industry Workspace (`UniverseSession.Economy.cs`, `UniverseEndpoints.cs`, `FacilityIndustryPanel.tsx`, `ContextualWorkspaces.tsx`, `shellApi.ts`):**
+  - Added `/api/universe/economy/catalog`, `/facilities`, `/facilities/initialize`, `/facilities/module/queue`, `/facilities/order/set`, `/facilities/order/remove`, and `/facilities/inventory/transfer`.
+  - Replaced the read-only orbital station placeholder and extended planetary workspaces with the shared `FacilityIndustryPanel` (Overview & Bottlenecks, typed Inventory & Storage pools, Production Orders, and Construction Queue).
+- **Verification & scale benchmark (`EconomyFacilitiesAndSchedulerTests.cs`, `Benchmark-EconomyScheduler.cs`):**
+  - Added 4 end-to-end simulation & HTTP tests proving recipe mass conservation, typed mass/volume & reservation enforcement, capability gating, priority power contention, material-gated construction, `1-hour × 120` vs. `1 × 5-day` vs. mid-batch/mid-construction SQLite restart equivalence, orbital `station-oneill` binding, and Lunar extractor-to-smelter HTTP integration.
+  - Release benchmark (`Benchmark-EconomyScheduler.cs` across 150–300 dormant systems):
+    - `10` facilities (`1` body, `26.5 KiB` checkpoint): `1h = 0.01 ms`, `1d = 0.00 ms`, `30d = 13.82 ms` (`20` events, `0.00E+000 kg` equivalence diff).
+    - `100` facilities (`5` bodies, `253.0 KiB` checkpoint): `1s/1h/1d = 0.01 ms`, `30d = 25.64 ms` (`200` events, `0.00E+000 kg` diff).
+    - `1,000` facilities (`20` bodies, `2,520.7 KiB` checkpoint): `1s/1h/1d = 0.03 ms` (`0.5 KiB` alloc), `30d = 196.83 ms` (`2,000` events, `0.00E+000 kg` diff).
+- **Next step:** Begin **Phase D1 (#133) — Core terrestrial cargo logistics, minimum infrastructure and first playable Luna industrial loop (Gate 1)**.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase B: Resource Geography, Survey Knowledge, Overlays & Extraction (#131)
 
 - **Unified V1 commodity catalog & bounded finite deposits (`PlanetaryGeology.cs`, `EconomyMaterials.cs`, `PlanetaryResourceCatalog.cs`, `PlanetaryBackbone.cs`):**

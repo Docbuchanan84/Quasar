@@ -188,6 +188,7 @@ public sealed partial class SeededCampaign
         this.planetaryEntities = planetaryEntities;
         foreach (var entity in planetaryEntities.Values)
             IndexBodyEntityLocked(entity);
+        RebuildAllBoundariesLocked();
         this.maxCachedCatalogues = maxCachedCatalogues;
     }
 
@@ -369,8 +370,11 @@ public sealed partial class SeededCampaign
         if (deadline < simulation.AtTicks)
             throw new ArgumentOutOfRangeException(nameof(deadline), "Campaign clock cannot move backward.");
 
-        // Fast path: zero moving terrestrial entities and zero active economy deadlines -> zero overhead.
-        if (!HasMovingPlanetaryEntities() && !HasActiveEconomyDeadlines())
+        // O(1) fast path: zero scheduled terrestrial, survey, extractor, or industrial boundaries -> zero overhead.
+        bool hasAny;
+        lock (gate)
+            hasAny = HasScheduledBoundariesLocked();
+        if (!hasAny)
             return simulation.AdvanceTo(deadline);
 
         var allEvents = ImmutableArray.CreateBuilder<CampaignEvent>();
@@ -378,79 +382,100 @@ public sealed partial class SeededCampaign
         var totalCommits = 0;
         var worldCache = new Dictionary<string, PlanetaryGeography.PlanetaryWorld>(StringComparer.Ordinal);
         var depositCache = new Dictionary<string, PlanetaryBodyDepositIndex>(StringComparer.Ordinal);
-        var guard = 0;
+        var iterations = 0;
 
-        while (simulation.AtTicks < deadline && guard++ < 512)
+        while (simulation.AtTicks < deadline && iterations++ < MaxSchedulerIterationsPerAdvance)
         {
-            var nextTerrestrial = EarliestPlanetaryEventTick(deadline);
-            var nextEconomy = EarliestEconomyEventTick(deadline, depositCache, surveyPacks);
-            var stepTarget = deadline;
-            if (nextTerrestrial is { } nt) stepTarget = Math.Min(stepTarget, nt);
-            if (nextEconomy is { } ne) stepTarget = Math.Min(stepTarget, ne);
+            long? nextBoundary;
+            lock (gate)
+                nextBoundary = PeekNextBoundaryTickLocked(deadline);
+            var stepTarget = nextBoundary is { } nb ? Math.Min(deadline, nb) : deadline;
 
             var sub = simulation.AdvanceTo(stepTarget);
             totalProbes += sub.ContextProbes;
             totalCommits += sub.ContextCommits;
             allEvents.AddRange(sub.Events);
 
-            var terrestrialInterrupted = AdvancePlanetaryEntitiesTo(sub.AtTicks, surveyPacks, worldCache, allEvents);
-            AdvanceEconomyToTick(sub.AtTicks, surveyPacks, depositCache, allEvents);
+            List<BoundaryKey> dueKeys;
+            lock (gate)
+                dueKeys = PopDueBoundariesLocked(sub.AtTicks);
 
-            if (sub.Interrupted || terrestrialInterrupted)
+            var domainInterrupted = false;
+            if (dueKeys.Count > 0)
+            {
+                domainInterrupted = ProcessScheduledBoundariesAt(
+                    sub.AtTicks, dueKeys, surveyPacks, worldCache, depositCache, allEvents);
+            }
+
+            if (sub.Interrupted || domainInterrupted)
+            {
+                FlushMovingPlanetaryEntitiesTo(sub.AtTicks, surveyPacks, worldCache, allEvents);
                 return new(sub.AtTicks, true, allEvents.ToImmutable(), totalProbes, totalCommits);
+            }
 
             if (sub.AtTicks >= deadline)
                 break;
         }
 
+        FlushMovingPlanetaryEntitiesTo(simulation.AtTicks, surveyPacks, worldCache, allEvents);
         return new(simulation.AtTicks, false, allEvents.ToImmutable(), totalProbes, totalCommits);
     }
 
-    private bool HasMovingPlanetaryEntities()
-    {
-        lock (gate)
-        {
-            foreach (var entity in planetaryEntities.Values)
-            {
-                if (PlanetaryOperationsEngine.IsActiveMoving(entity))
-                    return true;
-            }
-            return false;
-        }
-    }
-
-    private long? EarliestPlanetaryEventTick(long deadline)
-    {
-        long? earliest = null;
-        lock (gate)
-        {
-            foreach (var entity in planetaryEntities.Values)
-            {
-                var next = PlanetaryOperationsEngine.NextEventTick(entity);
-                if (next is { } tick && tick <= deadline)
-                    earliest = earliest is { } cur ? Math.Min(cur, tick) : tick;
-            }
-        }
-        return earliest;
-    }
-
-    private bool AdvancePlanetaryEntitiesTo(
+    private void FlushMovingPlanetaryEntitiesTo(
         long targetTicks,
         PlanetarySurveyPacks? surveyPacks,
         Dictionary<string, PlanetaryGeography.PlanetaryWorld> worldCache,
         ImmutableArray<CampaignEvent>.Builder emitted)
     {
+        HashSet<string>? movingIds = null;
+        lock (gate)
+        {
+            foreach (var key in activeBoundaries.Keys)
+            {
+                if (key.Domain == ScheduledBoundaryDomain.PlanetaryEntity)
+                    (movingIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(key.Id);
+            }
+        }
+        if (movingIds is null || movingIds.Count == 0)
+            return;
+
+        var pendingEvents = new List<TerrestrialEventSpec>();
+        AdvanceSpecificPlanetaryEntities(movingIds, targetTicks, surveyPacks, worldCache, pendingEvents);
+        if (pendingEvents.Count == 0)
+            return;
+
+        pendingEvents.Sort((a, b) =>
+        {
+            var cmp = a.AtTicks.CompareTo(b.AtTicks);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.SystemId, b.SystemId);
+            if (cmp != 0) return cmp;
+            cmp = string.CompareOrdinal(a.EntityId, b.EntityId);
+            if (cmp != 0) return cmp;
+            return string.CompareOrdinal(a.Kind, b.Kind);
+        });
+        foreach (var spec in pendingEvents)
+            emitted.Add(simulation.AppendExternalEvent(spec.SystemId, spec.EntityId, spec.AtTicks, spec.Kind));
+    }
+
+    private void AdvanceSpecificPlanetaryEntities(
+        HashSet<string> entityIds,
+        long targetTicks,
+        PlanetarySurveyPacks? surveyPacks,
+        Dictionary<string, PlanetaryGeography.PlanetaryWorld> worldCache,
+        List<TerrestrialEventSpec> pendingEvents)
+    {
         List<ScopedPlanetaryEntityRecord> moving;
         lock (gate)
         {
-            moving = new List<ScopedPlanetaryEntityRecord>();
-            foreach (var entity in planetaryEntities.Values)
+            moving = new List<ScopedPlanetaryEntityRecord>(entityIds.Count);
+            foreach (var id in entityIds)
             {
-                if (PlanetaryOperationsEngine.IsActiveMoving(entity))
+                if (planetaryEntities.TryGetValue(id, out var entity) && PlanetaryOperationsEngine.IsActiveMoving(entity))
                     moving.Add(entity);
             }
         }
-        if (moving.Count == 0) return false;
+        if (moving.Count == 0) return;
 
         // Deterministic entity order across bodies so simultaneous events commit identically on every run.
         moving.Sort((a, b) =>
@@ -462,7 +487,6 @@ public sealed partial class SeededCampaign
             return string.CompareOrdinal(a.Id, b.Id);
         });
 
-        var pendingEvents = new List<TerrestrialEventSpec>();
         var updatedList = new List<(ScopedPlanetaryEntityRecord Record, PlanetarySpatialRegion? Region)>(moving.Count);
 
         foreach (var entity in moving)
@@ -485,7 +509,7 @@ public sealed partial class SeededCampaign
             updatedList.Add((updated, region));
         }
 
-        // Commit updated records and sync per-body PlanetarySpatialTree slots cleanly.
+        // Commit updated records, reschedule next boundary in min-heap, and sync spatial slots cleanly.
         var slotUpdates = new List<(BodySpatialSlot Slot, PlanetarySpatialEntry Entry)>();
         lock (gate)
         {
@@ -494,6 +518,7 @@ public sealed partial class SeededCampaign
                 if (!planetaryEntities.ContainsKey(updated.Id)) continue;
                 planetaryEntities[updated.Id] = updated;
                 IndexBodyEntityLocked(updated);
+                ScheduleBoundaryLocked(ScheduledBoundaryDomain.PlanetaryEntity, updated.Id, PlanetaryOperationsEngine.NextEventTick(updated));
                 var bodyKey = BodyScopeKey(updated.SystemId, updated.BodyId);
                 if (region is not null && planetarySpatialIndexes.TryGetValue(bodyKey, out var slot))
                     slotUpdates.Add((slot, new(updated.Id, updated.Kind, region)));
@@ -501,28 +526,6 @@ public sealed partial class SeededCampaign
         }
         foreach (var (slot, entry) in slotUpdates)
             slot.Upsert(entry);
-
-        // Emit events in canonical chronological + deterministic entity order.
-        pendingEvents.Sort((a, b) =>
-        {
-            var cmp = a.AtTicks.CompareTo(b.AtTicks);
-            if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(a.SystemId, b.SystemId);
-            if (cmp != 0) return cmp;
-            cmp = string.CompareOrdinal(a.EntityId, b.EntityId);
-            if (cmp != 0) return cmp;
-            return string.CompareOrdinal(a.Kind, b.Kind);
-        });
-
-        var interrupted = false;
-        foreach (var spec in pendingEvents)
-        {
-            var ev = simulation.AppendExternalEvent(spec.SystemId, spec.EntityId, spec.AtTicks, spec.Kind);
-            emitted.Add(ev);
-            if (spec.ShouldInterrupt && simulation.Interruption == CampaignInterruption.PauseOnArrival)
-                interrupted = true;
-        }
-        return interrupted;
     }
 
     public string? TryGetPlanetaryEntityLabel(string entityId)
@@ -991,6 +994,7 @@ public sealed partial class SeededCampaign
         {
             planetaryEntities[updated.Id] = updated;
             IndexBodyEntityLocked(updated);
+            ScheduleBoundaryLocked(ScheduledBoundaryDomain.PlanetaryEntity, updated.Id, PlanetaryOperationsEngine.NextEventTick(updated));
             planetarySpatialIndexes.TryGetValue(bodyKey, out slot);
         }
         if (region is not null)
@@ -1009,7 +1013,9 @@ public sealed partial class SeededCampaign
                 || !string.Equals(existing.BodyId, bodyId, StringComparison.Ordinal))
                 return false;
             planetaryEntities.Remove(entityId);
+            ScheduleBoundaryLocked(ScheduledBoundaryDomain.PlanetaryEntity, entityId, null);
             RemoveExtractionSiteLocked(entityId);
+            RemoveEconomicFacilityLocked(entityId);
             if (planetaryEntitiesByBody.TryGetValue(bodyKey, out var bodyMap))
             {
                 bodyMap.Remove(entityId);

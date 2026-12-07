@@ -18,6 +18,7 @@ import {
 } from '../planets/planetary.ts'
 import TerrestrialOpsPanel from '../planets/TerrestrialOpsPanel.tsx'
 import ResourceEconomyPanel from '../planets/ResourceEconomyPanel.tsx'
+import FacilityIndustryPanel from '../planets/FacilityIndustryPanel.tsx'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
 import earthTexture from '../planets/textures/earth.webp'
 import marsTexture from '../planets/textures/mars.webp'
@@ -459,6 +460,24 @@ function SeededBodyGeographyPanel({
         />
       )}
 
+      {canRenderMap && (
+        <FacilityIndustryPanel
+          systemId={system.systemId}
+          sectorHint={system.sectorHint}
+          bodyId={body.localId}
+          bodyName={body.name}
+          instanceId={instanceId}
+          revision={revision}
+          atTicks={atTicks}
+          running={running}
+          mode={mode}
+          observerId={observerId}
+          entities={placedEntities}
+          selectedEntityId={selectedEntityId}
+          onRevisionBump={onRevisionBump}
+        />
+      )}
+
       {pointResult?.value && (
         <GeographyPointDetails point={pointResult.value} pressureReference={!body.hasSolidSurface} />
       )}
@@ -864,9 +883,26 @@ export default function ContextualWorkspaces({
             </button>
           </div>
         )}
-        <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
-          Facility production, docking queues, and population modules are not yet modeled in this milestone.
-        </p>
+        {family === 'seeded' && target.kind === 'installation' && seededInstanceId ? (
+          <FacilityIndustryPanel
+            systemId={target.systemId}
+            sectorHint={target.sectorHint ?? { x: 0, y: 0, z: 0 }}
+            bodyId={target.installationId}
+            bodyName={inst?.name ?? target.installationId}
+            isOrbitalStation
+            instanceId={seededInstanceId}
+            revision={seededRevision}
+            atTicks={seededAtTicks}
+            running={seededRunning}
+            mode={observerMode}
+            observerId={observerId}
+            onRevisionBump={onSeededRevisionBump}
+          />
+        ) : (
+          <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }}>
+            Switch to a Seeded campaign to commission and manage orbital industrial facilities.
+          </p>
+        )}
       </div>
     </div>
   )
