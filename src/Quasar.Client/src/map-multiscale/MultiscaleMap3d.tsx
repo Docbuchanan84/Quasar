@@ -379,7 +379,13 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
         return created
       }
 
-      function getOrCreateLabel(key: string, text: string, color: string): HTMLSpanElement {
+      function getOrCreateLabel(
+        key: string,
+        text: string,
+        color: string,
+        shipCount = 0,
+        terrestrialCount = 0,
+      ): HTMLSpanElement {
         let el = labels.get(key)
         if (!el) {
           el = document.createElement('span')
@@ -388,8 +394,32 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           element.appendChild(el)
           labels.set(key, el)
         }
-        el.textContent = text
+        const sig = `${text}|${shipCount}|${terrestrialCount}|${color}`
+        if (el.dataset.sig === sig) return el
+        el.dataset.sig = sig
         el.style.color = color
+        if (shipCount > 0 || terrestrialCount > 0) {
+          el.textContent = ''
+          if (text) {
+            const nameSpan = document.createElement('span')
+            nameSpan.textContent = text
+            el.appendChild(nameSpan)
+          }
+          if (shipCount > 0) {
+            const shipBadge = document.createElement('span')
+            shipBadge.className = 'ms-asset-pill ship'
+            shipBadge.textContent = `▲${shipCount}`
+            el.appendChild(shipBadge)
+          }
+          if (terrestrialCount > 0) {
+            const terrBadge = document.createElement('span')
+            terrBadge.className = 'ms-asset-pill surface'
+            terrBadge.textContent = `◆${terrestrialCount}`
+            el.appendChild(terrBadge)
+          }
+        } else {
+          el.textContent = text
+        }
         return el
       }
 
@@ -534,6 +564,8 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
           color: string
           priority: number
           showLabel: boolean
+          shipCount?: number
+          terrestrialCount?: number
         }[] = []
 
         if (inGalactic && camState.anchor.kind === 'galactic') {
@@ -595,13 +627,18 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               entry.stem.scaling.set(1, 1, f32.z)
             }
 
+            const shipCount = sys.spacecraftCount ?? 0
+            const terrestrialCount = sys.terrestrialCount ?? 0
+            const hasAssets = shipCount > 0 || terrestrialCount > 0
             projectedCandidates.push({
               ref,
               label: sys.displayName,
               pos: entry.mesh.position,
-              color: isSelected ? '#ffffff' : colorHex,
-              priority: (isSelected ? 5 : 0) + (sys.isAuthored ? 4 : 0) + (sys.isActive ? 2 : 1),
-              showLabel: camState.overlays.labels && (showAllLabels || isSelected || sys.isAuthored || sys.isActive),
+              color: isSelected ? '#ffffff' : hasAssets ? '#e8f7ff' : colorHex,
+              priority: (isSelected ? 5 : 0) + (sys.isAuthored ? 4 : 0) + (hasAssets ? 3 : 0) + (sys.isActive ? 2 : 1),
+              showLabel: camState.overlays.labels && (showAllLabels || isSelected || sys.isAuthored || sys.isActive || hasAssets),
+              shipCount,
+              terrestrialCount,
             })
           }
 
@@ -824,8 +861,9 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
               label: obj.name,
               pos: mesh.position,
               color: isSelected ? '#ffffff' : colorHex,
-              priority: mapObjectPriority(obj.kind) + (isSelected ? 10 : 0),
+              priority: mapObjectPriority(obj.kind) + (isSelected ? 10 : 0) + ((obj.terrestrialCount ?? 0) > 0 ? 1 : 0),
               showLabel: camState.overlays.labels,
+              terrestrialCount: obj.terrestrialCount ?? 0,
             })
 
             // 3D Orbit guide: adaptive full ellipse when moderate size, or floating-origin local arc at deep zoom
@@ -1185,10 +1223,17 @@ export default function MultiscaleMap3d(props: MapRendererProps) {
             priority: item.priority,
           })
 
-          if (item.showLabel) {
-            const labelEl = getOrCreateLabel(objectRefKey(item.ref), item.label, item.color)
+          const hasAssetPill = (item.shipCount ?? 0) > 0 || (item.terrestrialCount ?? 0) > 0
+          if (item.showLabel || hasAssetPill) {
+            const labelEl = getOrCreateLabel(
+              objectRefKey(item.ref),
+              item.showLabel ? item.label : '',
+              item.color,
+              item.shipCount ?? 0,
+              item.terrestrialCount ?? 0,
+            )
             labelEl.hidden = false
-            labelEl.style.left = `${Math.max(4, Math.min(width - 110, sx + 12))}px`
+            labelEl.style.left = `${Math.max(4, Math.min(width - 135, sx + 12))}px`
             labelEl.style.top = `${Math.max(4, Math.min(height - 32, sy - 10))}px`
           }
         }

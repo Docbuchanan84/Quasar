@@ -64,6 +64,7 @@ import type { SystemTerrestrialSummary } from '../planets/planetary.ts'
 import {
   frameFromScopedDefinition,
   shellApi,
+  type CampaignAssetsResponse,
   type ScopedCampaignEventView,
   type ScopedSystemDefinitionWithFrame,
   type ShellStateView,
@@ -139,6 +140,7 @@ export default function UnifiedGameApp() {
   const [seededDefinition, setSeededDefinition] = useState<ScopedSystemDefinitionWithFrame | null>(null)
   const [seededSnapshot, setSeededSnapshot] = useState<ScopedSystemSnapshot | null>(null)
   const [seededTerrestrialSummary, setSeededTerrestrialSummary] = useState<SystemTerrestrialSummary | null>(null)
+  const [campaignAssets, setCampaignAssets] = useState<CampaignAssetsResponse | null>(null)
   const [seededEvents, setSeededEvents] = useState<readonly ScopedCampaignEventView[]>([])
   const [loadingScope, setLoadingScope] = useState(false)
   const galaxyReqRef = useRef(0)
@@ -321,6 +323,7 @@ export default function UnifiedGameApp() {
     setSeededDefinition(null)
     setSeededSnapshot(null)
     setSeededTerrestrialSummary(null)
+    setCampaignAssets(null)
     setSeededEvents([])
     setPlotting(null)
     setSailDraft(null)
@@ -503,6 +506,21 @@ export default function UnifiedGameApp() {
     observerMode,
     observerId,
   ])
+
+  // Fetch global observer-visible deployed asset directory (sparse — touches only populated systems!)
+  useEffect(() => {
+    if (!seededHasCampaign || activeFamily !== 'seeded') return
+    const controller = new AbortController()
+    void shellApi.getCampaignAssets(observerMode, observerId, controller.signal).then(
+      (res) => {
+        if (!controller.signal.aborted) setCampaignAssets(res)
+      },
+      () => {
+        if (!controller.signal.aborted) setCampaignAssets(null)
+      },
+    )
+    return () => controller.abort()
+  }, [seededHasCampaign, activeFamily, seededInstanceId, seededRevision, observerMode, observerId])
 
   // Fetch lightweight terrestrial summary for object tree & info cards (no space-map coordinates leaked!)
   useEffect(() => {
@@ -714,20 +732,28 @@ export default function UnifiedGameApp() {
   // Normalize active system data for the unified multiscale map engine
   const mapSystems = useMemo<MapStarSystemItem[]>(() => {
     if (activeFamily !== 'seeded') return []
-    return seededSystems.map((s) => ({
-      systemId: s.systemId,
-      displayName: s.displayName,
-      sectorHint: { x: s.sectorX, y: s.sectorY, z: s.sectorZ },
-      anchorParsecs: { x: s.xParsecs, y: s.yParsecs, z: s.zParsecs },
-      isAuthored: s.isAuthored,
-      isActive: s.isActive,
-      knowledgeLevel: s.knowledgeLevel,
-      spectralClass: s.spectralClass,
-      distanceLightYears: s.distanceLightYears,
-      planetCount: s.planetCount,
-      wetWorldCount: s.wetWorldCount,
-    }))
-  }, [activeFamily, seededSystems])
+    const assetsBySystem = new Map(
+      (campaignAssets?.systems ?? []).map((sys) => [sys.systemId, sys]),
+    )
+    return seededSystems.map((s) => {
+      const liveAssets = assetsBySystem.get(s.systemId)
+      return {
+        systemId: s.systemId,
+        displayName: s.displayName,
+        sectorHint: { x: s.sectorX, y: s.sectorY, z: s.sectorZ },
+        anchorParsecs: { x: s.xParsecs, y: s.yParsecs, z: s.zParsecs },
+        isAuthored: s.isAuthored,
+        isActive: s.isActive,
+        knowledgeLevel: s.knowledgeLevel,
+        spectralClass: s.spectralClass,
+        distanceLightYears: s.distanceLightYears,
+        planetCount: s.planetCount,
+        wetWorldCount: s.wetWorldCount,
+        spacecraftCount: liveAssets ? liveAssets.spacecraftCount : (s.spacecraftCount ?? 0),
+        terrestrialCount: liveAssets ? liveAssets.terrestrialCount : (s.terrestrialCount ?? 0),
+      }
+    })
+  }, [activeFamily, seededSystems, campaignAssets])
 
   const activeSystemData = useMemo<MapSystemData | null>(() => {
     if (activeFamily === 'legacy' && legacySnapshot) {
@@ -801,9 +827,16 @@ export default function UnifiedGameApp() {
 
     if (activeFamily === 'seeded' && seededDefinition && seededSnapshot && seededDefinition.systemId === seededSnapshot.systemId) {
       const defById = new Map(seededDefinition.bodies.map((b) => [b.localId, b]))
+      const liveBodyTerrById = new Map(
+        (seededTerrestrialSummary?.systemId === seededDefinition.systemId
+          ? seededTerrestrialSummary.byBody
+          : []
+        ).map((b) => [b.bodyId, b]),
+      )
       const sectorHint = { x: seededDefinition.sectorX, y: seededDefinition.sectorY, z: seededDefinition.sectorZ }
       const objects: MapSystemObject[] = seededSnapshot.bodies.map((b) => {
         const def = defById.get(b.localId)
+        const liveBodyTerr = liveBodyTerrById.get(b.localId) ?? def?.terrestrialSummary ?? null
         const k = b.kind.toLowerCase()
         const kind: MapSystemObject['kind'] =
           k === 'star' || k === 'planet' || k === 'moon' || k === 'station' ? k : 'small-body'
@@ -817,6 +850,8 @@ export default function UnifiedGameApp() {
           positionKm: { x: b.xKm, y: b.yKm, z: b.zKm },
           velocityKmPerSecond: { x: b.vxKmPerSecond, y: b.vyKmPerSecond, z: b.vzKmPerSecond },
           radiusKm: b.radiusKm,
+          terrestrialCount: liveBodyTerr?.totalEntities ?? 0,
+          activeTerrestrialOrders: liveBodyTerr?.activeOrders ?? 0,
           orbit:
             def?.semiMajorAxisKm != null && def.eccentricity != null
               ? {
@@ -894,7 +929,7 @@ export default function UnifiedGameApp() {
     }
 
     return null
-  }, [activeFamily, legacySnapshot, activeCourses, legacyOnline, seededDefinition, seededSnapshot, seededStatus?.running, seededStatus?.mode])
+  }, [activeFamily, legacySnapshot, activeCourses, legacyOnline, seededDefinition, seededSnapshot, seededTerrestrialSummary, seededStatus?.running, seededStatus?.mode])
 
   // Selection handler (NEVER moves camera; supports mobile auto-reveal + destination picking when plotting in both Legacy & Seeded)
   const handleSelectObject = useCallback(
@@ -945,8 +980,20 @@ export default function UnifiedGameApp() {
   const handleSelectAndFocusFromTree = useCallback(
     (ref: GlobalObjectRef) => {
       handleSelectObject(ref)
+      const targetSysId = 'systemId' in ref ? ref.systemId : null
+      const crossSystem =
+        targetSysId !== null &&
+        ref.kind !== 'system' &&
+        activeSystemData?.systemId !== targetSysId
+      const focusTarget: GlobalObjectRef = crossSystem
+        ? {
+            kind: 'system',
+            systemId: targetSysId,
+            sectorHint: 'sectorHint' in ref ? ref.sectorHint : mapSystems.find((s) => s.systemId === targetSysId)?.sectorHint,
+          }
+        : ref
       setCamera((prev) =>
-        focusObjectCamera(prev, ref, mapSystems, activeSystemData, window.innerWidth, window.innerHeight, false),
+        focusObjectCamera(prev, focusTarget, mapSystems, activeSystemData, window.innerWidth, window.innerHeight, false),
       )
       if (window.innerWidth <= 960) {
         setMobileObjectsOpen(false)
@@ -1677,6 +1724,7 @@ export default function UnifiedGameApp() {
               systems={mapSystems}
               activeSystem={activeSystemData}
               terrestrialSummary={activeFamily === 'seeded' ? seededTerrestrialSummary : null}
+              campaignAssets={activeFamily === 'seeded' ? campaignAssets : null}
               selectedRef={selectedRef}
               onSelectAndFocus={handleSelectAndFocusFromTree}
               onOpenDetails={openDetails}

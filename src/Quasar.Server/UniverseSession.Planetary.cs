@@ -57,6 +57,42 @@ public sealed record ScopedSystemTerrestrialSummaryResponse(
     string ObserverId,
     SystemTerrestrialSummary Summary);
 
+public sealed record CampaignAssetSpacecraftView(
+    string Id,
+    string Name,
+    string SystemId);
+
+public sealed record CampaignAssetBodyView(
+    string BodyId,
+    string BodyName,
+    string BodyKind,
+    BodyTerrestrialSummary Summary,
+    ImmutableArray<TerrestrialTreeEntry> Entries);
+
+public sealed record CampaignAssetSystemView(
+    string SystemId,
+    string DisplayName,
+    int SectorX,
+    int SectorY,
+    int SectorZ,
+    double XParsecs,
+    double YParsecs,
+    double ZParsecs,
+    int SpacecraftCount,
+    int TerrestrialCount,
+    int ActiveTerrestrialOrders,
+    ImmutableArray<CampaignAssetSpacecraftView> Spacecraft,
+    ImmutableArray<CampaignAssetBodyView> Bodies);
+
+public sealed record CampaignAssetsResponse(
+    string InstanceId,
+    long Revision,
+    string Mode,
+    string ObserverId,
+    int TotalSpacecraft,
+    int TotalTerrestrial,
+    ImmutableArray<CampaignAssetSystemView> Systems);
+
 public sealed partial class UniverseSession
 {
     public static readonly ImmutableArray<PlanetaryMobilityProfile> DeveloperMobilityPresets =
@@ -70,6 +106,115 @@ public sealed partial class UniverseSession
         PlanetaryMobilityProfile.StationaryLandDefault,
         PlanetaryMobilityProfile.StationarySubterraneanDefault,
     ];
+
+    public CampaignAssetsResponse GetCampaignAssets(UniverseObserver observer)
+    {
+        SeededCampaign current;
+        string currentInstance;
+        long rev;
+        CivilizationKnowledgeState knowledge;
+        lock (gate)
+        {
+            current = RequireCampaignLocked();
+            currentInstance = instanceId;
+            rev = revision;
+            knowledge = current.GetKnowledge(observer.ObserverId);
+        }
+
+        // Collect ONLY systems that currently host spacecraft or placed terrestrial entities (O(populated systems)).
+        var candidateSystemIds = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var activeId in current.Simulation.ActiveSystemIds)
+        {
+            if (current.Simulation.SpacecraftIds(activeId).Length > 0)
+                candidateSystemIds.Add(activeId.Value);
+        }
+        foreach (var terrSysId in current.GetPlanetaryEntitySystemIds())
+            candidateSystemIds.Add(terrSysId.Value);
+
+        var systems = ImmutableArray.CreateBuilder<CampaignAssetSystemView>();
+        var totalShips = 0;
+        var totalTerrestrial = 0;
+
+        foreach (var sysIdText in candidateSystemIds)
+        {
+            var sysId = SystemId.Parse(sysIdText);
+            var level = observer.Mode == UniverseViewMode.Omniscient
+                ? SystemKnowledgeLevel.Surveyed
+                : knowledge.SystemLevel(sysId);
+            if (observer.Mode == UniverseViewMode.Civilization && level < SystemKnowledgeLevel.Visited)
+                continue;
+
+            var ships = ImmutableArray.CreateBuilder<CampaignAssetSpacecraftView>();
+            if (current.Simulation.IsActive(sysId))
+            {
+                foreach (var shipId in current.Simulation.SpacecraftIds(sysId))
+                {
+                    var shipName = current.Simulation.SpacecraftDisplayName(sysId, shipId);
+                    ships.Add(new(shipId, shipName, sysIdText));
+                }
+            }
+
+            var terrSummary = current.GetSystemTerrestrialSummary(sysId, bodyId =>
+                observer.Mode == UniverseViewMode.Omniscient
+                || level == SystemKnowledgeLevel.Surveyed
+                || knowledge.IsBodySurveyed(new(sysId, bodyId)));
+
+            if (ships.Count == 0 && terrSummary.TotalEntities == 0)
+                continue;
+
+            var summary = current.ResolveSummary(sysId);
+            var bodies = ImmutableArray.CreateBuilder<CampaignAssetBodyView>();
+            if (terrSummary.TotalEntities > 0)
+            {
+                var cat = current.InspectSystem(summary);
+                var entriesByBody = terrSummary.Entries
+                    .GroupBy(e => e.BodyId, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.ToImmutableArray(), StringComparer.Ordinal);
+
+                foreach (var bodySum in terrSummary.ByBody)
+                {
+                    var bodyDef = cat.Definition.Catalogue.Bodies.TryGetValue(bodySum.BodyId, out var b) ? b : null;
+                    var bodyName = bodyDef?.Name ?? bodySum.BodyId;
+                    var bodyKind = bodyDef?.Kind.ToString().ToLowerInvariant() ?? "planet";
+                    var entries = entriesByBody.TryGetValue(bodySum.BodyId, out var list) ? list : [];
+                    bodies.Add(new(bodySum.BodyId, bodyName, bodyKind, bodySum, entries));
+                }
+            }
+
+            var p = summary.Anchor.AnchorParsecs;
+            totalShips += ships.Count;
+            totalTerrestrial += terrSummary.TotalEntities;
+            systems.Add(new(
+                summary.Id.Value,
+                summary.DisplayName,
+                summary.Sector.X,
+                summary.Sector.Y,
+                summary.Sector.Z,
+                p.X,
+                p.Y,
+                p.Z,
+                ships.Count,
+                terrSummary.TotalEntities,
+                terrSummary.ActiveOrders,
+                ships.ToImmutable(),
+                bodies.ToImmutable()));
+        }
+
+        // Sort authored Sol first, then alphabetically by display name for predictable scanning.
+        var ordered = systems
+            .OrderByDescending(s => string.Equals(s.SystemId, GalacticSectorRegistry.AuthoredSol.Id.Value, StringComparison.Ordinal))
+            .ThenBy(s => s.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray();
+
+        return new(
+            currentInstance,
+            rev,
+            observer.Mode == UniverseViewMode.Omniscient ? "omniscient" : "civilization",
+            observer.ObserverId,
+            totalShips,
+            totalTerrestrial,
+            ordered);
+    }
 
     public ScopedSystemTerrestrialSummaryResponse GetSystemTerrestrialSummary(
         UniverseObserver observer,

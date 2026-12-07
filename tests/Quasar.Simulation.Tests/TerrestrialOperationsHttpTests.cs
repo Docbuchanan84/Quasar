@@ -189,6 +189,29 @@ public sealed class TerrestrialOperationsHttpTests : IDisposable
             Assert.Equal(1, sumObj.GetProperty("submarines").GetInt32());
             Assert.Equal(1, sumObj.GetProperty("atmosphericCraft").GetInt32());
 
+            // Verify global campaign asset directory (/api/universe/assets) finds all placed units across systems
+            // while respecting observer visibility (civilization mode hides unsurveyed generated system!).
+            var omniAssets = await host.GetJson("/api/universe/assets?mode=omniscient&observerId=civ-sol", developerView: true);
+            Assert.Equal(4, omniAssets.GetProperty("totalTerrestrial").GetInt32());
+            var assetSys = omniAssets.GetProperty("systems").EnumerateArray()
+                .Single(s => s.GetProperty("systemId").GetString() == sysId);
+            Assert.Equal(4, assetSys.GetProperty("terrestrialCount").GetInt32());
+            var assetBody = Assert.Single(assetSys.GetProperty("bodies").EnumerateArray());
+            Assert.Equal(bodyId, assetBody.GetProperty("bodyId").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(assetBody.GetProperty("bodyName").GetString()));
+            Assert.Equal(4, assetBody.GetProperty("entries").GetArrayLength());
+
+            var civAssets = await host.GetJson("/api/universe/assets?mode=civilization&observerId=civ-sol");
+            Assert.DoesNotContain(civAssets.GetProperty("systems").EnumerateArray(),
+                s => s.GetProperty("systemId").GetString() == sysId);
+
+            // Verify galaxy query exposes terrestrialCount on the populated system for galactic map badges
+            var galaxyPage = await host.GetJson("/api/universe/galaxy?mode=omniscient&radiusParsecs=50&limit=200&includeSummary=false", developerView: true);
+            var galaxySys = galaxyPage.GetProperty("items").EnumerateArray()
+                .FirstOrDefault(s => s.GetProperty("systemId").GetString() == sysId);
+            if (galaxySys.ValueKind == JsonValueKind.Object)
+                Assert.Equal(4, galaxySys.GetProperty("terrestrialCount").GetInt32());
+
             // Preview and commit a route order for Viper-1
             var airDest = PlanetaryGeodesics.DestinationPoint(land.Value, 0.4, 150.0, world.Shape!.EquatorialRadiusKm);
             var wp = new[] { new { id = "wp-1", latitudeDegrees = double.RadiansToDegrees(airDest.LatitudeRadians), longitudeDegrees = double.RadiansToDegrees(airDest.LongitudeRadians), isUserWaypoint = true, altitudeKm = 6.5 } };

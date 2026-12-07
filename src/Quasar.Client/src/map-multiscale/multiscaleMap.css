@@ -70,6 +70,27 @@
   font-size: 0.7rem;
 }
 
+.ms-asset-pill {
+  display: inline-block;
+  margin-left: 0.3rem;
+  padding: 0.04rem 0.28rem;
+  border-radius: 3px;
+  font: 700 10px / 1.15 ui-monospace, SFMono-Regular, Menlo, monospace;
+  vertical-align: middle;
+}
+
+.ms-asset-pill.ship {
+  background: rgba(16, 46, 36, 0.92);
+  border: 1px solid #87e4bd;
+  color: #87e4bd;
+}
+
+.ms-asset-pill.surface {
+  background: rgba(46, 36, 14, 0.92);
+  border: 1px solid #efc46b;
+  color: #efc46b;
+}
+
 .ms-loading-dot {
   color: #9bb4c7;
   font-size: 0.74rem;

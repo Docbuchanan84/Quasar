@@ -1,5 +1,6 @@
 import type { Campaign, CheckpointList } from '../campaigns.ts'
 import type {
+  BodyTerrestrialSummary,
   FixtureKind,
   PlanetaryActiveRoute,
   PlanetaryDirectOrder,
@@ -14,6 +15,7 @@ import type {
   PlanetaryVerticalTransition,
   PlanetaryWaypoint,
   SystemTerrestrialSummary,
+  TerrestrialTreeEntry,
 } from '../planets/planetary.ts'
 import {
   observerHeaders,
@@ -165,6 +167,46 @@ export type ScopedSystemTerrestrialSummaryResponse = {
   readonly summary: SystemTerrestrialSummary
 }
 
+export type CampaignAssetSpacecraftView = {
+  readonly id: string
+  readonly name: string
+  readonly systemId: string
+}
+
+export type CampaignAssetBodyView = {
+  readonly bodyId: string
+  readonly bodyName: string
+  readonly bodyKind: string
+  readonly summary: BodyTerrestrialSummary
+  readonly entries: readonly TerrestrialTreeEntry[]
+}
+
+export type CampaignAssetSystemView = {
+  readonly systemId: string
+  readonly displayName: string
+  readonly sectorX: number
+  readonly sectorY: number
+  readonly sectorZ: number
+  readonly xParsecs: number
+  readonly yParsecs: number
+  readonly zParsecs: number
+  readonly spacecraftCount: number
+  readonly terrestrialCount: number
+  readonly activeTerrestrialOrders: number
+  readonly spacecraft: readonly CampaignAssetSpacecraftView[]
+  readonly bodies: readonly CampaignAssetBodyView[]
+}
+
+export type CampaignAssetsResponse = {
+  readonly instanceId: string
+  readonly revision: number
+  readonly mode: string
+  readonly observerId: string
+  readonly totalSpacecraft: number
+  readonly totalTerrestrial: number
+  readonly systems: readonly CampaignAssetSystemView[]
+}
+
 async function readError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { error?: string }
@@ -250,6 +292,10 @@ export const shellApi = {
   getSeededEvents: (mode: UniverseMode, observerId: string, limit = 100, signal?: AbortSignal) => {
     const qs = new URLSearchParams({ mode, observerId, limit: String(limit) })
     return getJson<ScopedEventsPageView>(`/api/universe/events?${qs}`, signal, observerHeaders(mode))
+  },
+  getCampaignAssets: (mode: UniverseMode, observerId: string, signal?: AbortSignal) => {
+    const qs = new URLSearchParams({ mode, observerId })
+    return getJson<CampaignAssetsResponse>(`/api/universe/assets?${qs}`, signal, observerHeaders(mode))
   },
   getSystemTerrestrialSummary: (
     mode: UniverseMode,

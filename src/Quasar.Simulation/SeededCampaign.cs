@@ -578,6 +578,38 @@ public sealed class SeededCampaign
         return new(sysPrefix, ground, ships, subs, air, fac, active, total, byBody.ToImmutable(), entries.ToImmutable());
     }
 
+    public ImmutableArray<SystemId> GetPlanetaryEntitySystemIds()
+    {
+        lock (gate)
+        {
+            if (planetaryEntities.Count == 0) return [];
+            var seen = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var entity in planetaryEntities.Values)
+                seen.Add(entity.SystemId);
+            var builder = ImmutableArray.CreateBuilder<SystemId>(seen.Count);
+            foreach (var idText in seen)
+                builder.Add(SystemId.Parse(idText));
+            return builder.MoveToImmutable();
+        }
+    }
+
+    public int CountVisiblePlanetaryEntities(SystemId systemId, Func<string, bool>? isBodyVisible = null)
+    {
+        var sysPrefix = systemId.Value;
+        var count = 0;
+        lock (gate)
+        {
+            if (planetaryEntities.Count == 0) return 0;
+            foreach (var entity in planetaryEntities.Values)
+            {
+                if (!string.Equals(entity.SystemId, sysPrefix, StringComparison.Ordinal)) continue;
+                if (isBodyVisible is not null && !isBodyVisible(entity.BodyId)) continue;
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static BodyTerrestrialSummary SummarizeBodyLocked(string bodyId, IEnumerable<ScopedPlanetaryEntityRecord> items)
     {
         int ground = 0, ships = 0, subs = 0, air = 0, fac = 0, active = 0, total = 0;
