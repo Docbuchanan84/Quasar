@@ -50,7 +50,7 @@ public sealed class EconomyResourcesAndExtractionTests
         PlanetaryResourceCatalog.ClearCache();
 
         var parallelDigests = new string[6];
-        Parallel.For(0, parallelDigests.Length, i =>
+        Parallel.For(0, parallelDigests.Length, new ParallelOptions { MaxDegreeOfParallelism = 2 }, i =>
         {
             parallelDigests[i] = ComputeDigest(i % 2 == 0 ? "moon-moon" : "moon-titan");
         });

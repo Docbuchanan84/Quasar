@@ -10,6 +10,7 @@ using Quasar.Server.Persistence;
 
 namespace Quasar.Simulation.Tests;
 
+[Collection("Patched course integration")]
 public sealed class SeededSpacecraftOpsTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("quasar-seeded-ops-").FullName;

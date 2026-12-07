@@ -2,6 +2,7 @@ using Quasar.Server;
 
 namespace Quasar.Simulation.Tests;
 
+[Collection("Patched course integration")]
 public sealed class TorchCourseTests
 {
     [Fact]

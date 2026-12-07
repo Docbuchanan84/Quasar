@@ -57,9 +57,7 @@ public sealed partial class SystemLab
             if (unsupported is not null) return new(null, [unsupported]);
 
             using var searchDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            // Allow loaded hosts (such as 2-core CI runners under parallel test load) to finish deterministic refinement
-            // while still honoring caller cancellationToken immediately and capping runaway searches.
-            searchDeadline.CancelAfter(TimeSpan.FromSeconds(15));
+            searchDeadline.CancelAfter(TimeSpan.FromSeconds(4));
             var searchToken = searchDeadline.Token;
             var failures = new HashSet<string>(StringComparer.Ordinal);
             var approachRadius = Math.Max(body.RadiusKm * 1.1, sphere is > 0 ? sphere.Value * 1.1 : 10);
