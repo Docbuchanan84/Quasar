@@ -262,6 +262,7 @@ export default function PlanetMap3d(props: PlanetMapProps) {
   const sync = useRef(() => {})
   const action = useRef<(action: MapAction) => void>(() => {})
   const [error, setError] = useState(false)
+  const [kilometresPerPixel, setKilometresPerPixel] = useState(0)
   const { datum, textureUrl } = props
 
   useLayoutEffect(() => {
@@ -478,16 +479,30 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       }
       let lastTerrainView = -Infinity
       let lastTerrainCamera = ''
+      let lastKilometresPerPixel = 0
       const renderScene = () => {
         scene.render()
+        const width = canvas.clientWidth
+        // Camera-space Z is negative in front of this right-handed camera. The
+        // ellipsoid's extent along that axis gives its nearest screen-parallel plane.
+        const view = camera.getViewMatrix().m
+        const surfaceDepth = -view[14] - Math.hypot(view[2], view[6], view[10] * polarRatio)
+        const projection = camera.getProjectionMatrix().m
+        const scale = width > 0 && surfaceDepth > camera.minZ
+          ? 2 * surfaceDepth * datum.equatorialRadiusKm / (projection[0] * width)
+          : 0
+        if (scale !== lastKilometresPerPixel) {
+          lastKilometresPerPixel = scale
+          setKilometresPerPixel(scale)
+        }
         const { terrain } = current.current
         const now = performance.now()
         if (terrain.enabled && now - lastTerrainView >= 120) {
           lastTerrainView = now
-          const signature = `${camera.alpha}:${camera.beta}:${camera.radius}:${camera.target.x}:${camera.target.y}:${camera.target.z}:${canvas.clientWidth}:${canvas.clientHeight}`
+          const signature = `${camera.alpha}:${camera.beta}:${camera.radius}:${camera.target.x}:${camera.target.y}:${camera.target.z}:${width}:${canvas.clientHeight}`
           if (lastTerrainCamera !== signature) {
             lastTerrainCamera = signature
-            terrain.reportView(visibleTerrain(scene, camera, canvas.clientWidth, canvas.clientHeight, polarRatio))
+            terrain.reportView(visibleTerrain(scene, camera, width, canvas.clientHeight, polarRatio))
           }
         }
         if (!terrain.enabled) lastTerrainCamera = ''
@@ -523,7 +538,8 @@ export default function PlanetMap3d(props: PlanetMapProps) {
     <>
       <div className="map-canvas" ref={host} />
       {error ? <p className="map-error" role="alert">3D display unavailable. Use the coordinate form or switch to 2D.</p>
-        : <PlanetMapControls action={(control) => action.current(control)} />}
+        : <PlanetMapControls action={(control) => action.current(control)}
+            kilometresPerPixel={kilometresPerPixel} scaleReference="at surface depth" />}
     </>
   )
 }

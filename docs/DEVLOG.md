@@ -1,5 +1,12 @@
 # Development log
 
+## 2026-12-10 — Surface Map scale bars
+
+- Reused the System Map ruler above the zoom controls on both planetary maps.
+  The 2D ruler follows the center latitude. The 3D ruler follows the near
+  surface depth of the reference ellipsoid. At close zoom the bar can show metres.
+- See [Planetary workspace](PLANETS.md) for the measurement conventions.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase G: Multi-Scale Economy Overview, Seeded Autosave Lifecycle, Scale Benchmarks & Release Gate (#136 / #128)
 
 - **Sparse multi-scale economy management engine & UI (`EconomySummaryQueries.cs`, `UniverseSession.Economy.cs`, `UniverseEndpoints.cs`, `EconomyOverviewPanel.tsx`, `UnifiedGameApp.tsx`, `routing.ts`, `shellApi.ts`, `shell.css`):**

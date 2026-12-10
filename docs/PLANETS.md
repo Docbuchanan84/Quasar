@@ -1,5 +1,12 @@
 # Planetary workspace
 
+The **Surface Map** shows a scale bar above the zoom controls in both 2D and
+3D. It updates with the view and uses metres or kilometres at surface scales.
+The 2D bar measures east–west distance along the latitude through the center
+of the map on the reference ellipsoid. The 3D bar measures in a screen-parallel
+plane at the nearest depth of the reference ellipsoid. Apparent distances vary
+across the globe and with terrain height.
+
 ## Planets 0.2 geography
 
 Open a planet from its System Lab inspector to inspect geography. All eight

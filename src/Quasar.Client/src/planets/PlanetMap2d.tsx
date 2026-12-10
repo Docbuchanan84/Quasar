@@ -442,6 +442,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
   const redraw = useRef(() => {})
   const action = useRef<(action: MapAction) => void>(() => {})
   const [error, setError] = useState(false)
+  const [kilometresPerPixel, setKilometresPerPixel] = useState(0)
   const { textureUrl } = props
 
   useLayoutEffect(() => {
@@ -543,6 +544,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       let panX = 0
       let panY = 0
       let lastTerrainView = ''
+      let lastKilometresPerPixel = 0
       let markers: { id: string; x: number; y: number }[] = []
       const frame = () => {
         const { width, height } = app.screen
@@ -564,7 +566,18 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         graphics.clear()
         const view = frame()
         const { width, height, size, x, y, minCopy, maxCopy } = view
-        const { entities, selectedId, target, terrain } = current.current
+        const { datum, entities, selectedId, target, terrain } = current.current
+        // The equirectangular frame covers 2π radians of longitude across its full width.
+        const latitude = 2 * Math.PI * (y - height / 2) / size
+        const cosLatitude = Math.cos(latitude)
+        const polarRatio = datum.polarRadiusKm / datum.equatorialRadiusKm
+        const parallelRadiusKm = datum.equatorialRadiusKm * cosLatitude
+          / Math.hypot(cosLatitude, polarRatio * Math.sin(latitude))
+        const scale = 2 * Math.PI * parallelRadiusKm / size
+        if (scale !== lastKilometresPerPixel) {
+          lastKilometresPerPixel = scale
+          setKilometresPerPixel(scale)
+        }
         const viewKey = terrain.enabled ? `${width}:${height}:${size}:${x}:${y}` : ''
         if (viewKey !== lastTerrainView) {
           lastTerrainView = viewKey
@@ -830,7 +843,8 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       <div className="map-canvas" ref={host} />
       <div className="map-contour-labels" ref={labelLayer} aria-hidden="true" />
       {error ? <p className="map-error" role="alert">2D display unavailable. Use the coordinate form or switch to 3D.</p>
-        : <PlanetMapControls action={(control) => action.current(control)} />}
+        : <PlanetMapControls action={(control) => action.current(control)}
+            kilometresPerPixel={kilometresPerPixel} scaleReference="at center latitude" />}
     </>
   )
 }
