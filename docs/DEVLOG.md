@@ -1,5 +1,10 @@
 # Development log
 
+## 2026-12-10 — Restore the Economy campaign route
+
+- Derive the active campaign family and ID together from the route's campaign fields. The Economy workspace now mounts with its seeded clock and campaign navigation intact.
+- Added `scripts/Test-EconomyBrowser.ps1` to the Verify workflow. The disposable Sol browser scenario checks real summary data, a Once advance and summary refresh, Moon and Earth Staryard inspection, navigation, and a mobile-width deep-link reload.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase G: Multi-Scale Economy Overview, Seeded Autosave Lifecycle, Scale Benchmarks & Release Gate (#136 / #128)
 
 - **Sparse multi-scale economy management engine & UI (`EconomySummaryQueries.cs`, `UniverseSession.Economy.cs`, `UniverseEndpoints.cs`, `EconomyOverviewPanel.tsx`, `UnifiedGameApp.tsx`, `routing.ts`, `shellApi.ts`, `shell.css`):**

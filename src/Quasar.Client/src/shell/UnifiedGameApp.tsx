@@ -258,23 +258,12 @@ export default function UnifiedGameApp() {
     return () => controller.abort()
   }, [])
 
-  const activeFamily: CampaignFamily | null =
-    route.view === 'campaign-map' || route.view === 'campaign-details' || route.view === 'campaign-events'
-      ? route.family
-      : route.view === 'campaign-engineering' || route.view === 'tools'
-        ? route.family
-        : null
+  const { family: activeFamily, campaignId: activeCampaignId } =
+    'family' in route ? route : { family: null, campaignId: null }
 
   useEffect(() => {
     activeFamilyRef.current = activeFamily
   }, [activeFamily])
-
-  const activeCampaignId: string | null =
-    route.view === 'campaign-map' || route.view === 'campaign-details' || route.view === 'campaign-events'
-      ? route.campaignId
-      : route.view === 'campaign-engineering' || route.view === 'tools'
-        ? route.campaignId
-        : null
 
   // Sync camera lock mode & initial selection when entering a campaign route via microtask
   useEffect(() => {
