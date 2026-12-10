@@ -1,5 +1,11 @@
 # Development log
 
+## 2026-12-10 — Windows launcher for the private Quasar host
+
+- Added a double-click launcher and a PowerShell controller to fetch GitHub main, build the client and host, verify the published assembly commit, and serve the selected release through the existing Tailscale route. Start, stop, restart, and status reuse the selected build. Stop signals the host to finish saving and exit.
+- Updates prepare the release before downtime, verify a backup of the save directory, and open a disposable copy of the Continue checkpoint. An update of the same commit skips the build. See [private hosting](HOSTING.md#start-or-update-from-the-pc) for the menu, logs, and recovery.
+- Setup and full verification passed, including 510 .NET tests. A Windows test fetched and published GitHub main, loaded a copied seeded campaign, skipped a redundant rebuild, restarted, and shut down cleanly. The private HTTPS endpoint served the game and Economy V1 API. Physical iPhone Safari acceptance remains open.
+
 ## 2026-12-07 — Economy Gameplay V1 Phase G: Multi-Scale Economy Overview, Seeded Autosave Lifecycle, Scale Benchmarks & Release Gate (#136 / #128)
 
 - **Sparse multi-scale economy management engine & UI (`EconomySummaryQueries.cs`, `UniverseSession.Economy.cs`, `UniverseEndpoints.cs`, `EconomyOverviewPanel.tsx`, `UnifiedGameApp.tsx`, `routing.ts`, `shellApi.ts`, `shell.css`):**
