@@ -625,7 +625,7 @@ export default function SpaceMap(props: MapProps) {
         wheel/pinch to zoom
       </p>
       <div className="map-hud">
-        {!error && <MapScaleBar kilometresPerPixel={kilometresPerPixel} atFocusDepth />}
+        {!error && <MapScaleBar kilometresPerPixel={kilometresPerPixel} reference="at focus depth" />}
         <div className="camera-controls" aria-label="3D camera controls">
           {[
             ['in', '+'],
