@@ -42,3 +42,8 @@ jobs:
         run: ./scripts/Setup.ps1
       - name: Build and verify
         run: ./scripts/Verify.ps1
+      - name: Verify Economy in Chromium
+        run: |
+          npx.cmd --yes --package @playwright/cli@0.1.23 playwright-cli install-browser chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/Test-EconomyBrowser.ps1
