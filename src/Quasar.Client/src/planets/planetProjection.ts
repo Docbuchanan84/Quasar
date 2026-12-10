@@ -38,11 +38,13 @@ export function computeMap2dMinZoom(width: number, height: number): number {
   return Math.max(0.1, Math.min(0.72, fitWidthZoom))
 }
 
-export function clampMap2dPanY(panY: number, height: number, size: number): number {
-  const mapHeight = size / 2
-  if (mapHeight <= height) return 0
-  const maxPanY = (mapHeight - height) / (2 * size)
-  return Math.max(-maxPanY, Math.min(maxPanY, panY))
+function map2dPanLimit(height: number, size: number, minimumPanLimit: number) {
+  return Math.max(minimumPanLimit, (size / 2 - height) / (2 * size))
+}
+
+export function clampMap2dPanY(panY: number, height: number, size: number, minimumPanLimit = 0): number {
+  const limit = map2dPanLimit(height, size, minimumPanLimit)
+  return Math.max(-limit, Math.min(limit, panY))
 }
 
 export function computeMap2dFrame(
@@ -51,6 +53,7 @@ export function computeMap2dFrame(
   zoom: number,
   panX: number,
   panY: number,
+  minimumPanLimit = 0,
 ): Map2dFrame {
   const safeWidth = Math.max(1, width)
   const safeHeight = Math.max(1, height)
@@ -59,11 +62,10 @@ export function computeMap2dFrame(
   const clampedZoom = Math.max(minZoom, Math.min(MAP_2D_MAX_ZOOM, zoom))
   const size = fillSize * clampedZoom
   const wrappedPanX = wrapLongitude(panX * 360) / 360
-  const clampedPanY = clampMap2dPanY(panY, safeHeight, size)
+  const clampedPanY = clampMap2dPanY(panY, safeHeight, size, minimumPanLimit)
   const x = safeWidth / 2 + wrappedPanX * size
   const y = safeHeight / 2 + clampedPanY * size
-  const mapHeight = size / 2
-  const maxPanY = mapHeight > safeHeight ? (mapHeight - safeHeight) / (2 * size) : 0
+  const maxPanY = map2dPanLimit(safeHeight, size, minimumPanLimit)
   // Horizontal wrap copies whose [left, right] = [x + (k - 0.5) * size, x + (k + 0.5) * size] intersect [0, safeWidth].
   const minCopy = Math.floor(-x / size - 0.5)
   const maxCopy = Math.ceil((safeWidth - x) / size + 0.5)

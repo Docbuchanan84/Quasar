@@ -24,6 +24,7 @@ export type GeographyPoint = Coordinate & SourceEvidence & {
   bodyId: string
   version: string
   instanceId: string
+  bodySurveyLevel?: string
   heightKm: number
   namedElevationKm: number | null
   ellipsoidHeightKm: number | null
@@ -104,8 +105,12 @@ function defaultEndpoint(bodyId: string): GeographyEndpoint {
   return { baseUrl: geographyPath(bodyId), cacheScope: bodyId }
 }
 
-async function fetchJson<T>(url: string, signal: AbortSignal, extraHeaders?: Record<string, string>): Promise<T> {
-  const response = await fetch(url, { signal, headers: { Accept: 'application/json', ...(extraHeaders ?? {}) } })
+async function fetchJson<T>(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<T> {
+  const response = await fetch(url, {
+    signal,
+    headers: { Accept: 'application/json', ...headers },
+    cache: headers ? 'no-store' : 'default',
+  })
   if (!response.ok) throw new Error(`Geography request returned HTTP ${response.status}.`)
   return response.json() as Promise<T>
 }

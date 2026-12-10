@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import MapBoundary from '../MapBoundary.tsx'
-import { GeographyControls, GeographyPointDetails } from '../planets/PlanetGeographyInspector.tsx'
+import PlanetActionIcon from '../planets/PlanetActionIcon.tsx'
+import { GeographyLayerControl, GeographyPointDetails, GeographySettings } from '../planets/PlanetGeographyInspector.tsx'
 import {
   useGeographyMetadata,
   useGeographyPoint,
@@ -102,6 +103,7 @@ function SeededBodyGeographyPanel({
   observerId,
   initialSelectedEntityId,
   onRevisionBump,
+  navigation,
 }: {
   readonly system: Pick<MapStarSystemItem, 'systemId' | 'displayName' | 'sectorHint'>
   readonly body: ScopedBodyDefinition
@@ -113,8 +115,14 @@ function SeededBodyGeographyPanel({
   readonly observerId: string
   readonly initialSelectedEntityId?: string
   readonly onRevisionBump?: (nextRevision: number) => void
+  readonly navigation: ReactNode
 }) {
   const [view, setView] = useState<'2d' | '3d'>('2d')
+  const [mapMenu, setMapMenu] = useState<'layers' | 'settings' | null>(null)
+  const [focusCoordinate, setFocusCoordinate] = useState<Coordinate>()
+  const viewport = useRef<HTMLDivElement>(null)
+  const menuId = useId()
+  const menuButton = useRef<HTMLButtonElement>(null)
   const [style, setStyle] = useState<Omit<TerrainStyle, 'intervalMetres'>>({
     layer: 'imagery',
     contours: true,
@@ -142,7 +150,12 @@ function SeededBodyGeographyPanel({
   const [routeMode, setRouteMode] = useState<PlanetaryRouteMode>('Auto')
   const [draftWaypoints, setDraftWaypoints] = useState<PlanetaryWaypoint[]>([])
   const [draftPreview, setDraftPreview] = useState<PlanetaryRoutePlan | null>(null)
-  const [bodyResources, setBodyResources] = useState<BodyResourcesView | null>(null)
+  const [resourceResult, setResourceResult] = useState<BodyResourcesView | null>(null)
+  const bodyResources = resourceResult?.mode === mode
+    && resourceResult.observerId === (mode === 'omniscient' ? 'developer-omniscient' : observerId)
+    && resourceResult.instanceId === instanceId
+    ? resourceResult
+    : null
   const [economyMaterials, setEconomyMaterials] = useState<readonly EconomyCommodityView[]>([])
 
   const endpoint = useMemo(
@@ -157,10 +170,13 @@ function SeededBodyGeographyPanel({
         body.localId,
         mode,
         observerId,
-        bodyResources?.surveyRevision,
       ),
-    [system, body.localId, mode, observerId, bodyResources?.surveyRevision],
+    [system, body.localId, mode, observerId],
   )
+  const resourceEndpoint = useMemo(() => ({
+    ...endpoint,
+    cacheScope: `${endpoint.cacheScope}:${instanceId}:survey${bodyResources?.surveyRevision ?? 0}`,
+  }), [endpoint, instanceId, bodyResources?.surveyRevision])
 
   const metadataResult = useGeographyMetadata(body.localId, instanceId, true, endpoint)
   const metadata = metadataResult?.value ?? null
@@ -184,7 +200,7 @@ function SeededBodyGeographyPanel({
     body.radiusKm,
     style,
     manualInterval,
-    endpoint,
+    resourceEndpoint,
     {
       environmentClass: body.environmentClass,
       surfaceTemperatureK: body.estimatedSurfaceTemperatureK ?? body.equilibriumTemperatureK,
@@ -197,7 +213,7 @@ function SeededBodyGeographyPanel({
     metadata?.version,
     inspectLocation,
     true,
-    endpoint,
+    resourceEndpoint,
   )
 
   // Fetch & live-refresh terrestrial entities whenever body, revision, or campaign clock changes
@@ -247,10 +263,10 @@ function SeededBodyGeographyPanel({
         controller.signal,
       )
       .then((res) => {
-        if (!controller.signal.aborted) setBodyResources(res)
+        if (!controller.signal.aborted) setResourceResult(res)
       })
       .catch(() => {
-        if (!controller.signal.aborted) setBodyResources(null)
+        if (!controller.signal.aborted) setResourceResult(null)
       })
     return () => controller.abort()
   }, [
@@ -319,91 +335,96 @@ function SeededBodyGeographyPanel({
 
   const MapView = view === '2d' ? PlanetMap2d : PlanetMap3d
   const canRenderMap = Boolean(metadata?.hasTerrain || (!body.hasSolidSurface && supportsPlacement))
-  const surfaceKindLabel = body.hasSolidSurface
-    ? 'Solid surface'
-    : body.surfaceParityTier === 'PressureLevelAtmosphere' || supportsPlacement
-      ? '1 bar atmospheric pressure reference'
-      : body.surfaceParityTier === 'SmallBodyAnchor'
-        ? 'Small/irregular body (orbital & micro-gravity anchor)'
-        : body.kind === 'Star'
-          ? 'Stellar photosphere'
-          : 'Non-surface orbital reference'
+  const bodyClass = (body.environmentClass ?? body.kind).replace(/([a-z])([A-Z])/g, '$1 $2')
 
   return (
-    <div className="shell-card">
-      <div className="shell-row">
-        <div>
-          <h3 style={{ margin: 0 }}>
-            Surface Map · {body.environmentClass ?? body.kind}
-          </h3>
-          <span className="muted" style={{ fontSize: '0.8rem' }}>
-            {system.displayName} · Radius {body.radiusKm.toFixed(1)} km · {surfaceKindLabel}
-          </span>
+    <div className="seeded-planet-workspace">
+      <section aria-label="Planetary map" onKeyDown={(event) => {
+        if (event.key === 'Escape' && mapMenu) {
+          event.stopPropagation()
+          setMapMenu(null)
+          menuButton.current?.focus()
+        }
+      }}>
+        <div className="planet-map-toolbar">
+          <div className="planet-map-identity">
+            <h3>{body.name}</h3>
+            <span className="muted">{bodyClass}</span>
+          </div>
+          <div className="planet-map-tools">
+            <div className="ms-segmented" role="group" aria-label="Surface projection">
+              <button type="button" aria-pressed={view === '2d'} onClick={() => {
+                if (view !== '2d') setFocusCoordinate(undefined)
+                setView('2d')
+              }}>2D</button>
+              <button type="button" aria-pressed={view === '3d'} onClick={() => {
+                if (view !== '3d') setFocusCoordinate(undefined)
+                setView('3d')
+              }}>3D</button>
+            </div>
+            {metadata?.hasTerrain && (['layers', 'settings'] as const).map((menu) => {
+              const name = menu === 'layers' ? 'Map layers' : 'Map settings'
+              return (
+                <button type="button" key={menu} className="planet-icon-button"
+                  ref={mapMenu === menu ? menuButton : undefined}
+                  aria-label={name} title={name}
+                  aria-expanded={mapMenu === menu} aria-controls={mapMenu === menu ? menuId : undefined}
+                  onClick={() => setMapMenu(mapMenu === menu ? null : menu)}>
+                  <PlanetActionIcon name={menu} />
+                </button>
+              )
+            })}
+          </div>
         </div>
-        <div className="ms-segmented" role="group" aria-label="Surface projection">
-          <button type="button" className={view === '2d' ? 'active' : ''} onClick={() => setView('2d')}>
-            2D Surface
-          </button>
-          <button type="button" className={view === '3d' ? 'active' : ''} onClick={() => setView('3d')}>
-            3D Globe
-          </button>
-        </div>
-      </div>
 
-      {metadata?.hasTerrain && metadata.status && (
-        <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.78rem' }} data-testid="geography-provenance-notice">
-          {metadata.status}
-        </p>
-      )}
+        {metadataResult?.error && (
+          <div className="shell-error" role="alert">
+            {metadataResult.error} (Survey this world or switch to Developer Omniscient in Developer Tools to inspect.)
+          </div>
+        )}
 
-      {metadataResult?.error && (
-        <div className="shell-error" role="alert">
-          {metadataResult.error} (Survey this world or switch to Developer Omniscient in Developer Tools to inspect.)
-        </div>
-      )}
-
-      {metadata && metadata.hasTerrain && (
-        <GeographyControls
-          metadata={metadata}
-          style={style}
-          onStyle={setStyle}
-          manualInterval={manualInterval}
-          onInterval={setManualInterval}
-          intervalMetres={terrain.intervalMetres}
-          minContour={terrain.minContour}
-          loading={terrain.loading}
-          error={terrain.error}
-          retry={terrain.retry}
-        />
-      )}
-
-      {canRenderMap ? (
-        <div style={{ position: 'relative', height: 420, borderRadius: 6, overflow: 'hidden', border: '1px solid #1e3548' }}>
-          <MapBoundary key={view}>
-            <Suspense fallback={<div className="ms-loading">Loading {view.toUpperCase()} planetary view…</div>}>
-              <MapView
-                datum={datum}
-                textureUrl={staticTextureUrl}
-                terrain={terrain.display}
-                entities={mapEntities}
-                selectedId={selectedEntityId}
-                target={inspectLocation}
-                choosingPoint={plottingMode === 'course'}
-                draftWaypoints={draftWaypoints}
-                draftPreview={draftPreview}
-                onSelect={handleSelectEntity}
-                onPoint={handlePoint}
-              />
-            </Suspense>
-          </MapBoundary>
-        </div>
-      ) : (
-        <p className="muted" style={{ margin: 0, fontSize: '0.82rem' }} data-testid="geography-unavailable-status">
-          {metadata
-            ? (metadata.status ?? 'No solid surface terrain for this body.')
-            : 'Loading planetary geography metadata…'}
-        </p>
-      )}
+        {canRenderMap ? (
+          <div className="planet-map-frame" ref={viewport}>
+            {mapMenu && metadata?.hasTerrain && (
+              <div className="geography-controls planet-map-menu" id={menuId} role="group"
+                aria-label={mapMenu === 'layers' ? 'Map layer selection' : 'Terrain settings'}>
+                {mapMenu === 'layers'
+                  ? <GeographyLayerControl layer={style.layer} onLayer={(layer) => setStyle({ ...style, layer })} />
+                  : <GeographySettings style={style} onStyle={setStyle} manualInterval={manualInterval}
+                      onInterval={setManualInterval} intervalMetres={terrain.intervalMetres} minContour={terrain.minContour} />}
+              </div>
+            )}
+            <MapBoundary key={view}>
+              <Suspense fallback={<div className="ms-loading">Loading {view.toUpperCase()} planetary view…</div>}>
+                <MapView
+                  datum={datum}
+                  textureUrl={staticTextureUrl}
+                  terrain={terrain.display}
+                  entities={mapEntities}
+                  selectedId={selectedEntityId}
+                  target={inspectLocation}
+                  focusCoordinate={focusCoordinate}
+                  choosingPoint={plottingMode === 'course'}
+                  draftWaypoints={draftWaypoints}
+                  draftPreview={draftPreview}
+                  onSelect={handleSelectEntity}
+                  onPoint={handlePoint}
+                />
+              </Suspense>
+            </MapBoundary>
+          </div>
+        ) : (
+          <p className="muted" data-testid="geography-unavailable-status">
+            {metadata
+              ? (metadata.status ?? 'No solid surface terrain for this body.')
+              : 'Loading planetary geography metadata…'}
+          </p>
+        )}
+        {terrain.error && <p className="planet-map-error" role="status">
+          {terrain.error} <button type="button" onClick={terrain.retry}>Try again</button>
+        </p>}
+      </section>
+      <nav className="planet-workspace-nav" aria-label="Body workspace navigation">{navigation}</nav>
 
       {supportsPlacement && canRenderMap && (
         <TerrestrialOpsPanel
@@ -426,6 +447,10 @@ function SeededBodyGeographyPanel({
           draftPreview={draftPreview}
           routeMode={routeMode}
           onSelectEntity={handleSelectEntity}
+          onLocateEntity={(entity) => {
+            setFocusCoordinate({ latitudeDegrees: entity.latitudeDegrees, longitudeDegrees: entity.longitudeDegrees })
+            viewport.current?.scrollIntoView({ block: 'nearest' })
+          }}
           onInspectCoordinateChange={(coord) => setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })}
           onPlottingModeChange={setPlottingMode}
           onRouteModeChange={setRouteMode}
@@ -440,6 +465,7 @@ function SeededBodyGeographyPanel({
 
       {canRenderMap && (
         <ResourceEconomyPanel
+          key={`${mode}:${observerId}`}
           systemId={system.systemId}
           sectorHint={system.sectorHint}
           bodyId={body.localId}
@@ -456,7 +482,7 @@ function SeededBodyGeographyPanel({
           inspectLocation={inspectLocation}
           onSelectLocation={(coord) => setInspectLocation({ ...coord, heightKm: 0, depthKm: 5 })}
           onResourcesUpdated={(nextRes, nextRev) => {
-            setBodyResources(nextRes)
+            setResourceResult(nextRes)
             onRevisionBump?.(nextRev)
           }}
         />
@@ -515,7 +541,7 @@ function SeededBodyGeographyPanel({
       )}
 
       {pointResult?.value && (
-        <GeographyPointDetails point={pointResult.value} pressureReference={!body.hasSolidSurface} />
+        <GeographyPointDetails key={`${mode}:${observerId}`} point={pointResult.value} pressureReference={!body.hasSolidSurface} />
       )}
     </div>
   )
@@ -560,6 +586,25 @@ export default function ContextualWorkspaces({
   onFocusOnMap,
   onOpenTarget,
 }: ContextualWorkspacesProps) {
+  const workspaceActions = (
+    <>
+      <button type="button" className="shell-btn" onClick={onBackToMap}>
+        ← Back to Map
+      </button>
+      <button type="button" className="shell-btn" onClick={() => onFocusOnMap(target)}>
+        Focus on Map
+      </button>
+      <a
+        className="shell-btn"
+        href={detailsUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+      >
+        Open in New Window ↗
+      </a>
+    </>
+  )
   const headerBar = (title: string, eyebrow: string) => (
     <div className="shell-card">
       <div className="shell-row">
@@ -568,21 +613,7 @@ export default function ContextualWorkspaces({
           <h2 style={{ margin: '0.15rem 0 0', fontSize: '1.2rem' }}>{title}</h2>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-          <button type="button" className="shell-btn" onClick={onBackToMap}>
-            ← Back to Map
-          </button>
-          <button type="button" className="shell-btn" onClick={() => onFocusOnMap(target)}>
-            Focus on Map
-          </button>
-          <a
-            className="shell-btn"
-            href={detailsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
-          >
-            Open in New Window ↗
-          </a>
+          {workspaceActions}
         </div>
       </div>
     </div>
@@ -726,11 +757,13 @@ export default function ContextualWorkspaces({
     const scopedBody = seededDefinition?.bodies.find((b) => b.localId === terrestrialBodyTarget.bodyId)
     return (
       <div className="shell-page">
-        {headerBar(scopedBody?.name ?? terrestrialBodyTarget.bodyId, 'Celestial Body Workspace')}
+        {(!scopedBody || scopedBody.kind.toLowerCase() === 'star')
+          && headerBar(scopedBody?.name ?? terrestrialBodyTarget.bodyId, 'Celestial Body Workspace')}
         {scopedBody ? (
           <>
             {scopedBody.kind.toLowerCase() !== 'star' && (
               <SeededBodyGeographyPanel
+                key={`${seededInstanceId}:${sys.systemId}:${scopedBody.localId}`}
                 system={sys}
                 body={scopedBody}
                 instanceId={seededInstanceId}
@@ -741,6 +774,7 @@ export default function ContextualWorkspaces({
                 observerId={observerId}
                 initialSelectedEntityId={terrestrialBodyTarget.entityId}
                 onRevisionBump={onSeededRevisionBump}
+                navigation={workspaceActions}
               />
             )}
             <div className="shell-card">
@@ -750,8 +784,19 @@ export default function ContextualWorkspaces({
                   <dd>{scopedBody.kind}</dd>
                 </div>
                 <div>
+                  <dt>System</dt>
+                  <dd>{sys.displayName}</dd>
+                </div>
+                <div>
                   <dt>Environment</dt>
                   <dd>{scopedBody.environmentClass ?? (scopedBody.isSurveyed ? 'Surveyed' : 'Unsurveyed')}</dd>
+                </div>
+                <div>
+                  <dt>Surface</dt>
+                  <dd>{scopedBody.hasSolidSurface ? 'Solid surface'
+                    : scopedBody.surfaceParityTier === 'PressureLevelAtmosphere' ? '1 bar atmospheric pressure reference'
+                      : scopedBody.surfaceParityTier === 'SmallBodyAnchor' ? 'Small/irregular body (orbital & micro-gravity anchor)'
+                        : scopedBody.kind === 'Star' ? 'Stellar photosphere' : 'Non-surface orbital reference'}</dd>
                 </div>
                 <div>
                   <dt>Radius</dt>

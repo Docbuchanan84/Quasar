@@ -19,7 +19,7 @@ const layers: { id: TerrainLayer; label: string }[] = [
 ]
 
 const economicLayerLegends: Partial<Record<TerrainLayer, string>> = {
-  'resource-abundance': 'Low → high surveyed deposit grade & remaining reserve',
+  'resource-abundance': 'Low to high surveyed deposit grade, adjusted for measured depletion',
   'resource-depth': 'Cyan: surface accessible (≤80 m) · Magenta: subterranean depth',
   'survey-confidence': 'Dark: unsurveyed · Mid blue: orbital · Bright cyan: prospected',
   'site-suitability': 'Amber → green: combined deposit quality & surface access',
@@ -27,26 +27,35 @@ const economicLayerLegends: Partial<Record<TerrainLayer, string>> = {
 
 const intervals = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
 
-export function GeographyControls({ metadata, style, onStyle, manualInterval, onInterval, intervalMetres,
-  minContour, loading, error, retry }: {
-  metadata: GeographyMetadata
+export function GeographyLayerControl({ layer, onLayer }: {
+  layer: TerrainLayer
+  onLayer: (layer: TerrainLayer) => void
+}) {
+  return (
+    <>
+      <label>Map layer
+        <select aria-label="Map layer" value={layer} onChange={(event) => onLayer(event.target.value as TerrainLayer)}>
+          {layers.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>
+      {economicLayerLegends[layer] && <small>{economicLayerLegends[layer]}</small>}
+    </>
+  )
+}
+
+type GeographySettingsProps = {
   style: Omit<TerrainStyle, 'intervalMetres'>
   onStyle: (style: Omit<TerrainStyle, 'intervalMetres'>) => void
   manualInterval: number | null
   onInterval: (metres: number | null) => void
   intervalMetres: number
   minContour: number
-  loading: boolean
-  error: string | null
-  retry: () => void
-}) {
+}
+
+export function GeographySettings({ style, onStyle, manualInterval, onInterval, intervalMetres,
+  minContour }: GeographySettingsProps) {
   return (
-    <div className="geography-controls" aria-label="Planetary map layers" aria-busy={loading || undefined}>
-      <label>Map layer
-        <select aria-label="Map layer" value={style.layer} onChange={(event) => onStyle({ ...style, layer: event.target.value as TerrainLayer })}>
-          {layers.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-        </select>
-      </label>
+    <>
       <label className="geography-check">
         <input type="checkbox" checked={style.contours} onChange={(event) => onStyle({ ...style, contours: event.target.checked })} />
         Contours
@@ -70,8 +79,22 @@ export function GeographyControls({ metadata, style, onStyle, manualInterval, on
           {manualInterval != null && intervalMetres > manualInterval && <small>Showing {formatNumber(intervalMetres)} m at this scale</small>}
         </>
       )}
+    </>
+  )
+}
+
+export function GeographyControls({ metadata, loading, error, retry, ...settings }: GeographySettingsProps & {
+  metadata: GeographyMetadata
+  loading: boolean
+  error: string | null
+  retry: () => void
+}) {
+  const { style, onStyle } = settings
+  return (
+    <div className="geography-controls" aria-label="Planetary map layers" aria-busy={loading || undefined}>
+      <GeographyLayerControl layer={style.layer} onLayer={(layer) => onStyle({ ...style, layer })} />
+      <GeographySettings {...settings} />
       {(style.layer !== 'imagery' || style.contours) && metadata.verticalDatum && <small>{metadata.verticalDatum}</small>}
-      {economicLayerLegends[style.layer] && <small>{economicLayerLegends[style.layer]}</small>}
       {error && <small role="status">{error} <button type="button" onClick={retry}>Try again</button></small>}
     </div>
   )
@@ -203,6 +226,8 @@ export function GeographyPointDetails({ point, pressureReference }: {
           {geology && (
             <details open>
               <summary>Geology and resources</summary>
+              {point.bodySurveyLevel === 'None' && geology.occurrences.length === 0
+                && <p className="muted">Resource information is unsurveyed here.</p>}
               <SubsurfaceGeologyChart
                 geology={geology}
                 coordinatesLabel={formatCoordinate(point)}

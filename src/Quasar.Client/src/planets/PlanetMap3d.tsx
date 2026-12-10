@@ -480,7 +480,18 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       let lastTerrainView = -Infinity
       let lastTerrainCamera = ''
       let lastKilometresPerPixel = 0
+      let lastFocus: Coordinate | undefined
       const renderScene = () => {
+        const { focusCoordinate } = current.current
+        if (focusCoordinate && focusCoordinate !== lastFocus) {
+          lastFocus = focusCoordinate
+          stopCamera(camera)
+          const radius = camera.radius
+          const point = globePoint(focusCoordinate, polarRatio)
+          const direction = new Vector3(point.x, point.y, point.z).normalize()
+          camera.setTarget(Vector3.Zero())
+          camera.setPosition(direction.scale(radius))
+        }
         scene.render()
         const width = canvas.clientWidth
         // Camera-space Z is negative in front of this right-handed camera. The
@@ -539,7 +550,7 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       <div className="map-canvas" ref={host} />
       {error ? <p className="map-error" role="alert">3D display unavailable. Use the coordinate form or switch to 2D.</p>
         : <PlanetMapControls action={(control) => action.current(control)}
-            kilometresPerPixel={kilometresPerPixel} scaleReference="at surface depth" />}
+            kilometresPerPixel={kilometresPerPixel} />}
     </>
   )
 }

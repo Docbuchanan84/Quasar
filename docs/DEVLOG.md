@@ -1,5 +1,12 @@
 # Development log
 
+## 2026-12-10 — Compact planetary workspace and survey visibility (#149)
+
+- Moved the seeded planetary map above the workspace links. Its toolbar shows the body and classification, a 2D/3D switch, and expandable layer and contour controls. The scale displays distance and units and Reset view shares the zoom buttons' dimensions.
+- Added Locate on map and Remove icons to the unit and facility roster. Locate centers the current 2D or 3D view at its current zoom without changing the selected row.
+- Scoped point details, resource panels, and both map renderers to the observer's surveys. The map ranks visible deposits using survey-grade data. Local reservoir estimates require a detailed orbital survey. Omniscient mode exposes the full resource view.
+- No resource generation or checkpoint schema changes. See [Planetary workspace](PLANETS.md) for the controls and survey levels.
+
 ## 2026-12-10 — Restore the Economy campaign route
 
 - Derive the active campaign family and ID together from the route's campaign fields. The Economy workspace now mounts with its seeded clock and campaign navigation intact.

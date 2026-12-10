@@ -1,3 +1,4 @@
+import PlanetActionIcon from './PlanetActionIcon'
 import { useEffect, useMemo, useState } from 'react'
 import type { UniverseMode } from '../galaxy-lab/universeApi.ts'
 import { shellApi, type ScopedPlanetaryEntityView } from '../shell/shellApi.ts'
@@ -59,6 +60,7 @@ export type TerrestrialOpsPanelProps = {
   readonly draftPreview: PlanetaryRoutePlan | null
   readonly routeMode: PlanetaryRouteMode
   readonly onSelectEntity: (id: string) => void
+  readonly onLocateEntity: (entity: ScopedPlanetaryEntityView) => void
   readonly onInspectCoordinateChange: (coord: Coordinate) => void
   readonly onPlottingModeChange: (mode: 'none' | 'direct' | 'course') => void
   readonly onRouteModeChange: (mode: PlanetaryRouteMode) => void
@@ -87,6 +89,7 @@ export default function TerrestrialOpsPanel({
   draftPreview,
   routeMode,
   onSelectEntity,
+  onLocateEntity,
   onInspectCoordinateChange,
   onPlottingModeChange,
   onRouteModeChange,
@@ -1165,42 +1168,17 @@ export default function TerrestrialOpsPanel({
                     ? 'warn'
                     : ''
               return (
-                <div
-                  key={item.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.45rem',
-                    flexWrap: 'wrap',
-                    padding: '0.42rem 0.55rem',
-                    borderRadius: 5,
-                    border: `1px solid ${isSel ? '#5e9ec7' : '#1b3042'}`,
-                    background: isSel ? '#122638' : '#0e1c28',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onSelectEntity(item.id)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: 'inherit',
-                      textAlign: 'left',
-                      padding: 0,
-                      cursor: 'pointer',
-                      flex: 1,
-                      minWidth: 165,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.38rem', fontSize: '0.83rem', flexWrap: 'wrap' }}>
-                      <span style={{ width: 9, height: 9, borderRadius: 2, background: hex, display: 'inline-block' }} />
+                <div key={item.id} className={`terrestrial-roster-row${isSel ? ' selected' : ''}`}>
+                  <button type="button" className="terrestrial-roster-select" aria-pressed={isSel}
+                    onClick={() => onSelectEntity(item.id)}>
+                    <span className="terrestrial-roster-name">
+                      <span className="terrestrial-roster-marker" style={{ background: hex }} aria-hidden="true" />
                       <strong>{item.label}</strong>
                       {item.quantity > 1 && <span className="muted">×{item.quantity}</span>}
-                      <span className={`terrestrial-state-pill ${itemStateClass}`} style={{ fontSize: '0.66rem', padding: '0.08rem 0.38rem' }}>
+                      <span className={`terrestrial-state-pill ${itemStateClass}`}>
                         {operationalStateLabel(item.operationalState)}
                       </span>
-                    </div>
+                    </span>
                     <div className="muted" style={{ fontSize: '0.73rem', marginTop: '0.14rem' }}>
                       {formatCoordinate(item)}
                       {item.currentSpeedMps > 0.1 && ` · ${formatNumber(item.currentSpeedMps, 1)} m/s`}
@@ -1208,15 +1186,16 @@ export default function TerrestrialOpsPanel({
                       {(item.kind === 'atmosphericCraft' || item.kind === 'atmosphericVehicle') && ` · Alt ${formatNumber(item.heightKm, 2)} km`}
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    className="shell-btn"
-                    style={{ fontSize: '0.74rem', padding: '0.24rem 0.5rem' }}
-                    disabled={running || opsBusy}
-                    onClick={() => void handleRemove(item.id)}
-                  >
-                    Remove
-                  </button>
+                  <div className="terrestrial-roster-actions">
+                    <button type="button" className="planet-icon-button" aria-label="Locate on map" title="Locate on map"
+                      onClick={() => onLocateEntity(item)}>
+                      <PlanetActionIcon name="locate" />
+                    </button>
+                    <button type="button" className="planet-icon-button remove" aria-label="Remove" title="Remove"
+                      disabled={running || opsBusy} onClick={() => void handleRemove(item.id)}>
+                      <PlanetActionIcon name="remove" />
+                    </button>
+                  </div>
                 </div>
               )
             })}

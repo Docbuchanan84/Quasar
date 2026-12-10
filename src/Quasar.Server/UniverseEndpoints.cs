@@ -123,8 +123,11 @@ internal static class UniverseEndpoints
                     heightKm ?? 0.0));
                 var canonical = await work.Service.QueryPointAsync(world, point, depthKm ?? 5.0, cancellationToken);
                 var sample = canonical.Sample;
-                var projectedGeology = overlay.ProjectPointGeology(sample.Geology);
-                var reservoirs = PlanetaryResourceCatalog.EvaluateEnvironmentalReservoirs(world, point, sample);
+                var projectedGeology = overlay.ProjectPointGeology(sample.Geology, point);
+                var reservoirs = overlay.CanInspectReservoirs
+                    ? PlanetaryResourceCatalog.EvaluateEnvironmentalReservoirs(world, point, sample)
+                    : [];
+                context.Response.Headers.CacheControl = "private, no-store";
                 return Results.Ok(new
                 {
                     systemId,
@@ -149,7 +152,7 @@ internal static class UniverseEndpoints
                     canonical.VerticalUncertaintyMetres,
                     sample.Water,
                     Geology = projectedGeology,
-                    sample.Atmosphere,
+                    Atmosphere = overlay.CanInspectReservoirs ? sample.Atmosphere : sample.Atmosphere with { Constituents = [] },
                     sample.Biome,
                     canonical.NearbyRiverName,
                     BodySurveyLevel = overlay.BodyLevel.ToString(),
@@ -173,12 +176,7 @@ internal static class UniverseEndpoints
                 if (level < 0 || level > definition.MaxTileLevel || x < 0 || x >= (2 << level) || y < 0 || y >= (1 << level))
                     return Results.BadRequest(new { error = "Invalid visible tile address." });
                 var tile = await work.GetTile(world, definition, level, x, y, cancellationToken, scopeKey, overlay);
-                if (version is not null && tile.HeightsMetres.Any(height => height.HasValue))
-                {
-                    context.Response.Headers.CacheControl = observer.Mode == UniverseViewMode.Omniscient
-                        ? "private, max-age=300"
-                        : "private, no-cache";
-                }
+                context.Response.Headers.CacheControl = "private, no-store";
                 return Results.Ok(tile);
             }));
 
@@ -401,6 +399,7 @@ internal static class UniverseEndpoints
             Handle(() =>
             {
                 var observer = Authorize(context, session, mode, observerId);
+                context.Response.Headers.CacheControl = "private, no-store";
                 return Results.Ok(session.GetBodyResources(observer, systemId, bodyId,
                     SectorHint(sectorX, sectorY, sectorZ), latitudeDegrees, longitudeDegrees, heightKm));
             }));

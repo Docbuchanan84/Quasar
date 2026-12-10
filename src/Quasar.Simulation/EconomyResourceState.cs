@@ -248,6 +248,7 @@ public sealed class ResourceOverlayProjection
     public string SystemId { get; }
     public string BodyId { get; }
     public BodyResourceSurveyLevel BodyLevel { get; }
+    public bool CanInspectReservoirs => BodyLevel >= BodyResourceSurveyLevel.OrbitalDetailed;
     public long SurveyRevision { get; }
     public IReadOnlyDictionary<string, DepositSurveyRecord> ProspectedDeposits { get; }
     public IReadOnlyDictionary<string, double> Depletions { get; }
@@ -282,6 +283,23 @@ public sealed class ResourceOverlayProjection
         return (DepositSurveyTier.None, 0.0);
     }
 
+    internal double? MapPriority(ResourceDeposit deposit)
+    {
+        var (tier, _) = VisibilityFor(deposit);
+        if (tier == DepositSurveyTier.None)
+            return null;
+
+        var access = tier >= DepositSurveyTier.DetailedOrbital && !deposit.RequiresSubterranean ? 1.0 : 0.0;
+        return access + 2.0 * SurveyGrade(deposit, tier);
+    }
+
+    internal static double SurveyGrade(ResourceDeposit deposit, DepositSurveyTier tier) => tier switch
+    {
+        DepositSurveyTier.CoarseOrbital => Math.Round(deposit.GradeMassFraction * 20.0) / 20.0,
+        DepositSurveyTier.DetailedOrbital => Math.Round(deposit.GradeMassFraction, 2),
+        _ => deposit.GradeMassFraction,
+    };
+
     public ProjectedDepositView? ProjectDeposit(ResourceDeposit deposit)
     {
         var (tier, confidence) = VisibilityFor(deposit);
@@ -292,7 +310,7 @@ public sealed class ResourceOverlayProjection
         if (tier == DepositSurveyTier.CoarseOrbital)
         {
             // Coarse orbital: commodity & footprint visible, grade coarsened to nearest 5%, depth & reserve hidden.
-            var coarseGrade = Math.Round(deposit.GradeMassFraction * 20.0) / 20.0;
+            var coarseGrade = SurveyGrade(deposit, tier);
             return new(
                 deposit.DepositId,
                 deposit.Name,
@@ -328,7 +346,7 @@ public sealed class ResourceOverlayProjection
                 deposit.RadiusKm,
                 TopDepthKm: deposit.TopDepthKm,
                 BottomDepthKm: deposit.BottomDepthKm,
-                GradeMassFraction: Math.Round(deposit.GradeMassFraction, 2),
+                GradeMassFraction: SurveyGrade(deposit, tier),
                 RemainingReserveKg: roundedReserve,
                 InitialReserveKg: null,
                 RequiresSubterranean: deposit.RequiresSubterranean,
@@ -359,53 +377,38 @@ public sealed class ResourceOverlayProjection
     }
 
     /// <summary>Filters a point geology profile so unsurveyed occurrences never leak to civilization observers.</summary>
-    public PlanetaryGeologyProfile ProjectPointGeology(PlanetaryGeologyProfile profile)
+    public PlanetaryGeologyProfile ProjectPointGeology(PlanetaryGeologyProfile profile, GeodeticPosition point)
     {
-        if (IsOmniscient)
-            return profile;
+        if (DepositIndex is null || profile.MaximumDepthKm <= 0
+            || (BodyLevel == BodyResourceSurveyLevel.None && ProspectedDeposits.Count == 0))
+            return IsOmniscient ? profile : profile with { Occurrences = [] };
 
-        if (profile.Occurrences.IsDefaultOrEmpty)
-            return profile;
-
-        var kept = ImmutableArray.CreateBuilder<PlanetaryOccurrence>();
-        foreach (var occ in profile.Occurrences)
+        var lat = double.RadiansToDegrees(point.LatitudeRadians);
+        var lon = double.RadiansToDegrees(point.LongitudeRadians);
+        var visible = ImmutableArray.CreateBuilder<PlanetaryOccurrence>();
+        // Geological providers can include occurrences outside the economy catalogue.
+        // Only the surveyed deposit index establishes what the observer has discovered.
+        foreach (var deposit in DepositIndex.QueryAt(lat, lon, profile.MaximumDepthKm))
         {
-            if (DepositIndex is not null && DepositIndex.TryGetById(occ.Id, out var deposit))
+            if (ProjectDeposit(deposit) is not { } projected)
+                continue;
+            visible.Add(deposit.ToOccurrence() with
             {
-                var projected = ProjectDeposit(deposit);
-                if (projected is null)
-                    continue;
-                kept.Add(new(
-                    projected.DepositId,
-                    projected.Name,
-                    projected.CommodityId,
-                    projected.TopDepthKm,
-                    projected.BottomDepthKm,
-                    projected.GradeMassFraction,
-                    projected.RemainingReserveKg,
-                    projected.CentreLatitudeDegrees,
-                    projected.CentreLongitudeDegrees,
-                    projected.RadiusKm,
-                    projected.Evidence,
-                    occ.Source,
-                    projected.Qualification));
-            }
-            else if (BodyLevel >= BodyResourceSurveyLevel.OrbitalDetailed)
+                TopDepthKm = projected.TopDepthKm,
+                BottomDepthKm = projected.BottomDepthKm,
+                GradeMassFraction = projected.GradeMassFraction,
+                InPlaceMassKg = projected.RemainingReserveKg,
+                Qualification = projected.Qualification,
+            });
+        }
+        if (IsOmniscient)
+        {
+            foreach (var occurrence in profile.Occurrences)
             {
-                kept.Add(occ);
-            }
-            else if (BodyLevel == BodyResourceSurveyLevel.OrbitalCoarse)
-            {
-                kept.Add(occ with
-                {
-                    TopDepthKm = null,
-                    BottomDepthKm = null,
-                    InPlaceMassKg = null,
-                    GradeMassFraction = occ.GradeMassFraction is { } g ? Math.Round(g * 20.0) / 20.0 : null,
-                    Qualification = "Coarse orbital indication — survey further to determine exact depth and mass.",
-                });
+                if (!DepositIndex.TryGetById(occurrence.Id, out _))
+                    visible.Add(occurrence);
             }
         }
-        return profile with { Occurrences = kept.ToImmutable() };
+        return profile with { Occurrences = visible.ToImmutable() };
     }
 }

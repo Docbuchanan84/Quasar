@@ -214,6 +214,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         var geology = new string?[length];
         var resources = new string?[length];
         var biomes = new string?[length];
+        Func<ResourceDeposit, double?>? surveyPriority = resourceOverlay is { IsOmniscient: false } ? resourceOverlay.MapPriority : null;
         var resourceAbundance = resourceOverlay is not null ? new short[length] : null;
         var resourceDepthMetres = resourceOverlay is not null ? new double?[length] : null;
         var surveyConfidence = resourceOverlay is not null ? new short[length] : null;
@@ -245,7 +246,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
                 else
                 {
                     EvaluateOverlayVertex(
-                        point, water, unit, atmo, resourceOverlay,
+                        point, water, unit, atmo, resourceOverlay, surveyPriority,
                         out var matId, out var abund, out var depthM, out var conf, out var suit);
                     resources[index] = matId;
                     resourceAbundance![index] = abund;
@@ -286,6 +287,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
         PlanetaryGeologicUnit? unit,
         PlanetaryAtmosphereSample atmo,
         ResourceOverlayProjection overlay,
+        Func<ResourceDeposit, double?>? surveyPriority,
         out string? materialId,
         out short abundance,
         out double? depthMetres,
@@ -310,24 +312,22 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
                 _ => 0.0,
             };
 
-        if (overlay.DepositIndex is not null && overlay.DepositIndex.PrimaryAt(latDeg, lonDeg) is { } dep)
+        if (overlay.DepositIndex is not null && overlay.DepositIndex.PrimaryAt(latDeg, lonDeg, surveyPriority: surveyPriority) is { } dep)
         {
             var (tier, depConf) = overlay.VisibilityFor(dep);
             if (tier != DepositSurveyTier.None)
             {
-                var remainingRatio = dep.InitialReserveKg > 0
+                var remainingRatio = tier == DepositSurveyTier.Prospected && dep.InitialReserveKg > 0
                     ? Math.Clamp(overlay.RemainingReserveKg(dep) / dep.InitialReserveKg, 0.0, 1.0)
-                    : 0.0;
+                    : 1.0;
                 materialId = dep.CommodityId;
-                var effectiveGrade = tier == DepositSurveyTier.CoarseOrbital
-                    ? Math.Round(dep.GradeMassFraction * 20.0) / 20.0
-                    : dep.GradeMassFraction;
+                var effectiveGrade = ResourceOverlayProjection.SurveyGrade(dep, tier);
                 abundance = ToByteScore(Math.Clamp(effectiveGrade * 1.45, 0.08, 1.0) * Math.Max(0.15, remainingRatio));
                 depthMetres = tier >= DepositSurveyTier.DetailedOrbital ? Math.Round(dep.TopDepthKm * 1_000.0, 1) : null;
                 confidence = ToByteScore(depConf);
 
                 // Site suitability rewards rich, shallow, dry/ice-accessible deposits and penalizes deep or ocean-covered sites.
-                var depthFactor = dep.RequiresSubterranean ? 0.58 : 1.0;
+                var depthFactor = tier >= DepositSurveyTier.DetailedOrbital && dep.RequiresSubterranean ? 0.58 : 1.0;
                 var terrainFactor = isOpenLiquid ? (dep.Phase == PlanetaryMaterialPhase.Liquid ? 0.85 : 0.35) : 1.0;
                 suitability = ToByteScore(Math.Clamp((0.35 + effectiveGrade * 0.85) * depthFactor * terrainFactor * Math.Max(0.2, remainingRatio), 0.05, 1.0));
                 return;
@@ -342,7 +342,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             {
                 materialId = liqId;
                 abundance = ToByteScore(0.72);
-                depthMetres = 0.0;
+                depthMetres = overlay.CanInspectReservoirs ? 0.0 : null;
                 suitability = ToByteScore(0.78);
                 return;
             }
@@ -350,7 +350,7 @@ public sealed class PlanetaryLocalGeographyService : IDisposable
             {
                 materialId = EconomyMaterials.WaterIce;
                 abundance = ToByteScore(0.55);
-                depthMetres = 0.0;
+                depthMetres = overlay.CanInspectReservoirs ? 0.0 : null;
                 suitability = ToByteScore(0.68);
                 return;
             }

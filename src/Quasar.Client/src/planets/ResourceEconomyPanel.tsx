@@ -168,7 +168,7 @@ export default function ResourceEconomyPanel({
   return (
     <details className="shell-card" open data-testid="resource-economy-panel" style={{ marginTop: '0.65rem' }}>
       <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-        Resources, Survey &amp; Extraction · {bodyName} ({surveyBadgeLabel(resources.bodySurveyLevel)})
+        Resources, Survey &amp; Extraction · {bodyName} ({mode === 'omniscient' ? 'Omniscient' : surveyBadgeLabel(resources.bodySurveyLevel)})
       </summary>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', marginTop: '0.5rem' }}>
@@ -305,7 +305,11 @@ export default function ResourceEconomyPanel({
           )}
         </div>
 
-        {resources.environmentalReservoirs.length > 0 && (
+        {resources.bodySurveyLevel !== 'OrbitalDetailed' ? (
+          <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+            Detailed orbital survey required for local atmospheric and liquid reservoir estimates.
+          </p>
+        ) : resources.environmentalReservoirs.length > 0 ? (
           <div>
             <strong style={{ fontSize: '0.82rem' }}>
               Local Atmospheric &amp; Liquid Reservoirs ({resources.environmentalReservoirs.length})
@@ -318,6 +322,10 @@ export default function ResourceEconomyPanel({
               ))}
             </ul>
           </div>
+        ) : (
+          <p className="muted" style={{ margin: 0, fontSize: '0.8rem' }}>
+            No atmospheric or liquid reservoirs detected at this location.
+          </p>
         )}
 
         <div style={{ borderTop: '1px solid #1e3548', paddingTop: '0.55rem' }}>

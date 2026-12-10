@@ -176,14 +176,18 @@ public sealed partial class UniverseSession
             }
         }
 
-        var samplePt = latitudeDegrees.HasValue && longitudeDegrees.HasValue
-            ? PlanetaryCoordinates.Normalize(new GeodeticPosition(
-                double.DegreesToRadians(latitudeDegrees.Value),
-                double.DegreesToRadians(longitudeDegrees.Value % 360.0),
-                heightKm ?? 0.0))
-            : new GeodeticPosition(0, 0, heightKm ?? 0.0);
-        var pointSample = PlanetaryEnvironment.At(world, samplePt, 5.0);
-        var reservoirs = PlanetaryResourceCatalog.EvaluateEnvironmentalReservoirs(world, samplePt, pointSample);
+        ImmutableArray<EnvironmentalReservoir> reservoirs = [];
+        if (overlay.CanInspectReservoirs)
+        {
+            var samplePt = latitudeDegrees.HasValue && longitudeDegrees.HasValue
+                ? PlanetaryCoordinates.Normalize(new GeodeticPosition(
+                    double.DegreesToRadians(latitudeDegrees.Value),
+                    double.DegreesToRadians(longitudeDegrees.Value % 360.0),
+                    heightKm ?? 0.0))
+                : new GeodeticPosition(0, 0, heightKm ?? 0.0);
+            var pointSample = PlanetaryEnvironment.At(world, samplePt, 5.0);
+            reservoirs = PlanetaryResourceCatalog.EvaluateEnvironmentalReservoirs(world, samplePt, pointSample);
+        }
 
         var activeOrders = current.GetActiveSurveyOrders(observer.ObserverId, isOmniscient, summary.Id, localBodyId)
             .Select(ToOrderView)
@@ -242,6 +246,13 @@ public sealed partial class UniverseSession
             RequireCurrentLocked(expected);
             if (running)
                 throw new InvalidOperationException("Stop time processing before starting a resource survey order.");
+            if (targetDepositId is not null && kind == ResourceSurveyOrderKind.SurfaceProspect && observer.Mode == UniverseViewMode.Civilization)
+            {
+                var projection = current.BuildResourceOverlayProjection(surveyOwner, false, summary, localBodyId, surveyPacks);
+                if (projection.DepositIndex is null || !projection.DepositIndex.TryGetById(targetDepositId, out var deposit)
+                    || projection.VisibilityFor(deposit).Tier == DepositSurveyTier.None)
+                    throw new ArgumentException("Choose a known deposit or prospect coordinates to discover resources.");
+            }
             started = current.StartResourceSurvey(surveyOwner, summary, localBodyId, kind, latitudeDegrees, longitudeDegrees,
                 targetDepositId, surveyPacks);
             AdvanceRevisionLocked();

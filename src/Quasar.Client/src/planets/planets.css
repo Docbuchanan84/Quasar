@@ -572,3 +572,146 @@
   line-height: 1.35;
   overflow-wrap: anywhere;
 }
+
+/* Planetary workspace toolbar and roster */
+.seeded-planet-workspace {
+  min-width: 0;
+}
+.planet-map-toolbar,
+.planet-map-identity,
+.planet-map-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+.planet-map-toolbar {
+  justify-content: space-between;
+  padding: 0 4px 5px;
+}
+.planet-map-identity h3 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.planet-map-identity span {
+  font-size: 0.78rem;
+}
+.planet-map-tools {
+  gap: 4px;
+}
+.planet-map-tools .ms-segmented {
+  gap: 2px;
+  padding: 2px;
+}
+.planet-map-tools .ms-segmented button,
+.planet-icon-button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 6px;
+}
+.planet-map-tools .ms-segmented button {
+  border-color: transparent;
+  background: transparent;
+  font-size: 0.82rem;
+}
+.planet-map-tools .ms-segmented button[aria-pressed='true'],
+.planet-icon-button[aria-expanded='true'] {
+  background: #23506a;
+  color: #ecf9ff;
+  border-color: #5789a6;
+}
+.planet-workspace-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+.planet-map-frame {
+  scroll-margin-bottom: 64px;
+  position: relative;
+  height: 420px;
+  overflow: hidden;
+  border: 1px solid #1e3548;
+  border-radius: 6px;
+}
+.planet-map-menu {
+  position: absolute;
+  z-index: 4;
+  top: 5px;
+  right: 5px;
+  max-width: calc(100% - 10px);
+  width: max-content;
+  border: 1px solid #395669;
+  border-radius: 5px;
+  background: #0b1722;
+  flex-direction: column;
+  align-items: stretch;
+}
+.planet-map-menu small { max-width: 24ch; }
+.planet-map-error { margin: 5px 0; }
+.planet-camera-controls button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 36px;
+  padding: 0;
+}
+.terrestrial-roster-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.35rem 0.2rem 0.55rem;
+  border: 1px solid #1b3042;
+  border-radius: 5px;
+  background: #0e1c28;
+}
+.terrestrial-roster-row.selected {
+  border-color: #5e9ec7;
+  background: #122638;
+}
+.terrestrial-roster-select {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 3px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.terrestrial-roster-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.35rem;
+  font-size: 0.83rem;
+}
+.terrestrial-roster-marker {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+.terrestrial-roster-name .terrestrial-state-pill {
+  padding: 0 0.25rem;
+  font-size: 0.625rem;
+  font-weight: 500;
+}
+.terrestrial-roster-actions {
+  display: flex;
+  flex: none;
+}
+.terrestrial-roster-actions .planet-icon-button {
+  border-color: transparent;
+  background: transparent;
+}
+.terrestrial-roster-actions .remove { color: #ff9087; }
+.planet-icon-button:focus-visible,
+.planet-map-tools button:focus-visible,
+.terrestrial-roster-select:focus-visible {
+  outline: 2px solid #9dd9f6;
+  outline-offset: -2px;
+}
