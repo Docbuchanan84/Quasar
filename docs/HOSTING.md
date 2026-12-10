@@ -38,16 +38,45 @@ The private host serves a published build of the game. See the
 [development log](DEVLOG.md) for deployment history. New campaigns start
 in the Solar System and use the default five-minute dirty-only autosave.
 
-The current launcher is a separate PowerShell process that runs the foreground
-`Run-HostedApp.ps1` wrapper independently of the tool command session. Keep the
-PC and network available. Tailscale Serve persists independently of the app.
-Startup after reboot is manual. Earlier temporary command sessions failed to
-keep the host running between turns, and a separate visible terminal was used
-for the earlier recovery described below. Historical startup experiments included
-a rejected detached launch and an unsuccessful scheduled task, which was removed.
-The current deployment uses the existing runner.
+The Windows launcher starts the published host in a hidden Windows console.
+Keep the PC and network available. Tailscale Serve persists independently of
+the app. Startup after reboot is manual. For manual troubleshooting, the
+separate foreground runner still works when its terminal stays open.
 
 ## Start or update from the PC
+
+### Windows launcher
+
+Double-click `scripts/Quasar.cmd` and let it select **Update**, or choose a
+different action from the menu. The launcher uses a dedicated Git checkout
+under the host directory and fetches GitHub `main`. If the published assembly
+already matches that commit, Update starts it without rebuilding. **Rebuild**
+publishes the same revision again. **Verify** runs setup and the full checks
+against GitHub `main`. **Start**, **Stop**, **Restart**, and **Status** use the
+installed release without fetching source.
+
+The launcher requires PowerShell 7.4 or later, Git, and the project's .NET and
+Node build tools for updates. It uses the existing private Serve route and
+reports the phone URL after checking both the loopback and HTTPS health
+endpoints. Start and restart run the server in a hidden, independent Windows
+console. Stop sends Ctrl+C to that console so Quasar can save during shutdown.
+The launcher does not register a startup task. Use the launcher again after
+reboot. Managed logs are `managed.log` and `managed.error.log` in the host
+directory.
+
+An update builds the new release before stopping the old one. It backs up the
+save folder and deployment metadata under `host/backups`, checks the file
+hashes, and opens the Continue checkpoint on a disposable copy before
+starting the new release with the live saves. Keep the backup if a release
+fails. The launcher only restarts the old build automatically when the live
+saves were untouched or still match the backup.
+
+```powershell
+pwsh -NoProfile -File .\scripts\Manage-HostedApp.ps1 -Action Start
+pwsh -NoProfile -File .\scripts\Manage-HostedApp.ps1 -Action Stop
+```
+
+### Manual publication
 
 Use PowerShell in the checkout. For an update, follow the backup procedure
 under [Campaign release and rollback](#campaign-release-and-rollback) before
