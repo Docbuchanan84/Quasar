@@ -163,7 +163,9 @@ public sealed class EconomyResourcesAndExtractionTests
             omniReq.Headers.Add(UniverseEndpoints.DeveloperViewHeader, "1");
             var omniRes = await client.SendAsync(omniReq);
             Assert.Equal(HttpStatusCode.OK, omniRes.StatusCode);
+            Assert.True(omniRes.Headers.CacheControl!.NoStore);
             var omniBody = await omniRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+            Assert.NotEmpty(omniBody.GetProperty("environmentalReservoirs").EnumerateArray());
             var omniDeposits = omniBody.GetProperty("deposits");
             Assert.True(omniDeposits.GetArrayLength() > 0);
             var firstMarsDep = omniDeposits[0];
@@ -179,6 +181,7 @@ public sealed class EconomyResourcesAndExtractionTests
             omniTileReq.Headers.Add(UniverseEndpoints.DeveloperViewHeader, "1");
             var omniTileRes = await client.SendAsync(omniTileReq);
             Assert.Equal(HttpStatusCode.OK, omniTileRes.StatusCode);
+            Assert.True(omniTileRes.Headers.CacheControl!.NoStore);
             var omniTile = await omniTileRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
             Assert.Contains(omniTile.GetProperty("resourceAbundance").EnumerateArray(), v => v.GetInt32() > 0);
 
@@ -187,11 +190,28 @@ public sealed class EconomyResourcesAndExtractionTests
                 "/api/universe/economy/resources?systemId=authored/sol&bodyId=planet-mars&mode=civilization&observerId=civ-sol", JsonOptions);
             Assert.Equal("None", civRes.GetProperty("bodySurveyLevel").GetString());
             Assert.Equal(0, civRes.GetProperty("deposits").GetArrayLength());
+            Assert.Empty(civRes.GetProperty("environmentalReservoirs").EnumerateArray());
+            using var otherObserver = await client.GetAsync(
+                "/api/universe/economy/resources?systemId=authored/sol&bodyId=planet-mars&observerId=civ-other");
+            Assert.Equal(HttpStatusCode.NotFound, otherObserver.StatusCode);
+
+            using var guess = await client.PostAsJsonAsync("/api/universe/economy/survey/start", new
+            {
+                instanceId,
+                revision,
+                systemId = "authored/sol",
+                bodyId = "planet-mars",
+                kind = "SurfaceProspect",
+                targetDepositId = firstMarsDep.GetProperty("depositId").GetString(),
+            });
+            Assert.Equal(HttpStatusCode.BadRequest, guess.StatusCode);
 
             var civPoint = await client.GetFromJsonAsync<JsonElement>(
                 $"/api/universe/system/geography/point?systemId=authored/sol&bodyId=planet-mars&latitudeDegrees={depLat}&longitudeDegrees={depLon}&version={Uri.EscapeDataString(version)}&mode=civilization&observerId=civ-sol",
                 JsonOptions);
             Assert.Equal(0, civPoint.GetProperty("geology").GetProperty("occurrences").GetArrayLength());
+            Assert.Empty(civPoint.GetProperty("environmentalReservoirs").EnumerateArray());
+            Assert.Empty(civPoint.GetProperty("atmosphere").GetProperty("constituents").EnumerateArray());
 
             var civTile = await client.GetFromJsonAsync<JsonElement>(
                 $"/api/universe/system/geography/tiles/0/0/0?systemId=authored/sol&bodyId=planet-mars&version={Uri.EscapeDataString(version)}&mode=civilization&observerId=civ-sol",
@@ -242,6 +262,9 @@ public sealed class EconomyResourcesAndExtractionTests
                 $"/api/universe/system/geography/tiles/0/0/0?systemId=authored/sol&bodyId=planet-mars&version={Uri.EscapeDataString(version)}&mode=civilization&observerId=civ-sol",
                 JsonOptions);
             Assert.Contains(postSurveyTile.GetProperty("surveyConfidence").EnumerateArray(), el => el.GetInt32() > 0);
+            Assert.All(postSurveyTile.GetProperty("resourceDepthMetres").EnumerateArray(),
+                el => Assert.Equal(JsonValueKind.Null, el.ValueKind));
+            Assert.Empty(afterCoarse.GetProperty("environmentalReservoirs").EnumerateArray());
 
             // 5. Prospect a specific deposit (4h) -> reveals exact remaining reserve and depth!
             var targetDepId = afterCoarse.GetProperty("deposits")[0].GetProperty("depositId").GetString()!;
@@ -267,6 +290,32 @@ public sealed class EconomyResourcesAndExtractionTests
                 .Single(d => d.GetProperty("depositId").GetString() == targetDepId);
             Assert.Equal("Prospected", prospected.GetProperty("surveyTier").GetString());
             Assert.True(prospected.GetProperty("remainingReserveKg").GetDouble() > 0);
+
+            // Detailed orbital scans reveal reservoir estimates and projected depth, while exact
+            // remaining reserves still require prospecting.
+            revision = (await adv3.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("status").GetProperty("revision").GetInt64();
+            using var startDetailed = await client.PostAsJsonAsync("/api/universe/economy/survey/start", new
+            {
+                instanceId,
+                revision,
+                systemId = "authored/sol",
+                bodyId = "planet-mars",
+                kind = "OrbitalDetailedScan",
+            });
+            Assert.Equal(HttpStatusCode.Created, startDetailed.StatusCode);
+            revision = (await startDetailed.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("revision").GetInt64();
+            using var advanceDetailed = await client.PostAsJsonAsync("/api/universe/clock/advance",
+                new { instanceId, revision, deltaSeconds = 24 * 3600 });
+            Assert.Equal(HttpStatusCode.OK, advanceDetailed.StatusCode);
+            var detailed = await client.GetFromJsonAsync<JsonElement>(
+                "/api/universe/economy/resources?systemId=authored/sol&bodyId=planet-mars", JsonOptions);
+            Assert.Equal("OrbitalDetailed", detailed.GetProperty("bodySurveyLevel").GetString());
+            Assert.NotEmpty(detailed.GetProperty("environmentalReservoirs").EnumerateArray());
+            Assert.Equal(omniDeposits.GetArrayLength(), detailed.GetProperty("deposits").GetArrayLength());
+            Assert.Contains(detailed.GetProperty("deposits").EnumerateArray(), dep =>
+                dep.GetProperty("surveyTier").GetString() == "DetailedOrbital"
+                && dep.GetProperty("topDepthKm").ValueKind == JsonValueKind.Number
+                && dep.GetProperty("initialReserveKg").ValueKind == JsonValueKind.Null);
         }
         finally
         {

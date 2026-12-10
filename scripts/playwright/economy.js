@@ -82,7 +82,7 @@ async (page) => {
     if (url.searchParams.get('system') !== body.systemId || url.searchParams.get('object') !== body.bodyId)
       throw new Error('The body inspection link opened the wrong target.')
     await heading(name).waitFor({ timeout: 10000 })
-    await page.getByText('Celestial Body Workspace', { exact: true }).waitFor()
+    await button(page, '← Back to Map').waitFor()
   }
   const bodyRow = (name) => bodies.getByText(name, { exact: true }).locator('xpath=ancestor::div[contains(@class, "shell-row")][1]')
   const staryard = overview.summary.bodies.find((body) => body.bodyId === 'station-staryard')

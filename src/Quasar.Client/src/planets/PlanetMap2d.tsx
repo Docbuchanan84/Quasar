@@ -442,6 +442,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
   const redraw = useRef(() => {})
   const action = useRef<(action: MapAction) => void>(() => {})
   const [error, setError] = useState(false)
+  const [kilometresPerPixel, setKilometresPerPixel] = useState(0)
   const { textureUrl } = props
 
   useLayoutEffect(() => {
@@ -542,11 +543,14 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       let zoom = 1
       let panX = 0
       let panY = 0
+      let minimumPanLimit = 0
+      let lastFocus: Coordinate | undefined
       let lastTerrainView = ''
+      let lastKilometresPerPixel = 0
       let markers: { id: string; x: number; y: number }[] = []
       const frame = () => {
         const { width, height } = app.screen
-        return computeMap2dFrame(width, height, zoom, panX, panY)
+        return computeMap2dFrame(width, height, zoom, panX, panY, minimumPanLimit)
       }
 
       // A dark outline keeps the grid readable on ice and desert as well as ocean.
@@ -562,9 +566,29 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         surfaceGraphics.clear()
         vectorGraphics.clear()
         graphics.clear()
+        const { focusCoordinate } = current.current
+        if (focusCoordinate && focusCoordinate !== lastFocus) {
+          lastFocus = focusCoordinate
+          const point = projectCoordinate(focusCoordinate)
+          panX = -point.x
+          panY = -point.y
+          // Allow room beyond the pole when needed to center a unit at the current zoom.
+          minimumPanLimit = Math.abs(panY)
+        }
         const view = frame()
         const { width, height, size, x, y, minCopy, maxCopy } = view
-        const { entities, selectedId, target, terrain } = current.current
+        const { datum, entities, selectedId, target, terrain } = current.current
+        // The equirectangular frame covers 2π radians of longitude across its full width.
+        const latitude = 2 * Math.PI * (y - height / 2) / size
+        const cosLatitude = Math.cos(latitude)
+        const polarRatio = datum.polarRadiusKm / datum.equatorialRadiusKm
+        const parallelRadiusKm = datum.equatorialRadiusKm * cosLatitude
+          / Math.hypot(cosLatitude, polarRatio * Math.sin(latitude))
+        const scale = 2 * Math.PI * parallelRadiusKm / size
+        if (scale !== lastKilometresPerPixel) {
+          lastKilometresPerPixel = scale
+          setKilometresPerPixel(scale)
+        }
         const viewKey = terrain.enabled ? `${width}:${height}:${size}:${x}:${y}` : ''
         if (viewKey !== lastTerrainView) {
           lastTerrainView = viewKey
@@ -712,7 +736,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const pan = (dx: number, dy: number) => {
         const view = frame()
         panX = wrapLongitude((panX + dx / view.size) * 360) / 360
-        panY = clampMap2dPanY(panY + dy / view.size, view.height, view.size)
+        panY = clampMap2dPanY(panY + dy / view.size, view.height, view.size, minimumPanLimit)
       }
       const changeZoom = (factor: number, anchorX?: number, anchorY?: number) => {
         const before = frame()
@@ -723,12 +747,12 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         zoom = Math.max(before.minZoom, Math.min(MAP_2D_MAX_ZOOM, zoom * factor))
         const nextSize = before.fillSize * zoom
         panX = wrapLongitude(((mx - before.width / 2) / nextSize - u) * 360) / 360
-        panY = clampMap2dPanY((my - before.height / 2) / nextSize - v, before.height, nextSize)
+        panY = clampMap2dPanY((my - before.height / 2) / nextSize - v, before.height, nextSize, minimumPanLimit)
       }
       action.current = (control) => {
         if (control === 'reset') {
           zoom = 1
-          panX = panY = 0
+          panX = panY = minimumPanLimit = 0
         } else changeZoom(control === 'zoomIn' ? 1.4 : 1 / 1.4)
         render()
       }
@@ -801,7 +825,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
         app.renderer.resize(Math.max(1, element.clientWidth), Math.max(1, element.clientHeight))
         const view = frame()
         zoom = Math.max(view.minZoom, Math.min(MAP_2D_MAX_ZOOM, zoom))
-        panY = clampMap2dPanY(panY, view.height, view.size)
+        panY = clampMap2dPanY(panY, view.height, view.size, minimumPanLimit)
         render()
       }
       const observer = new ResizeObserver(resize)
@@ -830,7 +854,8 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       <div className="map-canvas" ref={host} />
       <div className="map-contour-labels" ref={labelLayer} aria-hidden="true" />
       {error ? <p className="map-error" role="alert">2D display unavailable. Use the coordinate form or switch to 3D.</p>
-        : <PlanetMapControls action={(control) => action.current(control)} />}
+        : <PlanetMapControls action={(control) => action.current(control)}
+            kilometresPerPixel={kilometresPerPixel} />}
     </>
   )
 }

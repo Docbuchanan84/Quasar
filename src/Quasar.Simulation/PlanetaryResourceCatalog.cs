@@ -158,7 +158,8 @@ public sealed class PlanetaryBodyDepositIndex
     }
 
     /// <summary>Returns the highest-priority (shallowest, then richest) deposit covering the point, or null.</summary>
-    public ResourceDeposit? PrimaryAt(double latitudeDegrees, double longitudeDegrees, double maxDepthKm = PlanetaryGeology.MaximumSupportedDepthKm)
+    public ResourceDeposit? PrimaryAt(double latitudeDegrees, double longitudeDegrees,
+        double maxDepthKm = PlanetaryGeology.MaximumSupportedDepthKm, Func<ResourceDeposit, double?>? surveyPriority = null)
     {
         var bucket = grid[LatToBin(latitudeDegrees) * LonBuckets + LonToBin(longitudeDegrees)];
         if (bucket.IsEmpty)
@@ -175,7 +176,12 @@ public sealed class PlanetaryBodyDepositIndex
                 continue;
             // Favor shallow accessible deposits first, then grade and proximity to centre.
             var centrality = 1.0 - distKm / Math.Max(1.0, dep.RadiusKm);
-            var score = (dep.RequiresSubterranean ? 0.0 : 1.0) + dep.GradeMassFraction * 2.0 + centrality * 0.5;
+            var priority = surveyPriority is null
+                ? (dep.RequiresSubterranean ? 0.0 : 1.0) + dep.GradeMassFraction * 2.0
+                : surveyPriority(dep);
+            if (priority is null)
+                continue;
+            var score = priority.Value + centrality * 0.5;
             if (score > bestScore)
             {
                 bestScore = score;

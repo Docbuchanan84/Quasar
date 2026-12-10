@@ -1,5 +1,26 @@
 # Planetary workspace
 
+In a seeded body workspace, the toolbar shows the body name and classification
+beside the 2D/3D control. Open **Map layers** to choose a layer, or open
+**Map settings** for contours, interval and liquid depth. The map retains its
+camera while either control is open. **Locate on map** beside a roster entry
+centers that unit or facility without selecting it. The red **Remove** action
+follows the existing paused-time and command checks.
+
+Civilization maps and resource details use orbital survey and local prospecting
+knowledge. Coarse scans reveal detected types and approximate grades. Detailed
+scans include depths and local atmospheric or liquid reservoir estimates.
+Prospecting measures individual deposits, while Developer Omniscient shows the
+complete resource view. Returning to civilization mode restores the active
+observer's view.
+
+The **Surface Map** shows a scale bar above the zoom controls in both 2D and
+3D. It updates with the view and uses metres or kilometres at surface scales.
+The 2D bar measures east–west distance along the latitude through the center
+of the map on the reference ellipsoid. The 3D bar measures in a screen-parallel
+plane at the nearest depth of the reference ellipsoid. Apparent distances vary
+across the globe and with terrain height.
+
 ## Planets 0.2 geography
 
 Open a planet from its System Lab inspector to inspect geography. All eight

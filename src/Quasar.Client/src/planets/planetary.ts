@@ -343,6 +343,7 @@ export type PlanetMapProps = {
   entities: PlanetaryEntity[]
   selectedId: string
   target: Coordinate | null
+  focusCoordinate?: Coordinate
   choosingPoint: boolean
   draftWaypoints?: readonly PlanetaryWaypoint[]
   draftPreview?: PlanetaryRoutePlan | null

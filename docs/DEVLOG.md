@@ -1,9 +1,23 @@
 # Development log
 
+## 2026-12-10 — Compact planetary workspace and survey visibility (#149)
+
+- Moved the seeded planetary map above the workspace links. Its toolbar shows the body and classification, a 2D/3D switch, and expandable layer and contour controls. The scale displays distance and units and Reset view shares the zoom buttons' dimensions.
+- Added Locate on map and Remove icons to the unit and facility roster. Locate centers the current 2D or 3D view at its current zoom without changing the selected row.
+- Scoped point details, resource panels, and both map renderers to the observer's surveys. The map ranks visible deposits using survey-grade data. Local reservoir estimates require a detailed orbital survey. Omniscient mode exposes the full resource view.
+- No resource generation or checkpoint schema changes. See [Planetary workspace](PLANETS.md) for the controls and survey levels.
+
 ## 2026-12-10 — Restore the Economy campaign route
 
 - Derive the active campaign family and ID together from the route's campaign fields. The Economy workspace now mounts with its seeded clock and campaign navigation intact.
 - Added `scripts/Test-EconomyBrowser.ps1` to the Verify workflow. The disposable Sol browser scenario checks real summary data, a Once advance and summary refresh, Moon and Earth Staryard inspection, navigation, and a mobile-width deep-link reload.
+
+## 2026-12-10 — Surface Map scale bars
+
+- Reused the System Map ruler above the zoom controls on both planetary maps.
+  The 2D ruler follows the center latitude. The 3D ruler follows the near
+  surface depth of the reference ellipsoid. At close zoom the bar can show metres.
+- See [Planetary workspace](PLANETS.md) for the measurement conventions.
 
 ## 2026-12-07 — Economy Gameplay V1 Phase G: Multi-Scale Economy Overview, Seeded Autosave Lifecycle, Scale Benchmarks & Release Gate (#136 / #128)
 

@@ -474,6 +474,7 @@ test('both maps use identical inclined reference geometry, including polar and z
 test('scale bars fit in the overlay and show the distance represented by their width', () => {
   const au = 149_597_870.7
   for (const [kilometresPerPixel, distance, unit] of [
+    [0.001, 100, 'm'],
     [25, 2_000, 'km'],
     [50, 5_000, 'km'],
     [100, 10_000, 'km'],
@@ -485,7 +486,8 @@ test('scale bars fit in the overlay and show the distance represented by their w
     const { label, width } = mapRuler(kilometresPerPixel)
     assert.equal(label, `${distance.toLocaleString()} ${unit}`)
     assert.ok(width >= 56 && width <= 140)
-    assert.ok(Math.abs(width * kilometresPerPixel / (distance * (unit === 'AU' ? au : 1)) - 1) < 1e-12)
+    const unitKilometres = unit === 'AU' ? au : unit === 'm' ? 0.001 : 1
+    assert.ok(Math.abs(width * kilometresPerPixel / (distance * unitKilometres) - 1) < 1e-12)
   }
   for (const invalidScale of [0, -1, Infinity, NaN]) {
     assert.equal(mapRuler(invalidScale), null)
