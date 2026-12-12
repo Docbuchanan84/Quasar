@@ -6,11 +6,12 @@ namespace Quasar.Simulation.Tests;
 public sealed class PlanetaryEnvironmentProviderTests
 {
     [Fact]
-    public void DefaultRegistryPinsAllEightSolPlanetsAndLegacyShowcase()
+    public void DefaultRegistryPinsAllEightSolPlanetsLunaAndLegacyShowcase()
     {
         var lab = new SystemLab();
         var expectedPacks = new Dictionary<string, string?>(StringComparer.Ordinal)
         {
+            ["moon-moon"] = "luna-lola16-v1",
             ["planet-mercury"] = "mercury-messenger-v1",
             ["planet-venus"] = "venus-magellan-v1",
             ["planet-earth"] = "earth-etopo60-v1",
@@ -26,7 +27,7 @@ public sealed class PlanetaryEnvironmentProviderTests
         {
             var world = lab.Geography.Resolve(bodyId);
             Assert.Equal(PlanetaryEnvironmentRecipeKind.Authored, world.Recipe.Kind);
-            Assert.Equal($"authored/sol-{bodyId[7..]}-v1", world.Recipe.Id);
+            Assert.Equal(bodyId == "moon-moon" ? "authored/sol-luna-v1" : $"authored/sol-{bodyId[7..]}-v1", world.Recipe.Id);
             Assert.Equal(packId, world.Recipe.ExpectedSurveyPackId);
             Assert.Equal(packId, AuthoredPlanetaryEnvironmentRegistry.Default.ExpectedSurveyPackId(bodyId));
         }
@@ -84,7 +85,7 @@ public sealed class PlanetaryEnvironmentProviderTests
         var mercuryNorth = PlanetaryEnvironment.At(mercury, Degrees(84, 15, 1));
         Assert.Equal(GeographyEvidence.NotApplicable, mercuryNorth.Atmosphere.Evidence);
         Assert.Equal(PlanetaryWaterCoverage.Dry, mercuryNorth.Water.Coverage);
-        Assert.Contains(mercuryNorth.Geology.Occurrences, o => o.Id == "mercury-polar-ice-potential");
+        Assert.Empty(mercuryNorth.Geology.Occurrences);
 
         var venus = lab.Geography.Resolve("planet-venus");
         var venusPoint = PlanetaryEnvironment.At(venus, Degrees(10, 20, 5));

@@ -28,6 +28,11 @@ public static class PlanetaryAtmosphere
             "https://science.nasa.gov/mercury/facts/",
             "A surface-bounded exosphere has no collisional atmosphere profile here.", []));
 
+    internal static IPlanetaryAtmosphereProvider SolLuna { get; } = new ConstantAtmosphereProvider(
+        new(null, null, null, null, null, null, null, GeographyEvidence.NotApplicable,
+            "https://science.nasa.gov/moon/facts/",
+            "The Moon has a tenuous exosphere and no collisional atmospheric column.", []));
+
     internal static IPlanetaryAtmosphereProvider SolJupiter { get; } = new ColumnAtmosphereProvider(
         Giant(165, 112, 24.79, 0.00222),
         new(CompositionBasis.MoleFraction, [new("H2", 0.898), new("He", 0.102)]),

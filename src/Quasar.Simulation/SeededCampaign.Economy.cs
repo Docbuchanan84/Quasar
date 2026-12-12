@@ -204,8 +204,17 @@ public sealed partial class SeededCampaign
         cat.Descriptors.TryGetValue(localBodyId, out var descriptor);
         var world = InspectBodyGeography(summary, localBodyId, surveyPacks);
         var radiusKm = world.Shape?.GeodeticEquatorialRadiusKm ?? descriptor?.EquatorialRadiusKm ?? body.RadiusKm;
-        var seed = world.Seed;
-        return PlanetaryResourceCatalog.ForBody(localBodyId, seed, descriptor, radiusKm);
+        if (world.SurveyedDeposits is not { } index)
+            return PlanetaryResourceCatalog.ForBody(localBodyId, world.Seed, descriptor, radiusKm);
+
+        return index.WithLegacyLookup(() =>
+        {
+            // Existing orders may reference either the old installed pack or the pre-installation fallback.
+            // Both assigned the same fixed IDs to handcrafted sites. The fallback was the shipped default.
+            var fallbackSeed = descriptor is null ? world.Seed
+                : manifest.RandomFor(descriptor.BodyId, PlanetaryBackboneBuilder.StageName, "world-def").UInt64(0);
+            return PlanetaryResourceCatalog.ForBody(localBodyId, fallbackSeed, descriptor, radiusKm);
+        });
     }
 
     /// <summary>Builds an observer-gated <see cref="ResourceOverlayProjection"/> snapshot for geography & API queries.</summary>
@@ -537,7 +546,7 @@ public sealed partial class SeededCampaign
         foreach (var site in bodySites)
         {
             double? rem = null;
-            if (site.Config.TargetDepositId is { } depId && depositIndex.TryGetById(depId, out var dep))
+            if (site.Config.TargetDepositId is { } depId && depositIndex.TryGetExistingById(depId, out var dep))
             {
                 var key = $"{site.SystemId}/{site.BodyId}/{depId}";
                 var used = depletionsSnapshot.TryGetValue(key, out var d) ? d : 0.0;
@@ -630,7 +639,7 @@ public sealed partial class SeededCampaign
                 else if (order.Kind == ResourceSurveyOrderKind.SurfaceProspect)
                 {
                     var prospectedAny = false;
-                    if (order.TargetDepositId is { } depId && depositIndex.TryGetById(depId, out var targeted))
+                    if (order.TargetDepositId is { } depId && depositIndex.TryGetExistingById(depId, out var targeted))
                     {
                         var depKey = $"{order.SystemId}/{order.BodyId}/{targeted.DepositId}";
                         survey.ProspectedDeposits[depKey] = new(depKey, DepositSurveyTier.Prospected, 0.95, order.CompletesAtTicks);
@@ -745,7 +754,7 @@ public sealed partial class SeededCampaign
     {
         if (site.Config.TargetDepositId is not { } depId || depositIndex is null)
             return null;
-        if (!depositIndex.TryGetById(depId, out var dep))
+        if (!depositIndex.TryGetExistingById(depId, out var dep))
             return 0.0;
         var key = $"{site.SystemId}/{site.BodyId}/{depId}";
         var used = depositDepletions.TryGetValue(key, out var d) ? d : 0.0;

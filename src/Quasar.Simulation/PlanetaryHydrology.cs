@@ -32,6 +32,10 @@ public static class PlanetaryHydrology
         Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled,
             "https://science.nasa.gov/mercury/facts/", "This surface model has no contemporary surface liquids."));
 
+    internal static IPlanetaryHydrologyProvider SolLuna { get; } = new ConstantHydrologyProvider(
+        Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled,
+            "https://science.nasa.gov/moon/moon-water-and-ices/",
+            "Surface liquids are absent. Mapped cold-trap ice is shown with resources."));
     internal static IPlanetaryHydrologyProvider SolVenus { get; } = new ConstantHydrologyProvider(
         Empty(PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled,
             "https://science.nasa.gov/venus/facts/", "This surface model has no contemporary surface liquids."));
@@ -42,6 +46,16 @@ public static class PlanetaryHydrology
 
     public static PlanetaryWaterSample At(string bodyId, GeodeticPosition location, GeographySurface surface) =>
         AuthoredPlanetaryEnvironmentRegistry.Default.ResolveLegacy(bodyId).Hydrology.Sample(location, surface);
+
+    private static readonly PlanetaryWaterSample MappedPolarCap = Empty(
+        PlanetaryWaterCoverage.GroundedIce, GeographyEvidence.SurveyDerived, MarsIceSource,
+        "USGS mapped late Amazonian polar cap unit. Local ice thickness and water/CO2 composition are unresolved.");
+
+    private static readonly PlanetaryWaterSample OutsideMappedPolarCap = Empty(
+        PlanetaryWaterCoverage.Dry, GeographyEvidence.Modelled, MarsIceSource,
+        "Outside the mapped perennial caps. Subsurface ice observations are shown with resources.");
+
+    internal static PlanetaryWaterSample MappedMarsWater(bool ice) => ice ? MappedPolarCap : OutsideMappedPolarCap;
 
     private static PlanetaryWaterSample SampleCoverage(GeographySurface surface, bool fictional, string? source)
     {

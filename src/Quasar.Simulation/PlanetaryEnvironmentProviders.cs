@@ -77,7 +77,7 @@ public sealed class AuthoredPlanetaryEnvironmentRegistry : IPlanetaryEnvironment
     private static readonly string[] SolIds =
     [
         "planet-mercury", "planet-venus", "planet-earth", "planet-mars",
-        "planet-jupiter", "planet-saturn", "planet-uranus", "planet-neptune"
+        "planet-jupiter", "planet-saturn", "planet-uranus", "planet-neptune", "moon-moon"
     ];
 
     public static AuthoredPlanetaryEnvironmentRegistry Default { get; } = new();
@@ -109,6 +109,8 @@ public sealed class AuthoredPlanetaryEnvironmentRegistry : IPlanetaryEnvironment
                 "earth-etopo60-v1", PlanetaryHydrology.SolEarth, PlanetaryGeology.SolEarth, PlanetaryAtmosphere.SolEarth),
             ["planet-mars"] = new("authored/sol-mars-v1", CurrentRecipeVersion, PlanetaryEnvironmentRecipeKind.Authored,
                 "mars-mola16-v1", PlanetaryHydrology.SolMars, PlanetaryGeology.SolMars, PlanetaryAtmosphere.SolMars),
+            ["moon-moon"] = new("authored/sol-luna-v1", CurrentRecipeVersion, PlanetaryEnvironmentRecipeKind.Authored,
+                "luna-lola16-v1", PlanetaryHydrology.SolLuna, PlanetaryGeology.SolLuna, PlanetaryAtmosphere.SolLuna),
             ["planet-jupiter"] = new("authored/sol-jupiter-v1", CurrentRecipeVersion, PlanetaryEnvironmentRecipeKind.Authored,
                 null, PlanetaryHydrology.PressureLevel, PlanetaryGeology.Unavailable, PlanetaryAtmosphere.SolJupiter),
             ["planet-saturn"] = new("authored/sol-saturn-v1", CurrentRecipeVersion, PlanetaryEnvironmentRecipeKind.Authored,

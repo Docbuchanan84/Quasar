@@ -97,10 +97,8 @@ public sealed class PlanetaryEnvironmentModelTests
         Assert.Equal(0, profile.Strata[0].TopDepthKm);
         Assert.Equal(profile.Strata[0].BottomDepthKm, profile.Strata[1].TopDepthKm);
         Assert.Equal(0.08, profile.Strata[^1].BottomDepthKm);
-        var icePotential = Assert.Single(profile.Occurrences);
-        Assert.Equal("water-ice", icePotential.MaterialId);
-        Assert.Equal(GeographyEvidence.Modelled, icePotential.Evidence);
-        Assert.Null(icePotential.InPlaceMassKg);
+        Assert.Empty(profile.Occurrences);
+        Assert.All(profile.Strata, stratum => Assert.Equal(GeographyEvidence.Modelled, stratum.Evidence));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             PlanetaryGeology.Profile("planet-mercury", 22, location, surface, water, 21));
     }
@@ -108,7 +106,7 @@ public sealed class PlanetaryEnvironmentModelTests
     [Fact]
     public void GeneratedDepositIdentityAndMassDoNotDependOnPointOrRelief()
     {
-        const string body = "planet-mars";
+        const string body = PlanetaryGeography.ShowcaseId;
         const ulong seed = 99;
         var surface = new GeographySurface(0.5, 0.48, GeographyEvidence.Synthetic);
         var water = PlanetaryHydrology.At(body, default, surface);
@@ -127,8 +125,10 @@ public sealed class PlanetaryEnvironmentModelTests
         Assert.Equal(deposit.InPlaceMassKg, centralDeposit.InPlaceMassKg);
         Assert.Equal(deposit.GradeMassFraction, centralDeposit.GradeMassFraction);
         var centreHalfThicknessKm = (centralDeposit.BottomDepthKm!.Value - centralDeposit.TopDepthKm!.Value) / 2;
+        var host = PlanetaryGeology.SurfaceUnit(body, seed, centre,
+            new GeographySurface(null, null, GeographyEvidence.Synthetic), water);
         var depositedMass = 4d / 3 * Math.PI * Math.Pow(centralDeposit.RadiusKm!.Value, 2) * centreHalfThicknessKm * 1e9
-            * PlanetaryGeology.Materials.Single(material => material.Id == "basalt").DensityKgPerCubicMetre
+            * PlanetaryGeology.Materials.Single(material => material.Id == host!.MaterialId).DensityKgPerCubicMetre
             * centralDeposit.GradeMassFraction!.Value;
         Assert.InRange(centralDeposit.InPlaceMassKg!.Value / depositedMass, 0.999999999999, 1.000000000001);
     }

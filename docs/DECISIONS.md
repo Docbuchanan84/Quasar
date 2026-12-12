@@ -104,11 +104,21 @@ Outstanding architectural requirements recorded for subsequent phases:
 See the [owner-reviewed plan](UNIVERSE_GENERATION_0_1_PLAN.md) and
 [issue #69](https://github.com/Docbuchanan84/Quasar/issues/69).
 
+## Approved and implemented — Surveyed Sol surfaces (2026-12-11)
+
+The owner requested published topography and observed water and resource
+distribution for Earth, Luna, Mars, Mercury and Venus. Their installed
+elevation grids supply the canonical terrain at source scale. Other solid
+worlds keep procedural terrain. Packs remain optional for standalone local
+development. Measured or mapped coverage, modeled quantities, and missing
+coverage are visible separately in the [planetary data reference](PLANETARY_DATA.md).
+
 ## Approved direction and implemented model — Planets 0.2 (2026-12-04)
 
-Use the same headless procedural terrain system for known and fictional bodies.
-Scientific terrain for Sol supplies survey constraints, while the generator
-supplies finer gameplay detail. The game exposes the evidence behind both.
+The original Planets 0.2 implementation used one headless terrain contract
+for known and fictional bodies. Its surveyed Sol terrain used synthetic
+refinement between survey posts. The 2026-12-11 decision above supersedes
+that behavior for the five installed survey worlds.
 
 The first implementation uses local, independently compressed geographic
 blocks prepared offline. It keeps each campaign's geography definition fixed
