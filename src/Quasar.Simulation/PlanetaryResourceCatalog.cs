@@ -122,6 +122,15 @@ public sealed class PlanetaryBodyDepositIndex
             grid[i] = builders[i] is { } list ? [.. list] : [];
     }
 
+    private PlanetaryBodyDepositIndex(PlanetaryBodyDepositIndex source, Func<PlanetaryBodyDepositIndex> legacy)
+    {
+        equatorialRadiusKm = source.equatorialRadiusKm;
+        deposits = source.deposits;
+        byId = source.byId;
+        grid = source.grid;
+        Legacy = new(legacy);
+    }
+
     public ImmutableArray<ResourceDeposit> Deposits => deposits;
 
     public bool TryGetById(string? depositId, out ResourceDeposit deposit)
@@ -134,6 +143,14 @@ public sealed class PlanetaryBodyDepositIndex
         deposit = null!;
         return false;
     }
+
+    internal bool TryGetExistingById(string? depositId, out ResourceDeposit deposit) =>
+        TryGetById(depositId, out deposit) || Legacy?.Value.TryGetById(depositId, out deposit) == true;
+
+    private Lazy<PlanetaryBodyDepositIndex>? Legacy { get; }
+
+    internal PlanetaryBodyDepositIndex WithLegacyLookup(Func<PlanetaryBodyDepositIndex> legacy) =>
+        new(this, legacy);
 
     /// <summary>Returns all finite deposits whose horizontal footprint covers the given geodetic point within <paramref name="maxDepthKm"/>.</summary>
     public ImmutableArray<ResourceDeposit> QueryAt(double latitudeDegrees, double longitudeDegrees, double maxDepthKm = PlanetaryGeology.MaximumSupportedDepthKm)
@@ -223,7 +240,7 @@ public sealed class PlanetaryBodyDepositIndex
 /// Deterministic catalog of bounded finite planetary deposits and local dispersed environmental reservoirs
 /// shared across Sol and procedurally generated worlds, backed by a bounded 64-body LRU cache.
 /// </summary>
-public static class PlanetaryResourceCatalog
+public static partial class PlanetaryResourceCatalog
 {
     public const string StageName = "planetary-resources";
     public const uint StageVersion = 1u;
@@ -606,10 +623,12 @@ public static class PlanetaryResourceCatalog
         double grade,
         double radiusOfBodyKm,
         GeographyEvidence evidence,
-        string qualification)
+        string qualification,
+        string source = SourceText,
+        double minimumRadiusKm = 15.0)
     {
         var commodity = EconomyMaterials.GetRequired(commodityId);
-        var clampedRadiusKm = Math.Clamp(radiusKm, 15.0, Math.Max(20.0, radiusOfBodyKm * 0.24));
+        var clampedRadiusKm = Math.Clamp(radiusKm, minimumRadiusKm, Math.Max(20.0, radiusOfBodyKm * 0.24));
         var bottomDepthKm = Math.Min(PlanetaryGeology.MaximumSupportedDepthKm, topDepthKm + Math.Max(0.06, thicknessKm));
         // Realistic recoverable ore reserve (bounded fraction of cylindrical lens volume × density × grade).
         var lensAreaM2 = Math.PI * clampedRadiusKm * clampedRadiusKm * 1e6;
@@ -632,7 +651,7 @@ public static class PlanetaryResourceCatalog
             InitialReserveKg: initialReserveKg,
             RequiresSubterranean: requiresSubterranean,
             Evidence: evidence,
-            Source: SourceText,
+            Source: source,
             Qualification: qualification);
     }
 

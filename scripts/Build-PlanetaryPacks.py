@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import csv
 import gzip
+import io
 import hashlib
 import json
 import math
 import shutil
 import tempfile
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +47,14 @@ EARTH_HYDROGRAPHY = (
     "ne_10m_antarctic_ice_shelves_polys.zip",
 )
 SURVEYS = {
+    "luna": Survey(
+        "luna-lola16-v1", (5760, 2880), 1.89521,
+        "NASA LRO LOLA LDEM_16 v3.1, Mean Earth/Polar Axis of DE421",
+        "https://pds-geosciences.wustl.edu/missions/lro/lola.htm",
+        "Lunar 1,737.4 km reference sphere",
+        ("https://pds-geosciences.wustl.edu/lro/lro-l-lola-3-rdr-v1/lrolol_1xxx/"
+         "data/lola_gdr/cylindrical/img/ldem_16.img",),
+    ),
     "mars": Survey(
         "mars-mola16-v1", (5760, 2880), 3.70446,
         "NASA PDS Mars Global Surveyor MOLA MEGDR v2.0, MEG016",
@@ -77,6 +89,7 @@ SURVEYS = {
 # The authoring release pins the actual published bytes. Update the associated
 # pack ID if a source or the normalization changes.
 INPUT_SHA256 = {
+    "ldem_16.img": "a511e40d7a3ea3275945b4da2a1df377133264fab0be94b7434b1cf8907254cb",
     "megt90n000eb.img": "d18d9b9ab8c5516d02e157dd2cde0f1d0d160c21940e953ba22391269a545e7b",
     "mega90n000eb.img": "e80333b01489e66ebf20ac83ec7e130bd5a03f0c3f98f8f7b8d5c054cd6ad239",
     "megc90n000eb.img": "9a300c6cd9f5a282ae31299be228ea2e75993049e88c9f6ab69a84f4db5f01d7",
@@ -376,6 +389,80 @@ def decimetres(metres: np.ndarray, valid: np.ndarray):
     return np.where(valid, scaled, NO_DATA).astype("<i4")
 
 
+def luna_surface(path: Path, dimension: tuple[int, int]):
+    width, height = dimension
+    relief = np.memmap(path, dtype="<i2", mode="r", shape=(height, width))
+
+    def at(rows, columns, latitudes, longitudes):
+        # Archive pixel centres run east from 0 to 360. Quasar stores -180 to 180.
+        source_columns = (np.arange(columns.start, columns.stop) + width // 2) % width
+        data = relief[rows, :][:, source_columns].astype(np.float64) * 0.5
+        # The archive grid interpolates between LOLA tracks rather than supplying a per-post count.
+        return {"named": data, "ellipsoid": data, "evidence": np.full(data.shape, 2, dtype="u1")}
+
+    return at
+
+
+def compact_tile(data: bytes, manifest: dict) -> bytes:
+    size = manifest["tileSize"]
+    stride = 9 + 4 * manifest["hasBedrock"] + manifest["hasHydrology"]
+    pixels = np.frombuffer(data, dtype="u1").reshape(size, size, stride)
+    planes = pixels.copy()
+    previous = 0
+    for offset in ((0, 4, 9) if manifest["hasBedrock"] else (0, 4)):
+        height = pixels[:, :, offset:offset + 4].copy().view("<i4")[:, :, 0]
+        residual = height - previous
+        predicted = residual.copy()
+        predicted[:, 1:] -= residual[:, :-1]
+        predicted[1:, :] -= residual[:-1, :]
+        predicted[1:, 1:] += residual[:-1, :-1]
+        planes[:, :, offset:offset + 4] = predicted.view("u1").reshape(size, size, 4)
+        previous = height
+    return planes.transpose(2, 0, 1).tobytes()
+
+
+def unpack_tile(data: bytes, manifest: dict) -> bytes:
+    size = manifest["tileSize"]
+    stride = 9 + 4 * manifest["hasBedrock"] + manifest["hasHydrology"]
+    planes = np.frombuffer(data, dtype="u1").reshape(stride, size, size).transpose(1, 2, 0)
+    pixels = planes.copy(order="C")
+    previous = 0
+    for offset in ((0, 4, 9) if manifest["hasBedrock"] else (0, 4)):
+        delta = planes[:, :, offset:offset + 4].copy().view("<i4")[:, :, 0]
+        height = delta.cumsum(axis=0, dtype=np.int32).cumsum(axis=1, dtype=np.int32) + previous
+        pixels[:, :, offset:offset + 4] = height.view("u1").reshape(size, size, 4)
+        previous = height
+    return pixels.tobytes()
+
+
+def read_tile(path: Path, name: str, manifest: dict) -> bytes:
+    compact = path / name.replace(".bin.gz", ".bin.delta.gz")
+    legacy = path / name
+    byte_count = manifest["tileSize"] ** 2 * (9 + 4 * manifest["hasBedrock"] + manifest["hasHydrology"])
+    is_compact = compact.exists()
+    with gzip.open(compact if is_compact else legacy, "rb") as stream:
+        data = stream.read(byte_count + 1)
+    if len(data) != byte_count:
+        raise ValueError(f"{path / name}: tile size mismatch.")
+    return unpack_tile(data, manifest) if is_compact else data
+
+
+def compact_pack(source: Path, staging: Path, survey: Survey) -> None:
+    verify_pack(source, survey)
+    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    shutil.copyfile(source / "manifest.json", staging / "manifest.json")
+    if "riversHash" in manifest:
+        shutil.copyfile(source / "rivers.json.gz", staging / "rivers.json.gz")
+
+    def encode(name: str) -> None:
+        data = read_tile(source, name, manifest)
+        write_gzip(staging / name.replace(".bin.gz", ".bin.delta.gz"), compact_tile(data, manifest))
+
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        list(workers.map(encode, manifest["tileHashes"]))
+    verify_pack(staging, survey)
+
+
 def write_pack(body: str, survey: Survey, paths: list[Path], source_files: list[dict], staging: Path) -> dict:
     width, height = survey.dimension
     earth = body == "earth"
@@ -383,6 +470,8 @@ def write_pack(body: str, survey: Survey, paths: list[Path], source_files: list[
         sampler = earth_surface(paths, survey.dimension)
     elif body == "mars":
         sampler = mars_surface(paths).at
+    elif body == "luna":
+        sampler = luna_surface(paths[0], survey.dimension)
     else:
         sampler = radial_tiff_surface(paths[0], body, survey.dimension).at
 
@@ -392,7 +481,7 @@ def write_pack(body: str, survey: Survey, paths: list[Path], source_files: list[
 
     manifest = {
         "id": survey.pack,
-        "bodyId": f"planet-{body}",
+        "bodyId": "moon-moon" if body == "luna" else f"planet-{body}",
         "source": survey.source,
         "sourceUrl": survey.source_url,
         "datum": survey.datum,
@@ -428,7 +517,7 @@ def write_pack(body: str, survey: Survey, paths: list[Path], source_files: list[
             name = f"{tile_x}-{tile_y}.bin.gz"
             data = tile.tobytes()
             manifest["tileHashes"][name] = hashlib.sha256(data).hexdigest()
-            write_gzip(staging / name, data)
+            write_gzip(staging / name.replace(".bin.gz", ".bin.delta.gz"), compact_tile(data, manifest))
 
     if earth:
         rivers = major_earth_rivers(paths[-1])
@@ -453,13 +542,9 @@ def verify_pack(path: Path, survey: Survey) -> None:
     if (manifest["id"] != survey.pack or manifest["width"] != width or manifest["height"] != height
             or manifest["tileSize"] != TILE_SIZE or set(manifest["tileHashes"]) != expected_names):
         raise ValueError(f"{path}: incomplete or unexpected tile inventory.")
-    pixel_size = 9 + (4 if manifest["hasBedrock"] else 0) + (1 if manifest["hasHydrology"] else 0)
-    byte_count = TILE_SIZE * TILE_SIZE * pixel_size
     for name, digest in manifest["tileHashes"].items():
-        with gzip.open(path / name, "rb") as stream:
-            tile = stream.read(byte_count + 1)
-        if len(tile) != byte_count or hashlib.sha256(tile).hexdigest() != digest:
-            raise ValueError(f"{path / name}: tile size or checksum mismatch.")
+        if hashlib.sha256(read_tile(path, name, manifest)).hexdigest() != digest:
+            raise ValueError(f"{path / name}: tile checksum mismatch.")
     if "riversHash" in manifest:
         with gzip.open(path / "rivers.json.gz", "rb") as stream:
             rivers_hash = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -468,19 +553,86 @@ def verify_pack(path: Path, survey: Survey) -> None:
     print(f"Verified {path}: {len(expected_names)} tiles, {manifest_hash}", flush=True)
 
 
+def write_observed_layers(inputs: Path, output: Path, download: bool):
+    from rasterio.features import rasterize
+    from rasterio.transform import from_bounds
+
+    mrds = inputs / "earth" / "mrds-csv.zip"
+    caps = inputs / "mars" / "polar-caps.geojson"
+    for path, url in (
+        (mrds, "https://mrdata.usgs.gov/mrds/mrds-csv.zip"),
+        (caps, "https://astrogeology.usgs.gov/pygeoapi/collections/mars/"
+         "sim3292_global_geologic_map/units/items?f=json&unit=lApc&limit=20"),
+    ):
+        if not path.exists() and download:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with urllib.request.urlopen(url, timeout=90) as response, path.with_suffix(".partial").open("wb") as stream:
+                shutil.copyfileobj(response, stream)
+            path.with_suffix(".partial").replace(path)
+
+    with mrds.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != "31be4baaa86b082787bc74989146183db21badf7157db39b3f0a6fe0b38a5477":
+            raise ValueError("MRDS archive changed.")
+    sites = []
+    with zipfile.ZipFile(mrds) as archive, io.TextIOWrapper(archive.open("mrds.csv"), encoding="latin1", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if row["commod1"].strip().casefold() != "iron" or row["prod_size"] not in {"L", "M"}:
+                continue
+            if row["dev_stat"] not in {"Producer", "Past Producer"} or not row["latitude"] or not row["longitude"]:
+                continue
+            latitude, longitude = float(row["latitude"]), float(row["longitude"])
+            if abs(latitude) <= 90 and abs(longitude) <= 180:
+                name = " ".join(row["site_name"].split())
+                sites.append((int(row["dep_id"]), latitude, longitude, name))
+    observations = "".join(f"{identifier}\t{lat:.5f}\t{lon:.5f}\t{name}\n"
+                           for identifier, lat, lon, name in sorted(sites)).encode("utf-8")
+    write_gzip(output / "earth-iron-mrds-v1.tsv.gz", observations)
+
+    features = json.loads(caps.read_text(encoding="utf-8"))["features"]
+    canonical = json.dumps(features, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if hashlib.sha256(canonical).hexdigest() != "12c66f17fa53722d02f0b23e94f8e8f857ab6f418bd80f0ae5deb118795b55ad":
+        raise ValueError("USGS SIM 3292 polar cap geometries changed.")
+    width, height = 1440, 720
+    native = rasterize([feature["geometry"] for feature in features], out_shape=(height, width),
+                       transform=from_bounds(-180, -90, 180, 90, width, height), dtype="uint8")
+    # Reproject the class at each destination cell centre using the same Mars
+    # reference frame as the relief grid. Nearest sampling preserves categories.
+    phi = np.deg2rad(90 - (np.arange(height) + 0.5) * 180 / height)
+    lam = np.deg2rad((np.arange(width) + 0.5) * 360 / width - 180)
+    source_lat = np.arctan((3_376_200.0 / 3_396_190.0) ** 2 * np.tan(phi))
+    x = np.cos(source_lat)[:, None] * np.cos(lam)
+    y = np.cos(source_lat)[:, None] * np.sin(lam)
+    z = np.broadcast_to(np.sin(source_lat)[:, None], x.shape)
+    x, y, z = np.einsum("ij,jkl->ikl", mars_body_frame(), np.stack((x, y, z)))
+    latitude = np.rad2deg(np.arctan2(z, np.hypot(x, y)))
+    longitude = np.rad2deg(np.arctan2(y, x))
+    row = np.clip(((90 - latitude) * height / 180).astype(int), 0, height - 1)
+    column = (((longitude + 180) * width / 360).astype(int)) % width
+    mask = np.packbits(native[row, column], bitorder="little").tobytes()
+    write_gzip(output / "mars-polar-caps-sim3292-v1.bin.gz", mask)
+    print(f"Imported {len(sites)} Earth iron sites, SHA-256 {hashlib.sha256(observations).hexdigest()}")
+    print(f"Imported Mars mapped polar caps, SHA-256 {hashlib.sha256(mask).hexdigest()}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("body", choices=[*SURVEYS, "all"])
+    parser.add_argument("body", choices=[*SURVEYS, "all", "layers"])
     parser.add_argument("--inputs", type=Path, help="Root with source files in one subfolder per body.")
     parser.add_argument("--output", required=True, type=Path, help="Existing or new external directory for built packs.")
     parser.add_argument("--download", action="store_true", help="Fetch any missing pinned upstream inputs.")
+    parser.add_argument("--compact-from", type=Path, help="Verified legacy pack root to compress without rebuilding.")
     parser.add_argument("--verify", action="store_true", help="Verify an existing pack without changing it.")
     args = parser.parse_args()
-    if not args.verify and args.inputs is None:
+    if not args.verify and args.inputs is None and args.compact_from is None:
         parser.error("--inputs is required when building a pack.")
 
     if not args.verify:
         args.output.mkdir(exist_ok=True, parents=True)
+    if args.body == "layers":
+        if args.verify or args.compact_from:
+            parser.error("Use --inputs and --output to build the observed layers.")
+        write_observed_layers(args.inputs, args.output, args.download)
+        return
     bodies = SURVEYS if args.body == "all" else [args.body]
     for body in bodies:
         survey = SURVEYS[body]
@@ -490,12 +642,17 @@ def main():
             continue
         if destination.exists():
             parser.error(f"Pack already exists at {destination}. Build into a fresh output directory.")
-        paths, source_files = load_inputs(args.inputs / body, survey, args.download)
         with tempfile.TemporaryDirectory(prefix=f"{survey.pack}-", dir=args.output) as scratch:
             staging = Path(scratch) / survey.pack
             staging.mkdir()
-            manifest = write_pack(body, survey, paths, source_files, staging)
+            if args.compact_from is not None:
+                compact_pack(args.compact_from / survey.pack, staging, survey)
+            else:
+                paths, source_files = load_inputs(args.inputs / body, survey, args.download)
+                write_pack(body, survey, paths, source_files, staging)
+                verify_pack(staging, survey)
             staging.rename(destination)
+        manifest = json.loads((destination / "manifest.json").read_text(encoding="utf-8"))
         size = sum(path.stat().st_size for path in destination.iterdir())
         print(f"{destination}: {len(manifest['tileHashes'])} tiles, {size:,} bytes, {manifest['contentHash']}", flush=True)
 

@@ -53,10 +53,12 @@ public sealed class PlanetaryGeographyTests
         }
     }
 
-    [Fact]
-    public void SurveyPinsPostDatumAndGeneratedRefinementAcrossColdPacks()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SurveyPinsPostDatumAndSamplingIsIndependentOfDisplaySpacing(bool compact)
     {
-        using var directory = new TestMarsPack();
+        using var directory = new TestMarsPack(compact: compact);
         var lab = new SystemLab();
         var pack = new PlanetarySurveyPacks(directory.Root);
         Assert.Equal(0, pack.ReservedBlockBytes);
@@ -70,11 +72,11 @@ public sealed class PlanetaryGeographyTests
         Assert.Equal(1.08, anchor.NamedElevationKm);
         Assert.Equal(1.38, anchor.EllipsoidHeightKm);
         var detail = world.SampleSurface(BetweenPosts);
-        Assert.Equal(GeographyEvidence.Modelled, detail.Evidence);
+        Assert.Equal(GeographyEvidence.SurveyDerived, detail.Evidence);
         Assert.Equal(0.3, (detail.EllipsoidHeightKm - detail.NamedElevationKm)!.Value, 10);
         var coarseMap = world.SampleSurface(BetweenPosts, displaySpacingKm: 50);
         Assert.Equal(GeographyEvidence.SurveyDerived, coarseMap.Evidence);
-        Assert.NotEqual(detail.NamedElevationKm, coarseMap.NamedElevationKm);
+        Assert.Equal(detail, coarseMap);
         Assert.Equal(world.SampleSurface(Degrees(0, 180)), world.SampleSurface(Degrees(0, -180)));
         Assert.Equal(world.SampleSurface(Degrees(90, 18)), world.SampleSurface(Degrees(90, -125)));
 
@@ -202,7 +204,7 @@ public sealed class PlanetaryGeographyTests
         private string DirectoryPath => Path.Combine(Root, MarsPack);
         private string TilePath => Path.Combine(DirectoryPath, "0-0.bin.gz");
 
-        public TestMarsPack()
+        public TestMarsPack(bool compact = false)
         {
             Directory.CreateDirectory(DirectoryPath);
             var bytes = new byte[256 * 256 * 9];
@@ -216,9 +218,39 @@ public sealed class PlanetaryGeographyTests
                     bytes[offset + 8] = 1;
                 }
             checksum = Convert.ToHexStringLower(SHA256.HashData(bytes));
-            using (var stream = new GZipStream(File.Create(TilePath), CompressionLevel.Fastest))
-                stream.Write(bytes);
+            var path = compact ? Path.ChangeExtension(TilePath, "delta.gz") : TilePath;
+            using (var stream = new GZipStream(File.Create(path), CompressionLevel.Fastest))
+                stream.Write(compact ? EncodeTestBlock(bytes) : bytes);
             UpdateManifest("Test surveyed DEM");
+        }
+
+        private static byte[] EncodeTestBlock(byte[] raw)
+        {
+            const int width = 256;
+            const int count = width * width;
+            var packed = new byte[raw.Length];
+            for (var i = 0; i < count; i++)
+            {
+                var x = i % width;
+                var y = i / width;
+                packed[8 * count + i] = raw[i * 9 + 8];
+                for (var field = 0; field < 8; field += 4)
+                {
+                    var delta = Residual(i, field);
+                    if (x > 0) delta -= Residual(i - 1, field);
+                    if (y > 0) delta -= Residual(i - width, field);
+                    if (x > 0 && y > 0) delta += Residual(i - width - 1, field);
+                    for (var b = 0; b < 4; b++)
+                        packed[(field + b) * count + i] = unchecked((byte)(delta >> (8 * b)));
+                }
+            }
+            return packed;
+
+            int Residual(int i, int field)
+            {
+                var height = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(i * 9 + field));
+                return field == 0 ? height : height - BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(i * 9));
+            }
         }
 
         public void UpdateManifest(string source)

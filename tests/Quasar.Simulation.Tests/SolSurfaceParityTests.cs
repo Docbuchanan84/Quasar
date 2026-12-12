@@ -84,8 +84,8 @@ public sealed class SolSurfaceParityTests : IDisposable
             }
         }
 
-        Assert.Equal(4, fallbackCount);
-        Assert.Equal(22, solidCount);
+        Assert.Equal(5, fallbackCount);
+        Assert.Equal(21, solidCount);
         Assert.Equal(4, giantCount);
         Assert.Equal(7, smallAnchorCount);
         Assert.Equal(3, nonSurfaceCount);
@@ -249,14 +249,39 @@ public sealed class SolSurfaceParityTests : IDisposable
         Assert.NotEqual(GeographyEvidence.SurveyDerived, fallbackEnv.Surface.Evidence);
         Assert.Equal(GeographyEvidence.Modelled, fallbackEnv.Atmosphere.Evidence);
 
-        // With a verified Mars survey pack installed, Sol Mars uses exact authored pack data (SurveyDerived at anchor scale, Modelled with fine detail).
+        // With a verified Mars survey pack installed, Sol Mars uses exact authored pack data (SurveyDerived at both coarse and fine sampling).
         using var marsPackDir = new PlanetaryGeographyTests.TestMarsPack();
         var packs = new PlanetarySurveyPacks(marsPackDir.Root);
         var packMars = campaign.InspectBodyGeography(solSummary, "planet-mars", surveyPacks: packs);
         Assert.Equal("authored/sol-mars-v1", packMars.Recipe.Id);
         Assert.True(packMars.Describe().HasTerrain);
         Assert.Equal(GeographyEvidence.SurveyDerived, packMars.SampleSurface(new(0.1, 0.2, 0), displaySpacingKm: 10).Evidence);
-        Assert.Equal(GeographyEvidence.Modelled, packMars.SampleSurface(new(0.1, 0.2, 0)).Evidence);
+        Assert.Equal(GeographyEvidence.SurveyDerived, packMars.SampleSurface(new(0.1, 0.2, 0)).Evidence);
+    }
+
+    [Fact]
+    public void SurveyedResourcesReplaceSyntheticDiscoveriesButKeepLegacyTargetIdsReadable()
+    {
+        var campaign = SeededCampaign.Create(UniversePresets.CreateManifest(SeedA, UniversePresets.DevSmall));
+        var sol = GalacticSectorRegistry.AuthoredSol;
+        const string mars = "planet-mars";
+        using var directory = new PlanetaryGeographyTests.TestMarsPack(compact: true);
+        var packs = new PlanetarySurveyPacks(directory.Root);
+        var fallback = campaign.GetBodyDepositIndex(sol, mars);
+        var surveyed = campaign.GetBodyDepositIndex(sol, mars, packs);
+        var legacy = fallback.Deposits[0];
+        Assert.All(surveyed.Deposits, deposit => Assert.Equal(GeographyEvidence.Modelled, deposit.Evidence));
+        Assert.False(surveyed.TryGetById(legacy.DepositId, out _));
+        Assert.True(surveyed.TryGetExistingById(legacy.DepositId, out var recovered));
+        Assert.Equal(legacy, recovered);
+
+        var world = campaign.InspectBodyGeography(sol, mars, packs);
+        var meridiani = new GeodeticPosition(double.DegreesToRadians(-2.02), double.DegreesToRadians(-2.5), 0);
+        var sample = PlanetaryEnvironment.At(world, meridiani);
+        Assert.Contains(sample.Geology.Occurrences, occurrence => occurrence.Id == "planet-mars-dep-100");
+        Assert.Equal(EconomyMaterials.IronOxideOre, world.SampleTileResource(meridiani, sample.Surface, sample.Water));
+        var hidden = campaign.BuildResourceOverlayProjection("civ-sol", false, sol, mars, packs);
+        Assert.Empty(hidden.ProjectPointGeology(sample.Geology, meridiani).Occurrences);
     }
 
     [Fact]
@@ -310,7 +335,7 @@ public sealed class SolSurfaceParityTests : IDisposable
         var lunaDef = solDef.GetProperty("bodies").EnumerateArray()
             .Single(b => b.GetProperty("localId").GetString() == "moon-moon");
         Assert.True(lunaDef.GetProperty("hasSolidSurface").GetBoolean());
-        Assert.Equal("BackboneSolidSurface", lunaDef.GetProperty("surfaceParityTier").GetString());
+        Assert.Equal("SurveyPackWithBackboneFallback", lunaDef.GetProperty("surfaceParityTier").GetString());
         Assert.Equal("AirlessRocky", lunaDef.GetProperty("environmentClass").GetString());
 
         var phobosDef = solDef.GetProperty("bodies").EnumerateArray()

@@ -207,7 +207,7 @@ public static class ExtractionEngine
             ResourceDeposit? target = null;
             if (!string.IsNullOrWhiteSpace(config.TargetDepositId))
             {
-                if (!depositIndex.TryGetById(config.TargetDepositId, out var found) || !depositIndex.ContainsPoint(found, latDeg, lonDeg))
+                if (!depositIndex.TryGetExistingById(config.TargetDepositId, out var found) || !depositIndex.ContainsPoint(found, latDeg, lonDeg))
                     return new(false, $"Liquid deposit '{config.TargetDepositId}' is not present at this facility's coordinates.", null, 0, ExtractionBottleneck.SiteIncompatible, null);
                 target = found;
             }

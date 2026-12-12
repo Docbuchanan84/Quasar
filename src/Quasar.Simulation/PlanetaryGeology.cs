@@ -61,14 +61,18 @@ public static class PlanetaryGeology
         (_, _, _, _, _, _) => null, (_, _, _, _, _, _) => null, 0, IronOre, isSyntheticModel: false);
 
     internal static IPlanetaryGeologyProvider SolEarth { get; } = new GeologyModelProvider(
-        EarthUnit, EarthVolatiles, 6_371, IronOre, isSyntheticModel: false);
+        EarthUnit, (_, _, _, _, _, _) => null, 6_371, IronOre, isSyntheticModel: false);
 
     internal static IPlanetaryGeologyProvider SolMars { get; } = new GeologyModelProvider(
-        MarsUnit, MarsVolatiles, 3_390, IronOre, isSyntheticModel: false);
+        MarsUnit, (_, _, _, _, _, _) => null, 3_390, IronOre, isSyntheticModel: false);
 
     internal static IPlanetaryGeologyProvider SolMercury { get; } = new GeologyModelProvider(
-        MercuryUnit, MercuryVolatiles, 2_440, Sulfide, isSyntheticModel: false);
+        MercuryUnit, (_, _, _, _, _, _) => null, 2_440, Sulfide, isSyntheticModel: false);
 
+    internal static IPlanetaryGeologyProvider SolLuna { get; } = new GeologyModelProvider(
+        (_, _, _, _, _, _) => Unit("luna-regolith", "Lunar regolith", Regolith,
+            "https://pubs.usgs.gov/publication/sim3465"),
+        (_, _, _, _, _, _) => null, 1_737.4, TitaniumIlmenite, isSyntheticModel: false);
     internal static IPlanetaryGeologyProvider SolVenus { get; } = new GeologyModelProvider(
         VenusUnit, (_, _, _, _, _, _) => null, 6_052, IronOre, isSyntheticModel: false);
 
@@ -128,11 +132,16 @@ public static class PlanetaryGeology
             : Unit("mercury-cratered-crust", "Cratered and intercrater terrain", Silicate, MercuryGeology);
 
     private static PlanetaryGeologicUnit VenusUnit(ulong seed, double latitude, double longitude,
-        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) =>
-        namedElevationKm > 0.6 && (AngularDistanceKm(latitude, longitude, 64, 2, 6_052) < 1_650
+        double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld)
+    {
+        if (AngularDistanceKm(latitude, longitude, -13.25, -50, 6_052) < 50)
+            return Unit("venus-venera-14", "Venera 14 landing region", Basalt,
+                "https://pubs.geoscienceworld.org/gsa/gsabulletin/article-abstract/96/1/137/202982/");
+        return namedElevationKm > 0.6 && (AngularDistanceKm(latitude, longitude, 64, 2, 6_052) < 1_650
             || AngularDistanceKm(latitude, longitude, -10, 105, 6_052) < 2_100)
             ? Unit("venus-deformed-highlands", "Deformed tessera highlands", Silicate, VenusGeology)
             : Unit("venus-volcanic-plains", "Predominantly volcanic plains", Basalt, VenusGeology);
+    }
 
     private static PlanetaryGeologicUnit? SyntheticUnit(ulong seed, double latitude, double longitude,
         double? namedElevationKm, PlanetaryWaterCoverage water, bool generatedWorld) =>
@@ -159,32 +168,6 @@ public static class PlanetaryGeology
     private static PlanetaryGeologicUnit Unit(string id, string name, string material, string source) =>
         new(id, name, material, GeographyEvidence.Modelled, source,
             "Broad game interpretation informed by surface geology. Local contacts and vertical properties are unresolved by the source.");
-
-    private static PlanetaryOccurrence? MercuryVolatiles(double latitude, double longitude, GeographySurface surface,
-        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
-        latitude >= 80
-            ? new("mercury-polar-ice-potential", "Northern cold-trap ice potential",
-                WaterIce, null, null, null, null, null, null, null, GeographyEvidence.Modelled,
-                "https://science.nasa.gov/photojournal/water-ice-on-mercury/",
-                "MESSENGER found ice inside specific permanently shadowed craters. Local ice and depth need a cold-trap survey.")
-            : null;
-
-    private static PlanetaryOccurrence? MarsVolatiles(double latitude, double longitude, GeographySurface surface,
-        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
-        Math.Abs(latitude) >= 45
-            ? new("mars-shallow-ice-potential", "Shallow ice potential",
-                WaterIce, null, null, null, null, null, null, null, GeographyEvidence.Modelled,
-                "https://swim.psi.edu/", "Latitude is a broad ice potential proxy. Local presence, depth and mass need source coverage.")
-            : null;
-
-    private static PlanetaryOccurrence? EarthVolatiles(double latitude, double longitude, GeographySurface surface,
-        PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
-        unit.Id == "earth-appalachian-sedimentary"
-            ? new("earth-appalachian-groundwater-potential",
-                "Sedimentary bedrock groundwater potential", Water, null, null, null, null, null, null, null,
-                GeographyEvidence.Modelled, "https://www.usgs.gov/mission-areas/water-resources/science/principal-aquifers-united-states",
-                "Groundwater may occur in fractures and permeable strata. No local hydraulic head or volume is assigned.")
-            : null;
 
     private static PlanetaryOccurrence? SyntheticVolatiles(double latitude, double longitude, GeographySurface surface,
         PlanetaryGeologicUnit unit, bool generatedWorld, ulong seed) =>
@@ -317,7 +300,7 @@ public static class PlanetaryGeology
         private PlanetaryOccurrence? GeneratedDeposit(string bodyId, ulong seed, double latitude, double longitude,
             bool generatedWorld, double? equatorialRadiusKm)
         {
-            if (Math.Abs(latitude) >= 65) return null;
+            if (!generatedWorld || Math.Abs(latitude) >= 65) return null;
 
             var radiusOfBodyKm = equatorialRadiusKm ?? fallbackRadiusKm;
             if (!(radiusOfBodyKm > 0) || !double.IsFinite(radiusOfBodyKm)) return null;

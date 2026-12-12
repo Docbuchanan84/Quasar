@@ -92,7 +92,7 @@ public static class SolBodyDescriptorCatalog
 
             // --- Tier 1B & 1C: 22 Solid Moons, Dwarf Planets & Major Asteroids ---
             ["moon-moon"] = new(
-                SolSurfaceParityTier.BackboneSolidSurface,
+                SolSurfaceParityTier.SurveyPackWithBackboneFallback,
                 PlanetFormationFamily.Terrestrial, PlanetaryEnvironmentClass.AirlessRocky, BodyCompositionClass.Rocky,
                 "sol-luna-iau2015", 1.0000, 0.11, 250.0, 0.002, 0.04, null, 655.72, 6.68, true,
                 AtmosphereKind.Exosphere, SurfaceCondition.Rock,

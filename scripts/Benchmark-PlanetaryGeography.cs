@@ -29,6 +29,7 @@ var targets = new (string Id, double Latitude, double Longitude, double HeightKm
 {
     ("planet-mars", 18.65, -133.8, 25),
     ("planet-earth", 46.8, 9.9, 3),
+    ("moon-moon", 0.674, 23.473, 0),
     ("planet-mercury", 30.7, 162.7, 3),
     ("planet-venus", 65.2, 3.3, 13),
     (PlanetaryGeography.ShowcaseId, 24.0642274, 28, 2),

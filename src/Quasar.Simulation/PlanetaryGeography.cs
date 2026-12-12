@@ -45,8 +45,17 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
     public ImmutableArray<GeographyWorldDefinition> Definitions =>
         [.. definitions.Values.OrderBy(definition => definition.BodyId, StringComparer.Ordinal)];
 
-    public PlanetaryGeography WithPacks(PlanetarySurveyPacks? repository) =>
-        new(bodies, Definitions, repository, providers);
+    public PlanetaryGeography WithPacks(PlanetarySurveyPacks? repository)
+    {
+        var current = Definitions;
+        // Legacy Sol checkpoints predate a lunar survey definition.
+        if (providers is AuthoredPlanetaryEnvironmentRegistry && bodies.ContainsKey("moon-moon")
+            && !definitions.ContainsKey("moon-moon")
+            && providers.DefaultDefinitions(bodies).FirstOrDefault(definition => definition.BodyId == "moon-moon") is { } luna
+            && repository?.Find(luna) is not null)
+            current = current.Add(luna);
+        return new(bodies, current, repository, providers);
+    }
 
     public BodyProperties ShowcaseProperties() =>
         new(AuthoredPlanetaryEnvironmentRegistry.ShowcaseBody, new(0, null, null, null), new(null, null, null, null));
@@ -135,6 +144,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
         public BodyReferenceShape? Shape { get; }
         public ulong Seed => definition?.Seed ?? 0;
         public PlanetaryEnvironmentRecipe Recipe { get; }
+        internal PlanetaryBodyDepositIndex? SurveyedDeposits => manifest is not null ? packs!.Deposits(Body.Id) : null;
         private bool IsGeneratedOnly => Recipe.CustomSurface is null && definition is { SurveyPackId: null }
             && Shape?.Kind == ReferenceSurfaceKind.SolidSurface;
 
@@ -144,7 +154,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             if (Recipe.CustomSurface is { } custom)
                 return custom.Describe(Body, definition, version);
             if (manifest is { } source)
-                return new(Body.Id, version, true, source.Source, source.Datum, source.EffectiveResolutionKm,
+                return new(Body.Id, version + "-survey-v2", true, source.Source, source.Datum, source.EffectiveResolutionKm,
                     source.VerticalUncertaintyMetres, 12);
             if (IsGeneratedOnly)
                 return new(Body.Id, version, true, GeneratedSource, "Generated mean sea level", null, null, 12);
@@ -161,24 +171,41 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             location = PlanetaryCoordinates.Normalize(location);
             if (Recipe.CustomSurface is { } custom) return custom.SampleSurface(Body, Seed, location, displaySpacingKm);
             if (IsGeneratedOnly) return GeneratedTerrain(location, Seed, Shape!.EquatorialRadiusKm, displaySpacingKm);
-            if (manifest is not null) return SurveyTerrain(location, manifest, displaySpacingKm);
+            if (manifest is not null) return SurveyTerrain(location, manifest);
             return new(null, null, Shape?.Kind is ReferenceSurfaceKind.AtmosphericPressureLevel or ReferenceSurfaceKind.Photosphere
                 ? GeographyEvidence.NotApplicable : GeographyEvidence.Unavailable);
         }
 
-        public PlanetaryWaterSample SampleWater(GeodeticPosition location, GeographySurface surface) =>
-            Recipe.Hydrology.Sample(location, surface);
+        public PlanetaryWaterSample SampleWater(GeodeticPosition location, GeographySurface surface)
+        {
+            if (manifest?.BodyId == "planet-mars" && packs!.IsMarsPolarCap(location) is { } ice)
+                return PlanetaryHydrology.MappedMarsWater(ice);
+            return Recipe.Hydrology.Sample(location, surface);
+        }
 
         public PlanetaryGeologicUnit? SampleGeologyUnit(GeodeticPosition location, GeographySurface surface,
             PlanetaryWaterSample water) =>
             Recipe.Geology.SurfaceUnit(Body.Id, Seed, location, surface, water);
 
         public PlanetaryGeologyProfile SampleGeologyProfile(GeodeticPosition location, GeographySurface surface,
-            PlanetaryWaterSample water, double maximumDepthKm = 5) =>
-            Recipe.Geology.Profile(Body.Id, Seed, location, surface, water, maximumDepthKm, Shape?.EquatorialRadiusKm);
+            PlanetaryWaterSample water, double maximumDepthKm = 5)
+        {
+            var geology = Recipe.Geology.Profile(Body.Id, Seed, location, surface, water, maximumDepthKm, Shape?.EquatorialRadiusKm);
+            if (maximumDepthKm <= 0 || SurveyedDeposits is not { } index) return geology;
+            location = PlanetaryCoordinates.Normalize(location);
+            var deposits = index.QueryAt(
+                double.RadiansToDegrees(location.LatitudeRadians), double.RadiansToDegrees(location.LongitudeRadians), maximumDepthKm);
+            return deposits.IsEmpty ? geology : geology with { Occurrences = [.. geology.Occurrences, .. deposits.Select(deposit => deposit.ToOccurrence())] };
+        }
 
-        public string? SampleTileResource(GeodeticPosition location, GeographySurface surface, PlanetaryWaterSample water) =>
-            Recipe.Geology.TileResource(Body.Id, Seed, location, surface, water, Shape?.EquatorialRadiusKm);
+        public string? SampleTileResource(GeodeticPosition location, GeographySurface surface, PlanetaryWaterSample water)
+        {
+            if (SurveyedDeposits is not { } index)
+                return Recipe.Geology.TileResource(Body.Id, Seed, location, surface, water, Shape?.EquatorialRadiusKm);
+            location = PlanetaryCoordinates.Normalize(location);
+            return index.PrimaryAt(
+                double.RadiansToDegrees(location.LatitudeRadians), double.RadiansToDegrees(location.LongitudeRadians))?.CommodityId;
+        }
 
         public PlanetaryAtmosphereSample SampleAtmosphere(GeodeticPosition location, GeographySurface surface) =>
             Recipe.Atmosphere.Sample(location, surface, Body.Physical?.Environment, Recipe.Hydrology);
@@ -242,8 +269,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             : IsGeneratedOnly ? 0.4 : manifest is { } source
                 ? Math.Clamp(source.EffectiveResolutionKm / 4, 0.15, 2) : 1;
 
-        private GeographySurface SurveyTerrain(GeodeticPosition location, PlanetarySurveyPacks.SurveyManifest source,
-            double? displaySpacingKm)
+        private GeographySurface SurveyTerrain(GeodeticPosition location, PlanetarySurveyPacks.SurveyManifest source)
         {
             var column = (location.LongitudeRadians / Math.Tau + 0.5) * source.Width - 0.5;
             var row = (0.5 - location.LatitudeRadians / Math.PI) * source.Height - 0.5;
@@ -263,38 +289,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             var regular = Interpolate(column, row);
             if (capWeight < 1)
                 regular = Blend(Interpolate(source.Width / 2d - 0.5, row), regular, capWeight);
-            if (regular.EllipsoidHeightKm is null || regular.HydroClass is 3 or 4 or 5 or 8)
-                return regular;
-
-            // The residual vanishes at surveyed sample centres and agrees across cell edges.
-            // Wet/dry transition samples and survey gaps do not acquire new features.
-            var x = (int)Math.Floor(column);
-            var y = (int)Math.Floor(row);
-            var u = column - x;
-            var v = row - y;
-            var classification = regular.HydroClass;
-            if (source.HasHydrology && (packs!.Read(source, x, y).HydroClass != classification
-                || packs.Read(source, x + 1, y).HydroClass != classification
-                || packs.Read(source, x, y + 1).HydroClass != classification
-                || packs.Read(source, x + 1, y + 1).HydroClass != classification))
-                return regular;
-
-            var envelope = Math.Sin(Math.PI * u) * Math.Sin(Math.PI * v) * capWeight;
-            var resolution = Math.Min(source.EffectiveResolutionKm, 10);
-            var span = Math.Clamp(resolution * 0.09, 0.02, 0.36);
-            if (classification == 2)
-                span = Math.Min(span, Math.Max(0, -(regular.NamedElevationKm ?? 0)) * 0.5);
-            var direction = Direction(location);
-            var detail = envelope * span * Detail(direction, Shape!.EquatorialRadiusKm, resolution, Seed, displaySpacingKm);
-            return Math.Abs(detail) > 0.00005
-                ? regular with
-                {
-                    NamedElevationKm = regular.NamedElevationKm + detail,
-                    EllipsoidHeightKm = regular.EllipsoidHeightKm + detail,
-                    BedrockHeightKm = regular.BedrockHeightKm + detail,
-                    Evidence = GeographyEvidence.Modelled
-                }
-                : regular;
+            return regular;
 
             GeographySurface Interpolate(double columnIndex, double rowIndex)
             {

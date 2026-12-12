@@ -12,7 +12,7 @@ automatic course planning, interactive maps, and persistent campaigns. The
 | Clock | Real time and nine fixed intervals, host-owned Once/Continuous, Stop, exact arrival pauses, non-pausing flight notices, and smooth map motion during Continuous play |
 | Arrival alerts | Per-device iPhone Home Screen Web Push opt-in for new arrivals that pause the clock |
 | Celestial mechanics | Analytical hierarchical position and velocity queries and sphere-of-influence data |
-| [Planetary geography](PLANETS.md) | Continuous coordinates, data-backed procedural Sol terrain, fictional test world, shared geography rendering and inspection, terrain-aware Earth and Mars fixtures, and v14 checkpoints |
+| [Planetary geography](PLANETS.md) | Continuous coordinates, surveyed Earth/Luna/Mars/Mercury/Venus relief and sparse observed layers, fictional test world, shared geography rendering and inspection, terrain-aware Earth and Mars fixtures, and v14 checkpoints |
 | Spacecraft movement | Lambert transfers, analytical coasting, impulses, and headless event execution |
 | Navigation | Collapsible system object tree, gesture-safe selection, pan/orbit/zoom, Reset View, and Focus Selected in both maps |
 | Course plotting | All modeled destinations, automatic gravity transitions, finite burns, approach/orbit arrival, linked time/reserve controls and locks, shared map preview, and revision-bound commit |

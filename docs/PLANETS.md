@@ -36,15 +36,12 @@ named elevation, ellipsoid height, local slope, clearance, water, subsurface
 profile, and atmosphere. The giant-planet profiles use height relative to one
 bar. The globe draws geography on the existing reference figure.
 
-Quasar evaluates a common continuous terrain field in C#. On Sol's rocky
-planets, [scientific data packs](PLANETARY_DATA.md) supply the survey posts and
-vertical references. The generator adds bounded terrain detail between the
-posts. On the test world the generator also defines the major landforms and
-hydrology. The inspector labels survey-derived, interpolated, modeled, and
-synthetic values. Visual tiles use a coarser sample of the field at small map
-scales. Zoom, request order, and cache eviction have no effect on gameplay
-queries. The host loads the installed packs locally and keeps the authored
-files out of campaign snapshots.
+Quasar evaluates a common continuous terrain field in C#. Earth, Luna, Mars,
+Mercury and Venus read installed [survey packs](PLANETARY_DATA.md) for relief
+and source vertical references. Other applicable solid bodies use generated
+terrain. The same point samples apply to gameplay, 2D maps and 3D globes.
+The inspector labels survey-derived, interpolated, modeled and synthetic
+values. The live host keeps the survey files outside campaign checkpoints.
 
 With terrain present, select **Terrain-relative placement** for a new fixture
 or explicitly reposition a reference fixture. Ground vehicles sample a

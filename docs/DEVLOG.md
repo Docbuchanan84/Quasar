@@ -1,5 +1,18 @@
 # Development log
 
+## 2026-12-11 — Surveyed surfaces for five Sol bodies
+
+- Earth, Luna, Mars, Mercury and Venus use the same source-scale relief in
+  headless queries and map tiles. Added LRO LOLA for Luna and removed seeded
+  elevation perturbations between posts on the five surveyed bodies.
+- Installed coverage includes Earth water and ice, 474 USGS Earth iron sites,
+  mapped Martian polar caps, and selected observed mineral and cold-trap sites.
+  Extractable quantities are modeled. Preserved the survey visibility rules
+  and legacy extraction target lookups.
+- Recompressed survey tiles without changing the four older packs' manifest
+  or decoded tile hashes. The five-body data installation takes 146.9 MiB
+  and adds no raster data to saved games. See [planetary data](PLANETARY_DATA.md).
+
 ## 2026-12-10 — Compact planetary workspace and survey visibility (#149)
 
 - Moved the seeded planetary map above the workspace links. Its toolbar shows the body and classification, a 2D/3D switch, and expandable layer and contour controls. The scale displays distance and units and Reset view shares the zoom buttons' dimensions.
