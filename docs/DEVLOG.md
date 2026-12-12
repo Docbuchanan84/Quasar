@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-11 — Higher-resolution surface imagery
+
+- The Reference map for Earth, Luna, Mars, Mercury and Venus uses planetary
+  imagery in both renderers. It opens on a 2,048 × 1,024 overview and streams
+  the visible 512-pixel tiles from a 4,096 × 2,048 mosaic as the camera zooms.
+  The 165 WebP assets total 6.4 MiB. See the [source and build details](PLANETS.md#surface-map-imagery).
+- The imagery is a rendering layer. Topography, contours and geology still
+  use the independent survey grids. Venus uses Magellan radar backscatter
+  and shows missing source coverage in the map background color.
+
 ## 2026-12-11 — Surveyed surfaces for five Sol bodies
 
 - Earth, Luna, Mars, Mercury and Venus use the same source-scale relief in

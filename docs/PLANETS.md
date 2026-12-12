@@ -21,6 +21,40 @@ of the map on the reference ellipsoid. The 3D bar measures in a screen-parallel
 plane at the nearest depth of the reference ellipsoid. Apparent distances vary
 across the globe and with terrain height.
 
+## Surface map imagery
+
+For the five survey-backed Sol surfaces, **Reference map** loads a 2,048 ×
+1,024 WebP overview for the active body. When projected map width reaches
+1,920 pixels and at most 16 detail tiles cover the viewport, the 2D and 3D
+views load visible 512 × 512 tiles from a 4,096 × 2,048 equirectangular mosaic.
+The view releases detail textures as they leave the viewport. The overview
+covers any delayed or unavailable detail tiles. Other solid worlds use their
+terrain-derived imagery.
+
+| Body | Image source |
+| --- | --- |
+| Earth | [NASA Blue Marble Next Generation, January 2004 base map](https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/) |
+| Luna | [LRO LROC WAC 16 pixels/degree browse mosaic](https://data.lroc.im-ldi.com/lroc/view_rdr_product/WAC_GLOBAL_E000N0000_016P) |
+| Mars | [Viking MDIM 2.1 colorized mosaic via NASA Mars Trek](https://trek.nasa.gov/tiles/apidoc/trekAPI.html?body=mars) |
+| Mercury | [MESSENGER MDIS enhanced-color mosaic via NASA Mercury Trek](https://trek.nasa.gov/tiles/apidoc/trekAPI.html?body=mercury) |
+| Venus | [USGS Magellan C3-MDIR 2025 m radar mosaic](https://astrogeology.usgs.gov/search/map/venus_magellan_global_c3_mdir_mosaic_2025m) |
+
+Venus imagery shows radar backscatter, with missing data drawn in the map
+background color. The maps are visual basemaps. The elevation, water,
+geology and resources views continue to read the independent simulation layers.
+The decoded texture budget for a 2K RGBA overview and 16 RGBA detail tiles is
+24 MiB before mipmaps and renderer allocations. At overview zoom the
+individual WebP transfers range from 112 to 426 KiB.
+
+To regenerate the release assets, use an authoring Python environment with
+Pillow 12.0, NumPy and Rasterio. Keep the original mosaics and WMTS tiles in
+an external input directory. Bump the asset URL revision when replacing
+published files so cached images match the current mosaic.
+
+```powershell
+python scripts/Build-SurfaceImagery.py all --download --inputs <external-inputs> --output src/Quasar.Client/public/surface-imagery/v1
+```
+
 ## Planets 0.2 geography
 
 Open a planet from its System Lab inspector to inspect geography. All eight
@@ -97,7 +131,7 @@ coordinates. [Issue #64](https://github.com/Docbuchanan84/Quasar/issues/64)
 
 The 2D view is north-up and equirectangular. Longitude wraps at the antimeridian.
 The 3D view shows the same reference ellipsoid and intersects it analytically when
-picking a point. Both views show the same Earth or Mars imagery underneath the
+picking a point. Both views show the same basemap underneath the
 coordinate grid and fixtures. Both views provide zoom and reset buttons. Drag
 to pan the map, drag to orbit the globe, and use pinch zoom on a touch screen.
 Use **← System Lab** to return. The reference ellipsoid remains available as a fixture mode. Weather, launch,

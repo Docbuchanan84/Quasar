@@ -1,3 +1,4 @@
+import { imageryTiles, visibleSurfaceImagery, type SurfaceImagery, type SurfaceImageryTile } from './surfaceImagery'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { planetPath, type Coordinate } from './planetary'
 import {
@@ -188,15 +189,20 @@ function validateTile(tile: TerrainTile, address: TileAddress): TerrainTile {
 export type TerrainDisplay = {
   enabled: boolean
   visuals: TerrainVisual[]
+  imagery: SurfaceImageryTile[]
   reportView: (view: TerrainView) => void
 }
 
 export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | null | undefined, online: boolean,
   equatorialRadiusKm: number, selection: Omit<TerrainStyle, 'intervalMetres'>, manualInterval: number | null,
-  endpoint?: GeographyEndpoint, imageryTheme?: TerrainImageryTheme) {
+  endpoint?: GeographyEndpoint, imageryTheme?: TerrainImageryTheme, surfaceImagery?: SurfaceImagery,
+  projection: '2d' | '3d' = '2d') {
   const visible = useVisibleDocument()
   const [results, setResults] = useState<TileResult>()
   const [plan, setPlan] = useState(initialPlan)
+  const [imagePlan, setImagePlan] = useState<{
+    source: SurfaceImagery; projection: '2d' | '3d'; plan: TerrainPlan
+  } | null>(null)
   const [viewPixels, setViewPixels] = useState(840)
   const [retry, setRetry] = useState(0)
   const cache = useRef(new Map<string, TerrainTile>())
@@ -211,6 +217,14 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
   const enabled = (selection.layer !== 'imagery' || selection.contours || wantsProceduralImagery) && !!metadata?.hasTerrain
   const requested = `${scope}:${version}:${plan.key}`
   const reportView = useCallback((view: TerrainView) => {
+    if (surfaceImagery) {
+      const next = visibleSurfaceImagery(view)
+      setImagePlan((previous) => {
+        if (!next) return null
+        return previous?.source === surfaceImagery && previous.projection === projection && previous.plan.key === next.key
+          ? previous : { source: surfaceImagery, projection, plan: next }
+      })
+    }
     if (!enabled) return
     const next = visibleTerrainPlan(view, maximumLevel)
     setPlan((previous) => previous.key === next.key ? previous : next)
@@ -228,7 +242,7 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
         })
       }, 110)
     }
-  }, [enabled, maximumLevel, selection.bathymetry, sourceFloor])
+  }, [enabled, maximumLevel, projection, selection.bathymetry, sourceFloor, surfaceImagery])
 
   useEffect(() => () => {
     if (zoomTimer.current !== null) window.clearTimeout(zoomTimer.current)
@@ -311,8 +325,12 @@ export function useTerrainDisplay(bodyId: string, metadata: GeographyMetadata | 
       { environmentClass: envClass, surfaceTemperatureK: surfTemp, hasStaticPhoto: hasPhoto },
     ),
   })), [bathymetry, contours, envClass, hasPhoto, intervalMetres, layer, rasters, surfTemp])
+  const imagery = useMemo(() => layer === 'imagery' && visible && online
+    && imagePlan?.source === surfaceImagery && imagePlan?.projection === projection
+    ? imageryTiles(imagePlan.source, imagePlan.plan) : [], [imagePlan, layer, online, projection, surfaceImagery, visible])
   return {
-    display: { enabled, visuals, reportView } satisfies TerrainDisplay, intervalMetres, minContour,
+    display: { enabled: enabled || Boolean(surfaceImagery), visuals, imagery, reportView } satisfies TerrainDisplay,
+    intervalMetres, minContour,
     loading: enabled && results?.key !== requested,
     error: results?.key === requested ? results.error : null,
     retry: () => setRetry((previous) => previous + 1),

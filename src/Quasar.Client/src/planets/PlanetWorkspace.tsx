@@ -13,17 +13,11 @@ import {
 } from './planetary'
 import type { TerrainStyle } from './terrainTiles'
 import { useBodyDefinition } from './useBodyDefinition'
-import earthTexture from './textures/earth.webp'
-import marsTexture from './textures/mars.webp'
+import { surveyedSurfaceImagery } from './surfaceImagery'
 import './planets.css'
 
 const Map2D = lazy(() => import('./PlanetMap2d'))
 const Map3D = lazy(() => import('./PlanetMap3d'))
-
-const surfaceTextures = new Map([
-  ['planet-earth', earthTexture],
-  ['planet-mars', marsTexture],
-])
 
 type PlanetaryCommand = (operation: string, fields?: Record<string, unknown>, expected?: SessionVersion,
   onSnapshot?: (result: PlanetarySnapshot) => void) => Promise<boolean>
@@ -118,11 +112,11 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
   const stale = !!draft && (draft.revision !== snapshot.revision || draft.instanceId !== snapshot.instanceId)
   const target = draft ? draftPoint(draft) : picked ?? orderTarget
   const MapView = view === '2d' ? Map2D : Map3D
-  const textureUrl = surfaceTextures.get(definition.bodyId)
   const geography = useGeographyMetadata(definition.bodyId, snapshot.instanceId, online)
   const metadata = geography?.value
   const pointLocation = picked ?? (paused ? selected : null) ?? null
   const point = useGeographyPoint(definition.bodyId, snapshot.instanceId, metadata?.version, pointLocation, online)
+  const surfaceImagery = metadata?.hasTerrain ? surveyedSurfaceImagery(definition.bodyId) : undefined
   const terrain = useTerrainDisplay(
     definition.bodyId,
     metadata,
@@ -131,7 +125,9 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
     style,
     interval,
     undefined,
-    { hasStaticPhoto: Boolean(textureUrl) },
+    { hasStaticPhoto: Boolean(surfaceImagery) },
+    surfaceImagery,
+    view,
   )
   const pressureReference = datum.kind === 'pressureLevel'
 
@@ -206,16 +202,16 @@ function PlanetaryWorkspace({ definition, datum, snapshot, disabled, online, com
         <div className="map-viewport">
           <MapBoundary key={view}>
             <Suspense fallback={<p className="loading">Loading planetary map…</p>}>
-              <MapView datum={datum} textureUrl={textureUrl} terrain={terrain.display} entities={snapshot.entities} selectedId={selectedId}
+              <MapView datum={datum} textureUrl={surfaceImagery?.overviewUrl} terrain={terrain.display} entities={snapshot.entities} selectedId={selectedId}
                 target={target} choosingPoint={!!draft} onSelect={select} onPoint={pick} />
             </Suspense>
           </MapBoundary>
         </div>
         <div className="map-footer planetary-map-footer">
           <span>{view === '2d' ? 'Equirectangular · north up · grid every 30°' : 'Reference ellipsoid · grid every 30°'}</span>
-          {textureUrl && <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noreferrer">
-            Imagery by Solar System Scope (CC BY 4.0)
-          </a>}
+          {surfaceImagery && style.layer === 'imagery' && (
+            <a href={surfaceImagery.sourceUrl} target="_blank" rel="noreferrer">{surfaceImagery.credit}</a>
+          )}
           {target && (
             <output data-testid="point-coordinates">{formatCoordinate(target)}</output>
           )}

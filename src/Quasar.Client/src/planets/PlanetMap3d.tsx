@@ -17,7 +17,7 @@ import { PlanetMapControls, type MapAction } from './PlanetMapControls'
 import { globeCoordinate, globePoint, globeRayHit, wrapLongitude } from './planetProjection'
 import { fixtureKinds, type Coordinate, type PlanetaryEntity, type PlanetaryRoutePlan, type PlanetaryWaypoint, type PlanetMapProps } from './planetary'
 import { destinationCoordinate, sampleGreatCircleArc } from './terrestrialMapGeometry'
-import { tileBounds, type TerrainView, type TerrainVisual } from './terrainTiles'
+import { tileBounds, type TerrainView, type TerrainVisual, type TileAddress } from './terrainTiles'
 
 const MAX_3D_MINOR_SEGMENTS = 6000
 
@@ -179,9 +179,9 @@ function makeOrderLines3d(
   return meshes
 }
 
-function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: number) {
-  const bounds = tileBounds(visual.tile)
-  const name = `terrain-${visual.tile.level}-${visual.tile.x}-${visual.tile.y}`
+function globeTexturePatch(scene: Scene, tile: TileAddress, name: string, texture: Texture,
+  polarRatio: number, lift: number) {
+  const bounds = tileBounds(tile)
   const mesh = new Mesh(name, scene)
   const material = new StandardMaterial(name, scene)
   material.disableLighting = true
@@ -189,12 +189,12 @@ function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: numbe
   material.diffuseColor = Color3.Black()
   material.specularColor = Color3.Black()
   material.emissiveColor = Color3.Black()
-  const texture = new DynamicTexture(name, visual.canvas, scene, false, Texture.BILINEAR_SAMPLINGMODE)
-  texture.hasAlpha = true
   texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE
-  texture.update(false)
-  material.diffuseTexture = material.emissiveTexture = texture
-  material.useAlphaFromDiffuseTexture = true
+  material.emissiveTexture = texture
+  if (texture.hasAlpha) {
+    material.diffuseTexture = texture
+    material.useAlphaFromDiffuseTexture = true
+  }
   mesh.material = material
   mesh.isPickable = false
 
@@ -210,7 +210,7 @@ function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: numbe
       const point = globePoint({
         latitudeDegrees: bounds.north + v * (bounds.south - bounds.north),
         longitudeDegrees: bounds.west + u * (bounds.east - bounds.west),
-      }, polarRatio, 0.001)
+      }, polarRatio, lift)
       positions.push(point.x, point.y, point.z)
       uvs.push(u, v)
       if (column < divisions && row < divisions) {
@@ -226,6 +226,14 @@ function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: numbe
   data.uvs = uvs
   data.applyToMesh(mesh)
   return mesh
+}
+
+function makeTerrainPatch(scene: Scene, visual: TerrainVisual, polarRatio: number) {
+  const name = `terrain-${visual.tile.level}-${visual.tile.x}-${visual.tile.y}`
+  const texture = new DynamicTexture(name, visual.canvas, scene, false, Texture.BILINEAR_SAMPLINGMODE)
+  texture.hasAlpha = true
+  texture.update(false)
+  return globeTexturePatch(scene, visual.tile, name, texture, polarRatio, 0.001)
 }
 
 function visibleTerrain(scene: Scene, camera: ArcRotateCamera, width: number, height: number, polarRatio: number): TerrainView {
@@ -364,8 +372,32 @@ export default function PlanetMap3d(props: PlanetMapProps) {
       let orderLineMeshes: Mesh[] = []
       let activeVisuals: TerrainVisual[] | undefined
       let activeCanvases: HTMLCanvasElement[] = []
+      const imagery = new Map<string, Mesh>()
+      let imageryPlan: PlanetMapProps['terrain']['imagery'] | undefined
+      const syncImagery = (plan: PlanetMapProps['terrain']['imagery']) => {
+        if (plan === imageryPlan) return
+        imageryPlan = plan
+        const activeUrls = new Set(plan.map((tile) => tile.url))
+        for (const [url, patch] of imagery) {
+          if (activeUrls.has(url)) continue
+          imagery.delete(url)
+          patch.dispose(false, true)
+        }
+        for (const { address, url } of plan) {
+          if (imagery.has(url)) continue
+          let patch: Mesh | undefined
+          const texture = new Texture(url, scene, {
+            invertY: false, noMipmap: true, samplingMode: Texture.BILINEAR_SAMPLINGMODE,
+            onLoad: () => { if (patch && !patch.isDisposed()) patch.setEnabled(true) },
+          })
+          patch = globeTexturePatch(scene, address, `imagery-${address.x}-${address.y}`, texture, polarRatio, 0.0005)
+          patch.setEnabled(texture.isReady())
+          imagery.set(url, patch)
+        }
+      }
       const syncMarkers = () => {
         const { entities, selectedId, target: point, terrain, draftWaypoints, draftPreview } = current.current
+        syncImagery(terrain.imagery)
         if (terrain.visuals !== activeVisuals) {
           activeVisuals = terrain.visuals
           const sameRasters = activeVisuals.length === activeCanvases.length
