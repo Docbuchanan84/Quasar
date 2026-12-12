@@ -10,6 +10,23 @@ import {
   scaleCameraPan,
 } from '../src/spaceCamera.ts'
 
+import { imageryTiles, surveyedSurfaceImagery, visibleSurfaceImagery } from '../src/planets/surfaceImagery.ts'
+
+test('survey imagery streams detail only at useful zoom and wraps across the date line', () => {
+  const bounds = { west: 174, east: 187, north: 7, south: -8 }
+  assert.equal(visibleSurfaceImagery({ bounds, fullMapPixels: 1000 }), null)
+  assert.equal(visibleSurfaceImagery({
+    bounds: { west: -180, east: 180, north: 90, south: -90 }, fullMapPixels: 3000,
+  }), null)
+  const detail = visibleSurfaceImagery({ bounds, fullMapPixels: 2600 })
+  const source = surveyedSurfaceImagery('moon-moon')
+  assert.deepEqual(imageryTiles(source, detail).map((tile) => tile.url), [
+    '/surface-imagery/v1/luna/0-1.webp', '/surface-imagery/v1/luna/7-1.webp',
+    '/surface-imagery/v1/luna/0-2.webp', '/surface-imagery/v1/luna/7-2.webp',
+  ])
+  assert.equal(surveyedSurfaceImagery('planet-geography-test'), undefined)
+})
+
 test('tap jitter never becomes navigation; release displacement also counts', () => {
   const g = new MapGesture()
   g.down(1, 20, 20)

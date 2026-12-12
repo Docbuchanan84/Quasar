@@ -23,8 +23,7 @@ import FacilityIndustryPanel from '../planets/FacilityIndustryPanel.tsx'
 import LogisticsPanel from '../planets/LogisticsPanel.tsx'
 import SettlementPopulationPanel from '../planets/SettlementPopulationPanel.tsx'
 import type { TerrainStyle } from '../planets/terrainTiles.ts'
-import earthTexture from '../planets/textures/earth.webp'
-import marsTexture from '../planets/textures/mars.webp'
+import { surveyedSurfaceImagery } from '../planets/surfaceImagery.ts'
 import {
   buildScopedGeographyEndpoint,
   type ScopedBodyDefinition,
@@ -183,16 +182,8 @@ function SeededBodyGeographyPanel({
   const isDeterministicFallback = Boolean(
     metadata?.source && /fallback|supplemented|generated/i.test(metadata.source),
   )
-  // Only drape real photographic Earth/Mars maps when the matching scientific survey pack is active;
-  // when deterministic fallback terrain is active, render terrain-aligned procedural imagery so coastlines match 1:1.
-  const staticTextureUrl =
-    system.systemId === 'authored/sol' && metadata?.hasTerrain && !isDeterministicFallback
-      ? body.localId === 'planet-earth'
-        ? earthTexture
-        : body.localId === 'planet-mars'
-          ? marsTexture
-          : undefined
-      : undefined
+  const surfaceImagery = system.systemId === 'authored/sol' && metadata?.hasTerrain && !isDeterministicFallback
+    ? surveyedSurfaceImagery(body.localId) : undefined
   const terrain = useTerrainDisplay(
     body.localId,
     metadata,
@@ -204,8 +195,10 @@ function SeededBodyGeographyPanel({
     {
       environmentClass: body.environmentClass,
       surfaceTemperatureK: body.estimatedSurfaceTemperatureK ?? body.equilibriumTemperatureK,
-      hasStaticPhoto: Boolean(staticTextureUrl),
+      hasStaticPhoto: Boolean(surfaceImagery),
     },
+    surfaceImagery,
+    view,
   )
   const pointResult = useGeographyPoint(
     body.localId,
@@ -398,7 +391,7 @@ function SeededBodyGeographyPanel({
               <Suspense fallback={<div className="ms-loading">Loading {view.toUpperCase()} planetary view…</div>}>
                 <MapView
                   datum={datum}
-                  textureUrl={staticTextureUrl}
+                  textureUrl={surfaceImagery?.overviewUrl}
                   terrain={terrain.display}
                   entities={mapEntities}
                   selectedId={selectedEntityId}
@@ -419,6 +412,11 @@ function SeededBodyGeographyPanel({
               ? (metadata.status ?? 'No solid surface terrain for this body.')
               : 'Loading planetary geography metadata…'}
           </p>
+        )}
+        {surfaceImagery && style.layer === 'imagery' && (
+          <div className="map-footer planetary-map-footer">
+            <a href={surfaceImagery.sourceUrl} target="_blank" rel="noreferrer">{surfaceImagery.credit}</a>
+          </div>
         )}
         {terrain.error && <p className="planet-map-error" role="status">
           {terrain.error} <button type="button" onClick={terrain.retry}>Try again</button>

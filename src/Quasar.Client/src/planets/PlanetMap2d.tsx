@@ -12,7 +12,7 @@ import {
 } from './planetProjection'
 import { fixtureKinds, type Coordinate, type FixtureKind, type PlanetaryEntity, type PlanetaryRoutePlan, type PlanetaryWaypoint, type PlanetMapProps } from './planetary'
 import { destinationCoordinate, formatEntityTag, sampleGreatCircleArc, splitAntimeridianPolyline } from './terrestrialMapGeometry'
-import { tileBounds, type TerrainVisual } from './terrainTiles'
+import { tileBounds, type TerrainVisual, type TileAddress } from './terrainTiles'
 
 const markerColor = (kind: FixtureKind) => fixtureKinds.find((fixture) => fixture.kind === kind)?.color ?? 0xffffff
 
@@ -474,11 +474,13 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       const tiles: Sprite[] = []
       const surfaceGraphics = new Graphics()
       const staticLayer = new Container()
+      const imageryLayer = new Container()
+      const imageryGroups: Container[] = []
       const terrainLayer = new Container()
       const vectorGraphics = new Graphics()
       const graphics = new Graphics()
       const terrainGroups: Container[] = []
-      app.stage.addChild(surfaceGraphics, staticLayer, terrainLayer, vectorGraphics, graphics)
+      app.stage.addChild(surfaceGraphics, staticLayer, imageryLayer, terrainLayer, vectorGraphics, graphics)
 
       // Reusable pool of DOM spans for Retina-crisp screen-space contour labels (zero React renders during pan/zoom).
       const labelPool: HTMLSpanElement[] = []
@@ -496,16 +498,44 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       let activeVisuals: TerrainVisual[] | undefined
       let activeCanvases: HTMLCanvasElement[] = []
       let terrainTextures: Texture[] = []
+      const tileSprite = (tile: TileAddress, texture: Texture) => {
+        const bounds = tileBounds(tile)
+        const sprite = new Sprite(texture)
+        sprite.position.set((bounds.west + 180) / 360, (90 - bounds.north) / 360)
+        sprite.width = (bounds.east - bounds.west) / 360
+        sprite.height = (bounds.north - bounds.south) / 360
+        return sprite
+      }
       const populateTerrainGroup = (group: Container, visuals: TerrainVisual[], textures: Texture[]) => {
         for (const child of group.removeChildren()) child.destroy()
-        visuals.forEach(({ tile }, index) => {
-          const bounds = tileBounds(tile)
-          const sprite = new Sprite(textures[index])
-          sprite.position.set((bounds.west + 180) / 360, (90 - bounds.north) / 360)
-          sprite.width = (bounds.east - bounds.west) / 360
-          sprite.height = (bounds.north - bounds.south) / 360
-          group.addChild(sprite)
-        })
+        visuals.forEach(({ tile }, index) => group.addChild(tileSprite(tile, textures[index])))
+      }
+      type ImageryEntry = { address: TileAddress; image: HTMLImageElement; texture?: Texture; sprites: Sprite[] }
+      const imagery = new Map<string, ImageryEntry>()
+      let imageryPlan: PlanetMapProps['terrain']['imagery'] | undefined
+      const syncImagery = (plan: PlanetMapProps['terrain']['imagery']) => {
+        if (plan === imageryPlan) return
+        imageryPlan = plan
+        const activeUrls = new Set(plan.map((tile) => tile.url))
+        for (const [url, item] of imagery) {
+          if (activeUrls.has(url)) continue
+          imagery.delete(url)
+          for (const sprite of item.sprites) sprite.destroy()
+          item.texture?.destroy(true)
+          if (!item.texture) item.image.removeAttribute('src')
+        }
+        for (const { address, url } of plan) {
+          if (imagery.has(url)) continue
+          const image = new Image()
+          const entry: ImageryEntry = { address, image, sprites: [] }
+          imagery.set(url, entry)
+          image.src = url
+          void image.decode().then(() => {
+            if (disposed || imagery.get(url) !== entry) return
+            entry.texture = new Texture({ source: new ImageSource({ resource: image }) })
+            render()
+          }, () => { /* Keep the overview on a failed detail tile. */ })
+        }
       }
       const ensureCopyPool = (count: number) => {
         while (terrainGroups.length < count) {
@@ -515,6 +545,19 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           }
           terrainGroups.push(group)
           terrainLayer.addChild(group)
+        }
+        while (imageryGroups.length < count) {
+          const group = new Container()
+          imageryGroups.push(group)
+          imageryLayer.addChild(group)
+        }
+        for (const item of imagery.values()) {
+          if (!item.texture) continue
+          while (item.sprites.length < imageryGroups.length) {
+            const sprite = tileSprite(item.address, item.texture)
+            imageryGroups[item.sprites.length].addChild(sprite)
+            item.sprites.push(sprite)
+          }
         }
         if (texture) {
           while (tiles.length < count) {
@@ -599,9 +642,11 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           })
         }
         syncTerrain(terrain.visuals)
+        syncImagery(terrain.imagery)
         const copyCount = maxCopy - minCopy + 1
         ensureCopyPool(copyCount)
         for (let i = copyCount; i < terrainGroups.length; i++) terrainGroups[i].visible = false
+        for (let i = copyCount; i < imageryGroups.length; i++) imageryGroups[i].visible = false
         for (let i = copyCount; i < tiles.length; i++) tiles[i].visible = false
         markers = []
         const labelCandidates: Array<{ x: number; y: number; text: string; bathymetry: boolean }> = []
@@ -613,11 +658,12 @@ export default function PlanetMap2d(props: PlanetMapProps) {
           const bottom = top + size / 2
           const visible = left <= width && left + size >= 0
           const surface = tiles[idx]
-          const overlay = terrainGroups[idx]
-          overlay.visible = visible
-          if (visible) {
-            overlay.position.set(left, top)
-            overlay.scale.set(size)
+          for (const group of [terrainGroups[idx], imageryGroups[idx]]) {
+            group.visible = visible
+            if (visible) {
+              group.position.set(left, top)
+              group.scale.set(size)
+            }
           }
           if (surface) {
             surface.visible = visible
@@ -834,6 +880,7 @@ export default function PlanetMap2d(props: PlanetMapProps) {
       destroy = () => {
         listeners.abort()
         observer.disconnect()
+        syncImagery([])
         destroyApp()
         for (const item of terrainTextures) item.destroy(true)
       }
