@@ -1,5 +1,9 @@
 import { useState } from 'react'
-import { getDefaultLayerPresentation } from './graphModelUtils.ts'
+import {
+  detectCoplanarBoardOverlaps,
+  getDefaultBoardPresentation,
+  getDefaultLayerPresentation,
+} from './graphCoordinates.ts'
 import type {
   GraphDefinition,
   GraphProjectDocument,
@@ -13,27 +17,39 @@ export type LayerNavigatorProps = {
   document: GraphProjectDocument
   graph: GraphDefinition
   activeLayerId: string | null
+  activeBoardId: string | null
   mode: '3d' | '2d'
   isolatedLayerId: string | null
+  isolatedBoardId: string | null
   selection: StudioSelection
   busy: boolean
   onSwitchProject: (projectId: string) => void
   onCreateProject: (
-    template: 'blank' | 'starter' | 'import-existing-tech' | 'sample-multilayer' | 'import-json',
+    template: 'blank' | 'starter' | 'import-existing-tech' | 'sample-multilayer' | 'sample-multiboard' | 'import-json',
     name?: string,
     importJson?: string,
   ) => void
   onDeleteProject: (projectId: string) => void
   onSelect: (sel: StudioSelection) => void
-  onSelectLayer: (layerId: string) => void
+  onActivateLayer: (layerId: string) => void
+  onActivateBoard: (boardId: string, layerId: string) => void
   onAddLayer: (name: string) => void
+  onAddBoard: (layerId: string, name: string) => void
   onDuplicateLayer: (layerId: string) => void
+  onDuplicateBoard: (boardId: string) => void
   onRequestDeleteLayer: (layerId: string) => void
+  onRequestDeleteBoard: (boardId: string) => void
   onReorderLayer: (layerId: string, direction: -1 | 1) => void
   onToggleLayerVisible: (layerId: string) => void
   onToggleLayerLocked: (layerId: string) => void
+  onToggleBoardVisible: (boardId: string) => void
+  onToggleBoardLocked: (boardId: string) => void
   onIsolateLayer2d: (layerId: string) => void
+  onIsolateBoard2d: (boardId: string) => void
   onExitIsolated2d: () => void
+  onFocusLayer: (layerId: string) => void
+  onFocusBoard: (boardId: string) => void
+  onResolveLayerOverlaps: (layerId: string) => void
   onSaveView: (name: string) => void
   onApplySavedView: (viewId: string) => void
   onDeleteSavedView: (viewId: string) => void
@@ -46,23 +62,35 @@ export default function LayerNavigator({
   document,
   graph,
   activeLayerId,
+  activeBoardId,
   mode,
   isolatedLayerId,
+  isolatedBoardId,
   selection,
   busy,
   onSwitchProject,
   onCreateProject,
   onDeleteProject,
   onSelect,
-  onSelectLayer,
+  onActivateLayer,
+  onActivateBoard,
   onAddLayer,
+  onAddBoard,
   onDuplicateLayer,
+  onDuplicateBoard,
   onRequestDeleteLayer,
+  onRequestDeleteBoard,
   onReorderLayer,
   onToggleLayerVisible,
   onToggleLayerLocked,
+  onToggleBoardVisible,
+  onToggleBoardLocked,
   onIsolateLayer2d,
+  onIsolateBoard2d,
   onExitIsolated2d,
+  onFocusLayer,
+  onFocusBoard,
+  onResolveLayerOverlaps,
   onSaveView,
   onApplySavedView,
   onDeleteSavedView,
@@ -70,6 +98,8 @@ export default function LayerNavigator({
 }: LayerNavigatorProps) {
   const [newProjectName, setNewProjectName] = useState('')
   const [newLayerName, setNewLayerName] = useState('')
+  const [newBoardNames, setNewBoardNames] = useState<Record<string, string>>({})
+  const [collapsedLayers, setCollapsedLayers] = useState<Record<string, boolean>>({})
   const [newViewName, setNewViewName] = useState('')
   const [showNewProject, setShowNewProject] = useState(false)
 
@@ -78,6 +108,15 @@ export default function LayerNavigator({
     const pb = document.presentation.layers[b.id] ?? getDefaultLayerPresentation(0)
     return pb.stackIndex - pa.stackIndex || a.name.localeCompare(b.name)
   })
+
+  const overlapPairs = detectCoplanarBoardOverlaps(graph, document.presentation)
+  const overlappingBoardIds = new Set<string>()
+  const overlappingLayerIds = new Set<string>()
+  for (const pair of overlapPairs) {
+    overlappingBoardIds.add(pair.boardAId)
+    overlappingBoardIds.add(pair.boardBId)
+    overlappingLayerIds.add(pair.layerId)
+  }
 
   return (
     <div className="gs-panel-stack">
@@ -98,7 +137,7 @@ export default function LayerNavigator({
         >
           {projects.map((p) => (
             <option key={p.projectId} value={p.projectId}>
-              {p.name} (r{p.contentRevision} · {p.nodeCount}n)
+              {p.name} (r{p.contentRevision} · {p.layerCount}L/{p.boardCount}B · {p.nodeCount}n)
             </option>
           ))}
         </select>
@@ -183,6 +222,18 @@ export default function LayerNavigator({
                 className="gs-btn small"
                 disabled={busy}
                 onClick={() => {
+                  onCreateProject('sample-multiboard', newProjectName.trim() || undefined)
+                  setNewProjectName('')
+                  setShowNewProject(false)
+                }}
+              >
+                Multi-Board Demo
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={busy}
+                onClick={() => {
                   onCreateProject('sample-multilayer', newProjectName.trim() || undefined)
                   setNewProjectName('')
                   setShowNewProject(false)
@@ -192,7 +243,7 @@ export default function LayerNavigator({
               </button>
             </div>
             <label className="gs-file-btn">
-              Import JSON File…
+              Import JSON File (V1 or V2)…
               <input
                 type="file"
                 accept=".json,application/json"
@@ -212,10 +263,12 @@ export default function LayerNavigator({
         )}
       </section>
 
-      {/* Layer Stack Navigator */}
+      {/* Nested Layer -> Board Cake Navigator */}
       <section className="gs-section">
         <div className="gs-section-head">
-          <h3>Layer Cake ({graph.layers.length})</h3>
+          <h3>
+            Layer Cake ({graph.layers.length}L · {graph.boards.length}B)
+          </h3>
           {mode === '2d' && (
             <button type="button" className="gs-btn small primary" onClick={onExitIsolated2d}>
               Exit 2D
@@ -225,7 +278,7 @@ export default function LayerNavigator({
         <div className="gs-inline-add">
           <input
             className="gs-input"
-            placeholder="New topic layer name…"
+            placeholder="New elevation layer name…"
             value={newLayerName}
             onChange={(e) => setNewLayerName(e.target.value)}
             onKeyDown={(e) => {
@@ -249,52 +302,62 @@ export default function LayerNavigator({
 
         <div className="gs-layer-list">
           {orderedLayers.length === 0 && (
-            <p className="gs-muted">No layers yet. Add a topic layer above to start building your stack.</p>
+            <p className="gs-muted">No layers yet. Add an elevation layer above to start building boards.</p>
           )}
           {orderedLayers.map((layer, idx) => {
             const lp = document.presentation.layers[layer.id] ?? getDefaultLayerPresentation(idx)
-            const nodeCount = graph.nodes.filter((n) => n.homeLayerId === layer.id).length
-            const refCount = document.presentation.references.filter(
-              (r) => r.graphId === graph.id && r.hostLayerId === layer.id,
-            ).length
+            const childBoards = graph.boards.filter((b) => b.layerId === layer.id)
+            const childBoardIds = new Set(childBoards.map((b) => b.id))
+            const layerNodeCount = graph.nodes.filter((n) => childBoardIds.has(n.homeBoardId)).length
             const isSelected = selection.kind === 'layer' && selection.layerId === layer.id
-            const isActive = activeLayerId === layer.id
-            const isIsolated = mode === '2d' && isolatedLayerId === layer.id
+            const isLayerActive = activeLayerId === layer.id
+            const isLayerIsolated = mode === '2d' && isolatedLayerId === layer.id && !isolatedBoardId
+            const isCollapsed = Boolean(collapsedLayers[layer.id])
+            const hasOverlap = overlappingLayerIds.has(layer.id)
 
             return (
               <div
                 key={layer.id}
-                className={`gs-layer-card${isSelected || isActive ? ' active' : ''}${isIsolated ? ' isolated' : ''}`}
+                className={`gs-layer-card${isSelected || isLayerActive ? ' active' : ''}${isLayerIsolated ? ' isolated' : ''}`}
               >
                 <div className="gs-layer-top">
                   <button
                     type="button"
+                    className="gs-collapse-btn"
+                    aria-label={isCollapsed ? `Expand ${layer.name}` : `Collapse ${layer.name}`}
+                    onClick={() => setCollapsedLayers((prev) => ({ ...prev, [layer.id]: !prev[layer.id] }))}
+                  >
+                    {isCollapsed ? '▸' : '▾'}
+                  </button>
+                  <button
+                    type="button"
                     className="gs-layer-title-btn"
                     onClick={() => {
-                      onSelectLayer(layer.id)
+                      onActivateLayer(layer.id)
                       onSelect({ kind: 'layer', graphId: graph.id, layerId: layer.id })
                     }}
                   >
                     <span className="gs-color-dot" style={{ backgroundColor: lp.color }} />
                     <span className="gs-layer-name">{layer.name}</span>
                     <span className="gs-layer-meta">
-                      Z={lp.stackZ} · {nodeCount}n{refCount > 0 ? ` +${refCount}r` : ''}
+                      Z={lp.stackZ} · {childBoards.length}B · {layerNodeCount}n
                     </span>
                   </button>
                 </div>
+
                 <div className="gs-layer-actions">
                   <button
                     type="button"
-                    className={`gs-mini-btn${isIsolated ? ' active' : ''}`}
-                    title="Edit isolated in 2D top-down view"
-                    onClick={() => (isIsolated ? onExitIsolated2d() : onIsolateLayer2d(layer.id))}
+                    className={`gs-mini-btn${isLayerIsolated ? ' active' : ''}`}
+                    title="Isolate all coplanar boards on this layer in 2D"
+                    onClick={() => (isLayerIsolated ? onExitIsolated2d() : onIsolateLayer2d(layer.id))}
                   >
-                    {isIsolated ? '3D' : '2D'}
+                    {isLayerIsolated ? '3D' : '2D Layer'}
                   </button>
                   <button
                     type="button"
                     className={`gs-mini-btn${!lp.visible ? ' muted' : ''}`}
-                    title={lp.visible ? 'Hide layer' : 'Show layer'}
+                    title={lp.visible ? 'Hide layer and child boards' : 'Show layer'}
                     onClick={() => onToggleLayerVisible(layer.id)}
                   >
                     {lp.visible ? 'Show' : 'Hid'}
@@ -302,33 +365,21 @@ export default function LayerNavigator({
                   <button
                     type="button"
                     className={`gs-mini-btn${lp.locked ? ' warn' : ''}`}
-                    title={lp.locked ? 'Unlock layer' : 'Lock layer'}
+                    title={lp.locked ? 'Unlock layer' : 'Lock layer and child boards'}
                     onClick={() => onToggleLayerLocked(layer.id)}
                   >
                     {lp.locked ? 'Lock' : 'Open'}
                   </button>
-                  <button
-                    type="button"
-                    className="gs-mini-btn"
-                    title="Move layer higher in stack"
-                    onClick={() => onReorderLayer(layer.id, 1)}
-                  >
+                  <button type="button" className="gs-mini-btn" title="Focus layer" onClick={() => onFocusLayer(layer.id)}>
+                    Fit
+                  </button>
+                  <button type="button" className="gs-mini-btn" title="Move layer higher" onClick={() => onReorderLayer(layer.id, 1)}>
                     ↑
                   </button>
-                  <button
-                    type="button"
-                    className="gs-mini-btn"
-                    title="Move layer lower in stack"
-                    onClick={() => onReorderLayer(layer.id, -1)}
-                  >
+                  <button type="button" className="gs-mini-btn" title="Move layer lower" onClick={() => onReorderLayer(layer.id, -1)}>
                     ↓
                   </button>
-                  <button
-                    type="button"
-                    className="gs-mini-btn"
-                    title="Duplicate layer"
-                    onClick={() => onDuplicateLayer(layer.id)}
-                  >
+                  <button type="button" className="gs-mini-btn" title="Duplicate layer" onClick={() => onDuplicateLayer(layer.id)}>
                     Dup
                   </button>
                   <button
@@ -340,6 +391,130 @@ export default function LayerNavigator({
                     ×
                   </button>
                 </div>
+
+                {hasOverlap && (
+                  <div className="gs-overlap-strip">
+                    <span>Sibling boards overlap</span>
+                    <button
+                      type="button"
+                      className="gs-mini-btn warn"
+                      disabled={lp.locked}
+                      onClick={() => onResolveLayerOverlaps(layer.id)}
+                    >
+                      Resolve Overlaps
+                    </button>
+                  </div>
+                )}
+
+                {!isCollapsed && (
+                  <div className="gs-board-tree">
+                    {childBoards.map((board, bIdx) => {
+                      const bp = document.presentation.boards[board.id] ?? getDefaultBoardPresentation(bIdx, lp.color)
+                      const nodeCount = graph.nodes.filter((n) => n.homeBoardId === board.id).length
+                      const refCount = document.presentation.references.filter(
+                        (r) => r.graphId === graph.id && r.hostBoardId === board.id,
+                      ).length
+                      const isBoardSelected = selection.kind === 'board' && selection.boardId === board.id
+                      const isBoardActive = activeBoardId === board.id
+                      const isBoardIsolated = mode === '2d' && isolatedBoardId === board.id
+                      const isBoardOverlap = overlappingBoardIds.has(board.id)
+                      const effectiveHidden = !lp.visible || !bp.visible
+                      const effectiveLocked = lp.locked || bp.locked
+
+                      return (
+                        <div
+                          key={board.id}
+                          className={`gs-board-row${isBoardSelected || isBoardActive ? ' active' : ''}${isBoardIsolated ? ' isolated' : ''}${isBoardOverlap ? ' overlap' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className="gs-board-title-btn"
+                            onClick={() => {
+                              onActivateBoard(board.id, layer.id)
+                              onSelect({ kind: 'board', graphId: graph.id, boardId: board.id })
+                            }}
+                          >
+                            <span className="gs-color-dot small" style={{ backgroundColor: bp.color }} />
+                            <span className="gs-board-name">{board.name}</span>
+                            <span className="gs-layer-meta">
+                              ({bp.originX},{bp.originY}) · {nodeCount}n{refCount > 0 ? ` +${refCount}r` : ''}
+                            </span>
+                          </button>
+                          <div className="gs-layer-actions">
+                            <button
+                              type="button"
+                              className={`gs-mini-btn${isBoardIsolated ? ' active' : ''}`}
+                              title="Isolate this board in 2D"
+                              onClick={() => (isBoardIsolated ? onExitIsolated2d() : onIsolateBoard2d(board.id))}
+                            >
+                              {isBoardIsolated ? '3D' : '2D'}
+                            </button>
+                            <button
+                              type="button"
+                              className={`gs-mini-btn${effectiveHidden ? ' muted' : ''}`}
+                              title={bp.visible ? 'Hide board' : 'Show board'}
+                              onClick={() => onToggleBoardVisible(board.id)}
+                            >
+                              {bp.visible ? (lp.visible ? 'Show' : 'L-Hid') : 'Hid'}
+                            </button>
+                            <button
+                              type="button"
+                              className={`gs-mini-btn${effectiveLocked ? ' warn' : ''}`}
+                              title={bp.locked ? 'Unlock board' : 'Lock board'}
+                              onClick={() => onToggleBoardLocked(board.id)}
+                            >
+                              {bp.locked ? 'Lock' : lp.locked ? 'L-Lock' : 'Open'}
+                            </button>
+                            <button type="button" className="gs-mini-btn" title="Focus board" onClick={() => onFocusBoard(board.id)}>
+                              Fit
+                            </button>
+                            <button type="button" className="gs-mini-btn" title="Duplicate board" onClick={() => onDuplicateBoard(board.id)}>
+                              Dup
+                            </button>
+                            <button
+                              type="button"
+                              className="gs-mini-btn danger"
+                              title="Safe-delete board"
+                              onClick={() => onRequestDeleteBoard(board.id)}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+
+                    <div className="gs-inline-add gs-board-add">
+                      <input
+                        className="gs-input gs-input-compact"
+                        placeholder={`Add board on ${layer.name}…`}
+                        aria-label={`New board name for ${layer.name}`}
+                        disabled={lp.locked}
+                        value={newBoardNames[layer.id] ?? ''}
+                        onChange={(e) => setNewBoardNames((prev) => ({ ...prev, [layer.id]: e.target.value }))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !lp.locked) {
+                            const label = (newBoardNames[layer.id] ?? '').trim() || `Board ${childBoards.length + 1}`
+                            onAddBoard(layer.id, label)
+                            setNewBoardNames((prev) => ({ ...prev, [layer.id]: '' }))
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="gs-mini-btn active"
+                        disabled={lp.locked}
+                        onClick={() => {
+                          const label = (newBoardNames[layer.id] ?? '').trim() || `Board ${childBoards.length + 1}`
+                          onAddBoard(layer.id, label)
+                          setNewBoardNames((prev) => ({ ...prev, [layer.id]: '' }))
+                        }}
+                      >
+                        + Board
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )
           })}
@@ -372,7 +547,7 @@ export default function LayerNavigator({
         {document.presentation.savedViews.map((v) => (
           <div key={v.id} className="gs-view-row">
             <button type="button" className="gs-link-btn" onClick={() => onApplySavedView(v.id)}>
-              {v.name} ({v.mode.toUpperCase()})
+              {v.name} ({v.mode === '3d' ? '3D' : v.isolatedBoardId ? '2D Board' : '2D Layer'})
             </button>
             <button type="button" className="gs-mini-btn danger" onClick={() => onDeleteSavedView(v.id)}>
               ×
@@ -381,12 +556,12 @@ export default function LayerNavigator({
         ))}
       </section>
 
-      {/* Scale Fixture Loader (Benchmarking) */}
+      {/* Multi-Board Scale Fixture Loader (Benchmarking) */}
       <section className="gs-section">
         <div className="gs-section-head">
-          <h3>Scale Benchmark Fixtures</h3>
+          <h3>Multi-Board Benchmarks</h3>
         </div>
-        <p className="gs-muted">Load an in-memory representative multilayer fixture to measure live rendering performance:</p>
+        <p className="gs-muted">Load an in-memory multi-board (3 layers × 3 boards) benchmark fixture:</p>
         <div className="gs-row-actions">
           <button type="button" className="gs-chip" onClick={() => onLoadScaleFixture(100)}>
             100 Nodes

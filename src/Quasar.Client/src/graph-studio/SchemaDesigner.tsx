@@ -19,7 +19,7 @@ export type SchemaDesignerProps = {
 }
 
 const VALUE_TYPES: GraphPropertyValueType[] = ['text', 'integer', 'decimal', 'boolean', 'enum', 'reference', 'range', 'list']
-const TARGET_KINDS: GraphEntityTargetKind[] = ['node', 'edge', 'layer', 'graph', 'project', 'reference']
+const TARGET_KINDS: GraphEntityTargetKind[] = ['node', 'edge', 'board', 'layer', 'graph', 'project', 'reference']
 const NODE_SHAPES = ['rounded-box', 'sphere', 'octahedron', 'cylinder']
 
 export default function SchemaDesigner({
@@ -312,9 +312,9 @@ export default function SchemaDesigner({
                     value={et.scope}
                     onChange={(e) => updateEt({ scope: e.target.value as GraphEdgeScope })}
                   >
-                    <option value="both">Local &amp; Cross-Layer</option>
-                    <option value="local-only">Local-Only</option>
-                    <option value="cross-layer-only">Cross-Layer-Only</option>
+                    <option value="both">Any (Same-Board, Sibling &amp; Cross-Layer)</option>
+                    <option value="same-board-only">Same Board Only (Intra-Board)</option>
+                    <option value="cross-board-only">Different Boards Only (Sibling or Cross-Layer)</option>
                   </select>
                 </div>
                 <div className="gs-row-actions">

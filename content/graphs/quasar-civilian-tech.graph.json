@@ -1,6 +1,17 @@
 {
   "graphs": [
     {
+      "boards": [
+        {
+          "description": "Single authoritative layer holding all 14 Economy V1 technologies; tiers are preserved as data and planar column layout.",
+          "id": "layer-civilian-industrialization",
+          "layerId": "elev-layer-civilian-industrialization",
+          "name": "Civilian Industrialization",
+          "tags": [
+            "economy-v1"
+          ]
+        }
+      ],
       "description": "Faithful representation of Quasar's 14-node, 4-tier civilian industrialization technology DAG.",
       "edges": [
         {
@@ -119,19 +130,17 @@
       "id": "civilian-industrialization",
       "layers": [
         {
-          "description": "Single authoritative layer holding all 14 Economy V1 technologies; tiers are preserved as data and planar column layout.",
-          "id": "layer-civilian-industrialization",
+          "description": "",
+          "id": "elev-layer-civilian-industrialization",
           "name": "Civilian Industrialization",
-          "tags": [
-            "economy-v1"
-          ]
+          "tags": []
         }
       ],
       "name": "Civilian Industrialization V1",
       "nodes": [
         {
           "description": "Foundational regolith excavation, thermal smelting, sintering, and CNC parts fabrication.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "basic-lunar-industry",
           "metadata": {
             "is-starter": true,
@@ -154,7 +163,7 @@
         },
         {
           "description": "Closed-loop hydroponics and oxygen recovery lowering external consumables dependence.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "bioregenerative-life-support",
           "metadata": {
             "research-points": 130,
@@ -175,7 +184,7 @@
         },
         {
           "description": "Standardized orbital docking manifolds and high-capacity freighter chassis for Earth-Luna-Mars trade.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "cislunar-freight-architectures",
           "metadata": {
             "research-points": 220,
@@ -196,7 +205,7 @@
         },
         {
           "description": "Modular pressurized crew quarters, water recycling, and civic crew support.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "closed-loop-habitats",
           "metadata": {
             "is-starter": true,
@@ -219,7 +228,7 @@
         },
         {
           "description": "Liquid-metal cooled micro-reactors and carbon-carbon radiators for shadowed craters and outer Sol.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "compact-fission-cores",
           "metadata": {
             "research-points": 240,
@@ -240,7 +249,7 @@
         },
         {
           "description": "Sub-100 K cryogenic seals and high-head impellers for Titan hydrocarbon seas and liquid propellants.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "cryo-fluid-handling",
           "metadata": {
             "research-points": 140,
@@ -262,7 +271,7 @@
         },
         {
           "description": "High-torque titanium rotary bores capable of penetrating thick bedrock and deep mineral veins.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "deep-drilling",
           "metadata": {
             "research-points": 120,
@@ -284,7 +293,7 @@
         },
         {
           "description": "Reinforced composite cargo shells scaling payload mass and transfer rates across all domains.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "heavy-cargo-frames",
           "metadata": {
             "research-points": 150,
@@ -306,7 +315,7 @@
         },
         {
           "description": "Rare-earth multi-junction solar blankets delivering high power-to-mass ratios in vacuum and orbit.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "high-efficiency-solar",
           "metadata": {
             "research-points": 200,
@@ -327,7 +336,7 @@
         },
         {
           "description": "Superconducting confinement coils expanding Fusion Torch jet power and exhaust velocity envelopes.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "high-isp-torch-nozzles",
           "metadata": {
             "research-points": 340,
@@ -348,7 +357,7 @@
         },
         {
           "description": "Autonomous excavation and fabrication controllers reducing human crew workload per tonne.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "industrial-automation",
           "metadata": {
             "research-points": 240,
@@ -369,7 +378,7 @@
         },
         {
           "description": "Integrated nuclear-heated drills and cryogenic separators built for Jovian and Saturnian moons.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "outer-sol-cryo-extraction",
           "metadata": {
             "research-points": 320,
@@ -390,7 +399,7 @@
         },
         {
           "description": "Heavy pressurized cargo rovers, graded roads, and local site power conduits.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "surface-logistics",
           "metadata": {
             "is-starter": true,
@@ -413,7 +422,7 @@
         },
         {
           "description": "Multi-stage radial compressors for capturing Martian CO₂ and low-pressure volatiles.",
-          "homeLayerId": "layer-civilian-industrialization",
+          "homeBoardId": "layer-civilian-industrialization",
           "id": "thin-atmosphere-harvesting",
           "metadata": {
             "research-points": 130,
@@ -444,7 +453,7 @@
     "contentRevision": 1,
     "dependencies": [],
     "description": "Canonical Graph Studio export of Quasar.Simulation.TechnologyCatalog (14 nodes, 4 tiers).",
-    "formatVersion": 1,
+    "formatVersion": 2,
     "name": "Quasar Civilian Technology Catalog",
     "namespace": "quasar.core.tech",
     "packVersion": "1.0.0",
@@ -452,16 +461,25 @@
     "tombstonedIds": []
   },
   "presentation": {
-    "layers": {
+    "boards": {
       "layer-civilian-industrialization": {
         "color": "#1e3a5f",
         "height": 20,
         "locked": false,
         "opacity": 0.32,
-        "stackIndex": 0,
-        "stackZ": 0,
+        "originX": 0,
+        "originY": 0,
         "visible": true,
         "width": 28
+      }
+    },
+    "layers": {
+      "elev-layer-civilian-industrialization": {
+        "color": "#1e3a5f",
+        "locked": false,
+        "stackIndex": 0,
+        "stackZ": 0,
+        "visible": true
       }
     },
     "nodes": {
@@ -532,6 +550,7 @@
         "cameraTargetY": 0,
         "cameraTargetZ": 0,
         "graphId": "civilian-industrialization",
+        "hiddenBoardIds": [],
         "hiddenEdgeTypeIds": [],
         "hiddenLayerIds": [],
         "id": "view-default-3d",

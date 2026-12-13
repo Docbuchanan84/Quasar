@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ContextualInspector from './ContextualInspector.tsx'
-import { ConcurrencyConflictError, graphStudioApi } from './graphApi.ts'
+import { ConcurrencyConflictError, UnsupportedFormatVersionError, graphStudioApi } from './graphApi.ts'
 import {
-  applyAssistedLayerLayout,
+  computeNonOverlappingBoardOrigin,
+  getDefaultBoardPresentation,
+  getDefaultLayerPresentation,
+  packLayerBoardsWithoutOverlap,
+} from './graphCoordinates.ts'
+import {
+  applyAssistedBoardLayout,
   canonicalizeUndirectedEdge,
   collectAllDocumentIds,
   generateScaleFixture,
-  getDefaultLayerPresentation,
+  isBoardEffectivelyLocked,
+  isLayerEffectivelyLocked,
   makeStableId,
   normalizeDocument,
   validateGraphDocument,
@@ -16,6 +23,8 @@ import LayerNavigator from './LayerNavigator.tsx'
 import SchemaDesigner from './SchemaDesigner.tsx'
 import { TableDataView, ValidationHistoryPublishPanel } from './TableAndPublishPanels.tsx'
 import type {
+  EdgeVisibilityFilter,
+  GraphBoard,
   GraphDeletionImpact,
   GraphEdge,
   GraphNode,
@@ -34,8 +43,13 @@ type MobileSheet = 'none' | 'layers' | 'schema' | 'table' | 'inspector' | 'check
 
 type PendingDeleteAction =
   | { kind: 'node'; graphId: string; nodeId: string; impact: GraphDeletionImpact }
+  | { kind: 'board'; graphId: string; boardId: string; impact: GraphDeletionImpact }
   | { kind: 'layer'; graphId: string; layerId: string; impact: GraphDeletionImpact }
   | { kind: 'schema'; elementKind: 'node-type' | 'edge-type' | 'property'; elementId: string; impact: GraphSchemaChangeImpact }
+
+type PendingDuplicateAction =
+  | { kind: 'layer'; layerId: string; boardCount: number; nodeCount: number }
+  | { kind: 'board'; boardId: string; nodeCount: number }
 
 export default function GraphStudioApp() {
   const viewportRef = useRef<GraphViewportHandle>(null)
@@ -68,13 +82,15 @@ export default function GraphStudioApp() {
   // Viewport & tool state
   const [mode, setMode] = useState<'3d' | '2d'>('3d')
   const [isolatedLayerId, setIsolatedLayerId] = useState<string | null>(null)
+  const [isolatedBoardId, setIsolatedBoardId] = useState<string | null>(null)
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null)
+  const [activeBoardId, setActiveBoardId] = useState<string | null>(null)
   const [toolMode, setToolMode] = useState<StudioToolMode>('select')
   const [connectSource, setConnectSource] = useState<{ nodeId: string; referenceId?: string | null } | null>(null)
   const [connectEdgeTypeId, setConnectEdgeTypeId] = useState<string>('')
   const [selection, setSelection] = useState<StudioSelection>({ kind: 'project' })
   const [searchQuery, setSearchQuery] = useState('')
-  const [edgeVisibility, setEdgeVisibility] = useState<'all' | 'local' | 'cross-layer' | 'selected'>('all')
+  const [edgeVisibility, setEdgeVisibility] = useState<EdgeVisibilityFilter>('all')
   const [spacingScale, setSpacingScale] = useState(1.0)
   const [showLabels, setShowLabels] = useState(true)
   const [hiddenEdgeTypeIds, setHiddenEdgeTypeIds] = useState<string[]>([])
@@ -84,7 +100,8 @@ export default function GraphStudioApp() {
   const [rightTab, setRightTab] = useState<RightTab>('inspector')
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>('none')
   const [pendingDelete, setPendingDelete] = useState<PendingDeleteAction | null>(null)
-  const [reassignLayerId, setReassignLayerId] = useState('')
+  const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicateAction | null>(null)
+  const [reassignTargetId, setReassignTargetId] = useState('')
 
   const activeGraph = doc?.graphs[0] ?? null
 
@@ -125,8 +142,11 @@ export default function GraphStudioApp() {
       setFuture([])
       const firstGraph = detail.document.graphs[0]
       const firstLayer = firstGraph?.layers[0]?.id ?? null
+      const firstBoard = firstGraph?.boards.find((b) => b.layerId === firstLayer)?.id ?? firstGraph?.boards[0]?.id ?? null
       setActiveLayerId(firstLayer)
+      setActiveBoardId(firstBoard)
       setIsolatedLayerId(null)
+      setIsolatedBoardId(null)
       setMode('3d')
       setSelection(firstGraph ? { kind: 'graph', graphId: firstGraph.id } : { kind: 'project' })
       setConnectSource(null)
@@ -195,9 +215,9 @@ export default function GraphStudioApp() {
         setProjects(await graphStudioApi.listProjects())
         return true
       } catch (err) {
-        if (err instanceof ConcurrencyConflictError) {
+        if (err instanceof ConcurrencyConflictError || err instanceof UnsupportedFormatVersionError) {
           setConflictBanner(err.message)
-          setStatusMessage('Save paused: newer revision exists on server.')
+          setStatusMessage('Save paused: reload latest Graph Studio revision.')
         } else {
           setStatusMessage(err instanceof Error ? err.message : 'Save failed.')
         }
@@ -209,7 +229,6 @@ export default function GraphStudioApp() {
     [activeProjectId, doc, isBenchmarkOverlay, revisionToken],
   )
 
-  // Debounced autosave (1.2s after last edit; re-fires cleanly if edits occurred while a save was in flight)
   useEffect(() => {
     if (!dirty || saving || !doc || isBenchmarkOverlay || conflictBanner) return
     const timer = window.setTimeout(() => {
@@ -281,28 +300,166 @@ export default function GraphStudioApp() {
     }
   }
 
+  const stripDeletedReferenceAnchors = (
+    anchors: GraphProjectDocument['presentation']['edgeAnchors'],
+    deletedRefIds: ReadonlySet<string>,
+  ): GraphProjectDocument['presentation']['edgeAnchors'] => {
+    if (deletedRefIds.size === 0) return anchors
+    const next: GraphProjectDocument['presentation']['edgeAnchors'] = {}
+    for (const [edgeId, anchor] of Object.entries(anchors)) {
+      const src = anchor.sourceReferenceId && deletedRefIds.has(anchor.sourceReferenceId) ? null : anchor.sourceReferenceId ?? null
+      const dst = anchor.targetReferenceId && deletedRefIds.has(anchor.targetReferenceId) ? null : anchor.targetReferenceId ?? null
+      if (src || dst || anchor.styleOverride) {
+        next[edgeId] = { ...anchor, sourceReferenceId: src, targetReferenceId: dst }
+      }
+    }
+    return next
+  }
+
   const handleAddLayer = (name: string) => {
     if (!doc || !activeGraph) return
-    const newId = makeStableId(name, collectAllDocumentIds(doc), doc.pack.tombstonedIds)
+    const ids = collectAllDocumentIds(doc)
+    const newLayerId = makeStableId(`layer-${name}`, ids, doc.pack.tombstonedIds)
+    ids.add(newLayerId)
+    const newBoardId = makeStableId(`board-${name}`, ids, doc.pack.tombstonedIds)
     const nextIdx = activeGraph.layers.length
     const lp = getDefaultLayerPresentation(nextIdx)
-    const maxZ = activeGraph.layers.reduce((m, l, i) => Math.max(m, (doc.presentation.layers[l.id] ?? getDefaultLayerPresentation(i)).stackZ), -6)
+    const maxZ = activeGraph.layers.reduce((m, l, i) => Math.max(m, (doc.presentation.layers[l.id] ?? getDefaultLayerPresentation(i)).stackZ), -8)
+    const bp = getDefaultBoardPresentation(activeGraph.boards.length, lp.color)
+
     commitDocEdit((d) => ({
       ...d,
       graphs: d.graphs.map((g) =>
-        g.id === activeGraph.id ? { ...g, layers: [...g.layers, { id: newId, name, description: '', tags: [] }] } : g,
+        g.id === activeGraph.id
+          ? {
+              ...g,
+              layers: [...g.layers, { id: newLayerId, name, description: '', tags: [] }],
+              boards: [...g.boards, { id: newBoardId, layerId: newLayerId, name, description: '', tags: [] }],
+            }
+          : g,
       ),
       presentation: {
         ...d.presentation,
-        layers: { ...d.presentation.layers, [newId]: { ...lp, stackIndex: nextIdx, stackZ: maxZ + 6 } },
+        layers: { ...d.presentation.layers, [newLayerId]: { ...lp, stackIndex: nextIdx, stackZ: maxZ + 8 } },
+        boards: { ...d.presentation.boards, [newBoardId]: { ...bp, originX: 0, originY: 0 } },
       },
     }))
-    setActiveLayerId(newId)
-    setSelection({ kind: 'layer', graphId: activeGraph.id, layerId: newId })
-    setStatusMessage(`Added layer "${name}".`)
+    setActiveLayerId(newLayerId)
+    setActiveBoardId(newBoardId)
+    setSelection({ kind: 'board', graphId: activeGraph.id, boardId: newBoardId })
+    setStatusMessage(`Added layer "${name}" with initial board.`)
   }
 
-  const handleDuplicateLayer = (layerId: string) => {
+  const handleAddBoard = (layerId: string, name: string) => {
+    if (!doc || !activeGraph) return
+    if (doc.presentation.layers[layerId]?.locked) {
+      setStatusMessage('Parent layer is locked. Unlock it to add sibling boards.')
+      return
+    }
+    const ids = collectAllDocumentIds(doc)
+    const newBoardId = makeStableId(`board-${name}`, ids, doc.pack.tombstonedIds)
+    const lp = doc.presentation.layers[layerId] ?? getDefaultLayerPresentation(0)
+    const baseBp = getDefaultBoardPresentation(activeGraph.boards.length)
+    const anchor = activeBoardId && activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === layerId) ? activeBoardId : null
+    const origin = computeNonOverlappingBoardOrigin(layerId, activeGraph, doc.presentation, baseBp.width, baseBp.height, {
+      anchorBoardId: anchor,
+      direction: 'right',
+    })
+
+    commitDocEdit((d) => ({
+      ...d,
+      graphs: d.graphs.map((g) =>
+        g.id === activeGraph.id
+          ? { ...g, boards: [...g.boards, { id: newBoardId, layerId, name, description: '', tags: [] }] }
+          : g,
+      ),
+      presentation: {
+        ...d.presentation,
+        boards: {
+          ...d.presentation.boards,
+          [newBoardId]: { ...baseBp, originX: origin.originX, originY: origin.originY },
+        },
+      },
+    }))
+    setActiveLayerId(layerId)
+    setActiveBoardId(newBoardId)
+    setSelection({ kind: 'board', graphId: activeGraph.id, boardId: newBoardId })
+    setStatusMessage(`Added board "${name}" at (${origin.originX}, ${origin.originY}) on Z=${lp.stackZ}.`)
+  }
+
+  const executeDuplicateBoard = (boardId: string, copyNodes: boolean) => {
+    if (!doc || !activeGraph) return
+    const orig = activeGraph.boards.find((b) => b.id === boardId)
+    if (!orig) return
+    if (doc.presentation.layers[orig.layerId]?.locked) {
+      setStatusMessage('Parent layer is locked.')
+      return
+    }
+    const ids = collectAllDocumentIds(doc)
+    const newBoardId = makeStableId(`${orig.name}-copy`, ids, doc.pack.tombstonedIds)
+    ids.add(newBoardId)
+    const origPres = doc.presentation.boards[boardId] ?? getDefaultBoardPresentation(activeGraph.boards.length)
+    const origin = computeNonOverlappingBoardOrigin(orig.layerId, activeGraph, doc.presentation, origPres.width, origPres.height, {
+      anchorBoardId: boardId,
+      direction: 'right',
+    })
+
+    const copiedNodes: GraphNode[] = []
+    const copiedEdges: GraphEdge[] = []
+    const newPresNodes = { ...doc.presentation.nodes }
+    if (copyNodes) {
+      const nodeMap = new Map<string, string>()
+      for (const n of activeGraph.nodes.filter((x) => x.homeBoardId === boardId)) {
+        const nid = makeStableId(n.name, ids, doc.pack.tombstonedIds)
+        ids.add(nid)
+        nodeMap.set(n.id, nid)
+        copiedNodes.push({ ...n, id: nid, homeBoardId: newBoardId })
+        const np = doc.presentation.nodes[n.id] ?? { x: 0, y: 0 }
+        newPresNodes[nid] = { ...np }
+      }
+      for (const e of activeGraph.edges) {
+        const ns = nodeMap.get(e.sourceNodeId)
+        const nt = nodeMap.get(e.targetNodeId)
+        if (ns && nt) {
+          const eid = makeStableId('edge', ids, doc.pack.tombstonedIds)
+          ids.add(eid)
+          copiedEdges.push({ ...e, id: eid, sourceNodeId: ns, targetNodeId: nt })
+        }
+      }
+    }
+
+    commitDocEdit((d) => ({
+      ...d,
+      graphs: d.graphs.map((g) =>
+        g.id === activeGraph.id
+          ? {
+              ...g,
+              boards: [...g.boards, { ...orig, id: newBoardId, name: `${orig.name} Copy` }],
+              nodes: [...g.nodes, ...copiedNodes],
+              edges: [...g.edges, ...copiedEdges],
+            }
+          : g,
+      ),
+      presentation: {
+        ...d.presentation,
+        boards: {
+          ...d.presentation.boards,
+          [newBoardId]: { ...origPres, originX: origin.originX, originY: origin.originY, locked: false },
+        },
+        nodes: newPresNodes,
+      },
+    }))
+    setActiveLayerId(orig.layerId)
+    setActiveBoardId(newBoardId)
+    setSelection({ kind: 'board', graphId: activeGraph.id, boardId: newBoardId })
+    setStatusMessage(
+      copyNodes
+        ? `Duplicated board "${orig.name}" with ${copiedNodes.length} copied semantic node(s).`
+        : `Duplicated empty board frame "${orig.name} Copy".`,
+    )
+  }
+
+  const executeDuplicateLayer = (layerId: string, modeChoice: 'empty' | 'frames-only' | 'copy-semantic') => {
     if (!doc || !activeGraph) return
     const orig = activeGraph.layers.find((l) => l.id === layerId)
     if (!orig) return
@@ -310,27 +467,46 @@ export default function GraphStudioApp() {
     const newLayerId = makeStableId(`${orig.name}-copy`, ids, doc.pack.tombstonedIds)
     ids.add(newLayerId)
     const origPres = doc.presentation.layers[layerId] ?? getDefaultLayerPresentation(activeGraph.layers.length)
-    const nodeMap = new Map<string, string>()
+    const maxZ = activeGraph.layers.reduce((m, l, i) => Math.max(m, (doc.presentation.layers[l.id] ?? getDefaultLayerPresentation(i)).stackZ), 0)
+
+    const copiedBoards: GraphBoard[] = []
     const copiedNodes: GraphNode[] = []
-    const newPresNodes = { ...doc.presentation.nodes }
-    for (const n of activeGraph.nodes.filter((x) => x.homeLayerId === layerId)) {
-      const nid = makeStableId(n.name, ids, doc.pack.tombstonedIds)
-      ids.add(nid)
-      nodeMap.set(n.id, nid)
-      copiedNodes.push({ ...n, id: nid, homeLayerId: newLayerId })
-      const np = doc.presentation.nodes[n.id] ?? { x: 0, y: 0 }
-      newPresNodes[nid] = { ...np }
-    }
     const copiedEdges: GraphEdge[] = []
-    for (const e of activeGraph.edges) {
-      const ns = nodeMap.get(e.sourceNodeId)
-      const nt = nodeMap.get(e.targetNodeId)
-      if (ns && nt) {
-        const eid = makeStableId('edge', ids, doc.pack.tombstonedIds)
-        ids.add(eid)
-        copiedEdges.push({ ...e, id: eid, sourceNodeId: ns, targetNodeId: nt })
+    const nextBoardPres = { ...doc.presentation.boards }
+    const nextNodePres = { ...doc.presentation.nodes }
+
+    if (modeChoice !== 'empty') {
+      const boardIdMap = new Map<string, string>()
+      const nodeIdMap = new Map<string, string>()
+      const srcBoards = activeGraph.boards.filter((b) => b.layerId === layerId)
+      for (const b of srcBoards) {
+        const nbId = makeStableId(`${b.name}-copy`, ids, doc.pack.tombstonedIds)
+        ids.add(nbId)
+        boardIdMap.set(b.id, nbId)
+        copiedBoards.push({ ...b, id: nbId, layerId: newLayerId })
+        const bp = doc.presentation.boards[b.id] ?? getDefaultBoardPresentation(0)
+        nextBoardPres[nbId] = { ...bp, locked: false }
+      }
+      if (modeChoice === 'copy-semantic') {
+        for (const n of activeGraph.nodes.filter((x) => boardIdMap.has(x.homeBoardId))) {
+          const nid = makeStableId(n.name, ids, doc.pack.tombstonedIds)
+          ids.add(nid)
+          nodeIdMap.set(n.id, nid)
+          copiedNodes.push({ ...n, id: nid, homeBoardId: boardIdMap.get(n.homeBoardId)! })
+          nextNodePres[nid] = { ...(doc.presentation.nodes[n.id] ?? { x: 0, y: 0 }) }
+        }
+        for (const e of activeGraph.edges) {
+          const ns = nodeIdMap.get(e.sourceNodeId)
+          const nt = nodeIdMap.get(e.targetNodeId)
+          if (ns && nt) {
+            const eid = makeStableId('edge', ids, doc.pack.tombstonedIds)
+            ids.add(eid)
+            copiedEdges.push({ ...e, id: eid, sourceNodeId: ns, targetNodeId: nt })
+          }
+        }
       }
     }
+
     commitDocEdit((d) => ({
       ...d,
       graphs: d.graphs.map((g) =>
@@ -338,6 +514,7 @@ export default function GraphStudioApp() {
           ? {
               ...g,
               layers: [...g.layers, { ...orig, id: newLayerId, name: `${orig.name} Copy` }],
+              boards: [...g.boards, ...copiedBoards],
               nodes: [...g.nodes, ...copiedNodes],
               edges: [...g.edges, ...copiedEdges],
             }
@@ -347,13 +524,38 @@ export default function GraphStudioApp() {
         ...d.presentation,
         layers: {
           ...d.presentation.layers,
-          [newLayerId]: { ...origPres, stackIndex: activeGraph.layers.length, stackZ: origPres.stackZ + 6 },
+          [newLayerId]: { ...origPres, stackIndex: activeGraph.layers.length, stackZ: maxZ + 8, locked: false },
         },
-        nodes: newPresNodes,
+        boards: nextBoardPres,
+        nodes: nextNodePres,
       },
     }))
     setActiveLayerId(newLayerId)
+    if (copiedBoards.length > 0) setActiveBoardId(copiedBoards[0].id)
     setSelection({ kind: 'layer', graphId: activeGraph.id, layerId: newLayerId })
+    setStatusMessage(`Duplicated layer "${orig.name}" (${modeChoice}).`)
+  }
+
+  const handleRequestDuplicateLayer = (layerId: string) => {
+    if (!doc || !activeGraph) return
+    const boards = activeGraph.boards.filter((b) => b.layerId === layerId)
+    const boardIds = new Set(boards.map((b) => b.id))
+    const nodeCount = activeGraph.nodes.filter((n) => boardIds.has(n.homeBoardId)).length
+    if (boards.length === 0) {
+      executeDuplicateLayer(layerId, 'empty')
+    } else {
+      setPendingDuplicate({ kind: 'layer', layerId, boardCount: boards.length, nodeCount })
+    }
+  }
+
+  const handleRequestDuplicateBoard = (boardId: string) => {
+    if (!doc || !activeGraph) return
+    const nodeCount = activeGraph.nodes.filter((n) => n.homeBoardId === boardId).length
+    if (nodeCount === 0) {
+      executeDuplicateBoard(boardId, false)
+    } else {
+      setPendingDuplicate({ kind: 'board', boardId, nodeCount })
+    }
   }
 
   const handleReorderLayer = (layerId: string, delta: -1 | 1) => {
@@ -370,6 +572,10 @@ export default function GraphStudioApp() {
     const b = sorted[swapIdx]
     const pa = doc.presentation.layers[a.id] ?? getDefaultLayerPresentation(idx)
     const pb = doc.presentation.layers[b.id] ?? getDefaultLayerPresentation(swapIdx)
+    if (pa.locked || pb.locked) {
+      setStatusMessage('Cannot reorder locked layers.')
+      return
+    }
     commitDocEdit((d) => ({
       ...d,
       presentation: {
@@ -383,11 +589,82 @@ export default function GraphStudioApp() {
     }))
   }
 
-  const handlePlaceNodeAt = (layerId: string, x: number, y: number) => {
+  const handleReparentBoard = (boardId: string, targetLayerId: string) => {
     if (!doc || !activeGraph) return
-    const lp = doc.presentation.layers[layerId]
-    if (lp?.locked) {
-      setStatusMessage('Layer is locked. Unlock it to add or move nodes.')
+    const board = activeGraph.boards.find((b) => b.id === boardId)
+    if (!board || board.layerId === targetLayerId) return
+    if (isBoardEffectivelyLocked(doc, activeGraph, boardId) || doc.presentation.layers[targetLayerId]?.locked) {
+      setStatusMessage('Cannot reparent: board or source/target layer is locked.')
+      return
+    }
+    commitDocEdit((d) => ({
+      ...d,
+      graphs: d.graphs.map((g) =>
+        g.id === activeGraph.id
+          ? { ...g, boards: g.boards.map((b) => (b.id === boardId ? { ...b, layerId: targetLayerId } : b)) }
+          : g,
+      ),
+    }))
+    setActiveLayerId(targetLayerId)
+    setStatusMessage(`Moved board "${board.name}" to layer "${activeGraph.layers.find((l) => l.id === targetLayerId)?.name ?? targetLayerId}".`)
+  }
+
+  const handleMoveNodeToBoard = (nodeId: string, targetBoardId: string) => {
+    if (!doc || !activeGraph) return
+    const node = activeGraph.nodes.find((n) => n.id === nodeId)
+    if (!node || node.homeBoardId === targetBoardId) return
+    if (isBoardEffectivelyLocked(doc, activeGraph, node.homeBoardId) || isBoardEffectivelyLocked(doc, activeGraph, targetBoardId)) {
+      setStatusMessage('Cannot move node: source or destination board/layer is locked.')
+      return
+    }
+    commitDocEdit((d) => {
+      const invalidatedRefs = new Set(
+        d.presentation.references
+          .filter((r) => r.graphId === activeGraph.id && r.canonicalNodeId === nodeId && r.hostBoardId === targetBoardId)
+          .map((r) => r.id),
+      )
+      return {
+        ...d,
+        graphs: d.graphs.map((g) =>
+          g.id === activeGraph.id
+            ? { ...g, nodes: g.nodes.map((n) => (n.id === nodeId ? { ...n, homeBoardId: targetBoardId } : n)) }
+            : g,
+        ),
+        presentation: {
+          ...d.presentation,
+          references: d.presentation.references.filter((r) => !invalidatedRefs.has(r.id)),
+          edgeAnchors: stripDeletedReferenceAnchors(d.presentation.edgeAnchors, invalidatedRefs),
+        },
+      }
+    })
+    const targetBoard = activeGraph.boards.find((b) => b.id === targetBoardId)
+    if (targetBoard) {
+      setActiveBoardId(targetBoard.id)
+      setActiveLayerId(targetBoard.layerId)
+    }
+    setStatusMessage(`Moved node "${node.name}" to board "${targetBoard?.name ?? targetBoardId}".`)
+  }
+
+  const handleResolveLayerOverlaps = (layerId: string) => {
+    if (!doc || !activeGraph) return
+    if (isLayerEffectivelyLocked(doc, activeGraph, layerId)) {
+      setStatusMessage('Layer or a child board is locked; unlock before resolving overlaps.')
+      return
+    }
+    commitDocEdit((d) => ({
+      ...d,
+      presentation: {
+        ...d.presentation,
+        boards: packLayerBoardsWithoutOverlap(layerId, activeGraph, d.presentation),
+      },
+    }))
+    setStatusMessage('Packed sibling boards cleanly without altering local node coordinates.')
+  }
+
+  const handlePlaceNodeAt = (boardId: string, x: number, y: number) => {
+    if (!doc || !activeGraph) return
+    if (isBoardEffectivelyLocked(doc, activeGraph, boardId)) {
+      setStatusMessage('Board or parent layer is locked. Unlock it to add or move nodes.')
       return
     }
     const { doc: withType, nodeTypeId } = ensureNodeType(doc)
@@ -395,7 +672,7 @@ export default function GraphStudioApp() {
     const count = activeGraph.nodes.length + 1
     const newNode: GraphNode = {
       id: newId,
-      homeLayerId: layerId,
+      homeBoardId: boardId,
       nodeTypeId,
       name: `Node ${count}`,
       summary: '',
@@ -414,20 +691,39 @@ export default function GraphStudioApp() {
     }))
     setSelection({ kind: 'node', graphId: activeGraph.id, nodeId: newId })
     setToolMode('select')
-    setStatusMessage(`Created node "${newNode.name}" on plane.`)
+    const boardName = activeGraph.boards.find((b) => b.id === boardId)?.name ?? boardId
+    setStatusMessage(`Created node "${newNode.name}" on "${boardName}" (${x}, ${y}).`)
   }
 
   const handleQuickAddNode = () => {
     if (!doc || !activeGraph) return
-    const targetLayer = isolatedLayerId ?? activeLayerId ?? activeGraph.layers[0]?.id
-    if (!targetLayer) {
-      setStatusMessage('Add a layer first before adding nodes.')
+    let targetBoard: string | undefined
+    if (mode === '2d' && isolatedBoardId && activeGraph.boards.some((b) => b.id === isolatedBoardId)) {
+      targetBoard = isolatedBoardId
+    } else if (mode === '2d' && isolatedLayerId) {
+      const activeInIsolatedLayer =
+        activeBoardId && activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === isolatedLayerId)
+          ? activeBoardId
+          : undefined
+      targetBoard = activeInIsolatedLayer ?? activeGraph.boards.find((b) => b.layerId === isolatedLayerId)?.id
+    } else {
+      targetBoard =
+        (activeBoardId && activeGraph.boards.some((b) => b.id === activeBoardId) ? activeBoardId : undefined) ??
+        activeGraph.boards[0]?.id
+    }
+
+    if (!targetBoard) {
+      setStatusMessage(
+        mode === '2d' && isolatedLayerId
+          ? 'Add a board to the isolated layer first before adding nodes.'
+          : 'Add a layer and board first before adding nodes.',
+      )
       return
     }
-    const countOnLayer = activeGraph.nodes.filter((n) => n.homeLayerId === targetLayer).length
-    const x = ((countOnLayer % 5) - 2) * 3.2
-    const y = (1 - Math.floor(countOnLayer / 5)) * 2.8
-    handlePlaceNodeAt(targetLayer, x, y)
+    const countOnBoard = activeGraph.nodes.filter((n) => n.homeBoardId === targetBoard).length
+    const x = ((countOnBoard % 5) - 2) * 3.2
+    const y = (1 - Math.floor(countOnBoard / 5)) * 2.8
+    handlePlaceNodeAt(targetBoard, x, y)
   }
 
   const handleCreateEdgeExplicit = (
@@ -472,7 +768,7 @@ export default function GraphStudioApp() {
     if (!doc) return
     if (!connectSource) {
       setConnectSource({ nodeId, referenceId: referenceId ?? null })
-      setStatusMessage(`Connect source selected (${nodeId}). Tap target node or shortcut reference.`)
+      setStatusMessage(`Connect source selected (${nodeId}). Switch boards/layers freely and tap target node or reference.`)
       return
     }
     const etId = connectEdgeTypeId || doc.schema.edgeTypes[0]?.id
@@ -484,11 +780,15 @@ export default function GraphStudioApp() {
     handleCreateEdgeExplicit(connectSource.nodeId, nodeId, etId, connectSource.referenceId, referenceId ?? null)
   }
 
-  const handlePlaceReference = (canonicalNodeId: string, hostLayerId: string) => {
+  const handlePlaceReference = (canonicalNodeId: string, hostBoardId: string) => {
     if (!doc || !activeGraph) return
     const canonical = activeGraph.nodes.find((n) => n.id === canonicalNodeId)
-    if (!canonical || canonical.homeLayerId === hostLayerId) {
-      setStatusMessage('Shortcut references must be placed on a layer other than the node’s home layer.')
+    if (!canonical || canonical.homeBoardId === hostBoardId) {
+      setStatusMessage('Shortcut references must be placed on a board other than the node’s home board.')
+      return
+    }
+    if (isBoardEffectivelyLocked(doc, activeGraph, hostBoardId)) {
+      setStatusMessage('Target host board or its layer is locked.')
       return
     }
     const refId = makeStableId(`ref-${canonicalNodeId}`, collectAllDocumentIds(doc), doc.pack.tombstonedIds)
@@ -499,7 +799,7 @@ export default function GraphStudioApp() {
         ...d.presentation,
         references: [
           ...d.presentation.references,
-          { id: refId, graphId: activeGraph.id, canonicalNodeId, hostLayerId, x: homePos.x, y: homePos.y },
+          { id: refId, graphId: activeGraph.id, canonicalNodeId, hostBoardId, x: homePos.x, y: homePos.y },
         ],
       },
     }))
@@ -509,6 +809,11 @@ export default function GraphStudioApp() {
 
   const requestDeleteNode = async (nodeId: string) => {
     if (!doc || !activeGraph) return
+    const node = activeGraph.nodes.find((n) => n.id === nodeId)
+    if (node && isBoardEffectivelyLocked(doc, activeGraph, node.homeBoardId)) {
+      setStatusMessage('Board or layer is locked.')
+      return
+    }
     if (dirty && !isBenchmarkOverlay) await saveNow(doc)
     try {
       const impact = (await graphStudioApi.analyzeImpact(activeProjectId, 'node', nodeId, activeGraph.id)) as GraphDeletionImpact
@@ -523,11 +828,46 @@ export default function GraphStudioApp() {
         impact: {
           targetKind: 'node',
           targetId: nodeId,
+          affectedBoardIds: [],
           affectedNodeIds: [],
           affectedEdgeIds: affectedEdges,
           affectedReferenceIds: affectedRefs,
           affectedMetadataOwners: [],
+          affectedSavedViewIds: [],
           hasImpact: affectedEdges.length > 0 || affectedRefs.length > 0,
+        },
+      })
+    }
+  }
+
+  const requestDeleteBoard = async (boardId: string) => {
+    if (!doc || !activeGraph) return
+    if (isBoardEffectivelyLocked(doc, activeGraph, boardId)) {
+      setStatusMessage('Board or parent layer is locked.')
+      return
+    }
+    if (dirty && !isBenchmarkOverlay) await saveNow(doc)
+    const altBoard = activeGraph.boards.find((b) => b.id !== boardId && !isBoardEffectivelyLocked(doc, activeGraph, b.id))?.id ?? ''
+    setReassignTargetId(altBoard)
+    try {
+      const impact = (await graphStudioApi.analyzeImpact(activeProjectId, 'board', boardId, activeGraph.id)) as GraphDeletionImpact
+      setPendingDelete({ kind: 'board', graphId: activeGraph.id, boardId, impact })
+    } catch {
+      const nodesOnBoard = activeGraph.nodes.filter((n) => n.homeBoardId === boardId).map((n) => n.id)
+      setPendingDelete({
+        kind: 'board',
+        graphId: activeGraph.id,
+        boardId,
+        impact: {
+          targetKind: 'board',
+          targetId: boardId,
+          affectedBoardIds: [],
+          affectedNodeIds: nodesOnBoard,
+          affectedEdgeIds: [],
+          affectedReferenceIds: [],
+          affectedMetadataOwners: [],
+          affectedSavedViewIds: [],
+          hasImpact: nodesOnBoard.length > 0,
         },
       })
     }
@@ -535,14 +875,20 @@ export default function GraphStudioApp() {
 
   const requestDeleteLayer = async (layerId: string) => {
     if (!doc || !activeGraph) return
+    if (isLayerEffectivelyLocked(doc, activeGraph, layerId)) {
+      setStatusMessage('Layer or one of its boards is locked. Unlock before deleting.')
+      return
+    }
     if (dirty && !isBenchmarkOverlay) await saveNow(doc)
-    const altLayer = activeGraph.layers.find((l) => l.id !== layerId)?.id ?? ''
-    setReassignLayerId(altLayer)
+    const altLayer = activeGraph.layers.find((l) => l.id !== layerId && !doc.presentation.layers[l.id]?.locked)?.id ?? ''
+    setReassignTargetId(altLayer)
     try {
       const impact = (await graphStudioApi.analyzeImpact(activeProjectId, 'layer', layerId, activeGraph.id)) as GraphDeletionImpact
       setPendingDelete({ kind: 'layer', graphId: activeGraph.id, layerId, impact })
     } catch {
-      const nodesOnLayer = activeGraph.nodes.filter((n) => n.homeLayerId === layerId).map((n) => n.id)
+      const boardsOnLayer = activeGraph.boards.filter((b) => b.layerId === layerId).map((b) => b.id)
+      const boardSet = new Set(boardsOnLayer)
+      const nodesOnLayer = activeGraph.nodes.filter((n) => boardSet.has(n.homeBoardId)).map((n) => n.id)
       setPendingDelete({
         kind: 'layer',
         graphId: activeGraph.id,
@@ -550,11 +896,13 @@ export default function GraphStudioApp() {
         impact: {
           targetKind: 'layer',
           targetId: layerId,
+          affectedBoardIds: boardsOnLayer,
           affectedNodeIds: nodesOnLayer,
           affectedEdgeIds: [],
           affectedReferenceIds: [],
           affectedMetadataOwners: [],
-          hasImpact: nodesOnLayer.length > 0,
+          affectedSavedViewIds: [],
+          hasImpact: boardsOnLayer.length > 0 || nodesOnLayer.length > 0,
         },
       })
     }
@@ -574,22 +922,6 @@ export default function GraphStudioApp() {
         impact: { schemaElementKind: elementKind, schemaElementId: elementId, affectedEntityIds: [], summary: 'Confirm removal.', hasImpact: false },
       })
     }
-  }
-
-  const stripDeletedReferenceAnchors = (
-    anchors: GraphProjectDocument['presentation']['edgeAnchors'],
-    deletedRefIds: ReadonlySet<string>,
-  ): GraphProjectDocument['presentation']['edgeAnchors'] => {
-    if (deletedRefIds.size === 0) return anchors
-    const next: GraphProjectDocument['presentation']['edgeAnchors'] = {}
-    for (const [edgeId, anchor] of Object.entries(anchors)) {
-      const src = anchor.sourceReferenceId && deletedRefIds.has(anchor.sourceReferenceId) ? null : anchor.sourceReferenceId ?? null
-      const dst = anchor.targetReferenceId && deletedRefIds.has(anchor.targetReferenceId) ? null : anchor.targetReferenceId ?? null
-      if (src || dst || anchor.styleOverride) {
-        next[edgeId] = { ...anchor, sourceReferenceId: src, targetReferenceId: dst }
-      }
-    }
-    return next
   }
 
   const executePendingDelete = (modeChoice: 'cascade' | 'reassign') => {
@@ -624,44 +956,58 @@ export default function GraphStudioApp() {
         }
       })
       setSelection({ kind: 'graph', graphId: activeGraph.id })
-    } else if (pendingDelete.kind === 'layer') {
-      const lid = pendingDelete.layerId
+    } else if (pendingDelete.kind === 'board') {
+      const bid = pendingDelete.boardId
       commitDocEdit((d) => {
-        const nextLayerPres = { ...d.presentation.layers }
-        delete nextLayerPres[lid]
-        if (modeChoice === 'reassign' && reassignLayerId) {
+        const nextBoardPres = { ...d.presentation.boards }
+        delete nextBoardPres[bid]
+        const cleanViews = (retargetBoardId: string | null) =>
+          d.presentation.savedViews.map((v) => {
+            const isoCleared = v.isolatedBoardId === bid
+            return {
+              ...v,
+              mode: isoCleared && !retargetBoardId ? ('3d' as const) : v.mode,
+              isolatedBoardId: isoCleared ? retargetBoardId : v.isolatedBoardId,
+              hiddenBoardIds: v.hiddenBoardIds.filter((id) => id !== bid),
+            }
+          })
+
+        if (modeChoice === 'reassign' && reassignTargetId) {
+          const movedNodeIds = new Set(activeGraph.nodes.filter((n) => n.homeBoardId === bid).map((n) => n.id))
           const removedRefs = new Set(
             d.presentation.references
               .filter(
                 (r) =>
-                  r.hostLayerId === lid ||
-                  (r.hostLayerId === reassignLayerId && pendingDelete.impact.affectedNodeIds.includes(r.canonicalNodeId)),
+                  r.hostBoardId === bid ||
+                  (r.hostBoardId === reassignTargetId && movedNodeIds.has(r.canonicalNodeId)),
               )
               .map((r) => r.id),
           )
           return {
             ...d,
-            pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), lid])] },
+            pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), bid])] },
             graphs: d.graphs.map((g) =>
               g.id === pendingDelete.graphId
                 ? {
                     ...g,
-                    layers: g.layers.filter((l) => l.id !== lid),
-                    nodes: g.nodes.map((n) => (n.homeLayerId === lid ? { ...n, homeLayerId: reassignLayerId } : n)),
+                    boards: g.boards.filter((b) => b.id !== bid),
+                    nodes: g.nodes.map((n) => (n.homeBoardId === bid ? { ...n, homeBoardId: reassignTargetId } : n)),
                   }
                 : g,
             ),
             presentation: {
               ...d.presentation,
-              layers: nextLayerPres,
+              boards: nextBoardPres,
               references: d.presentation.references.filter((r) => !removedRefs.has(r.id)),
               edgeAnchors: stripDeletedReferenceAnchors(d.presentation.edgeAnchors, removedRefs),
+              savedViews: cleanViews(reassignTargetId),
             },
           }
         }
-        const doomedNodes = new Set(activeGraph.nodes.filter((n) => n.homeLayerId === lid).map((n) => n.id))
+
+        const doomedNodes = new Set(activeGraph.nodes.filter((n) => n.homeBoardId === bid).map((n) => n.id))
         const removedRefs = new Set(
-          d.presentation.references.filter((r) => r.hostLayerId === lid || doomedNodes.has(r.canonicalNodeId)).map((r) => r.id),
+          d.presentation.references.filter((r) => r.hostBoardId === bid || doomedNodes.has(r.canonicalNodeId)).map((r) => r.id),
         )
         const nextNodePres = { ...d.presentation.nodes }
         for (const nid of doomedNodes) delete nextNodePres[nid]
@@ -671,12 +1017,94 @@ export default function GraphStudioApp() {
         }
         return {
           ...d,
-          pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), lid, ...doomedNodes])] },
+          pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), bid, ...doomedNodes])] },
+          graphs: d.graphs.map((g) =>
+            g.id === pendingDelete.graphId
+              ? {
+                  ...g,
+                  boards: g.boards.filter((b) => b.id !== bid),
+                  nodes: g.nodes.filter((n) => !doomedNodes.has(n.id)),
+                  edges: g.edges.filter((e) => !doomedNodes.has(e.sourceNodeId) && !doomedNodes.has(e.targetNodeId)),
+                }
+              : g,
+          ),
+          presentation: {
+            ...d.presentation,
+            boards: nextBoardPres,
+            nodes: nextNodePres,
+            references: d.presentation.references.filter((r) => !removedRefs.has(r.id)),
+            edgeAnchors: stripDeletedReferenceAnchors(nextAnchors, removedRefs),
+            savedViews: cleanViews(null),
+          },
+        }
+      })
+      if (isolatedBoardId === bid) {
+        setIsolatedBoardId(null)
+        setMode('3d')
+      }
+      if (activeBoardId === bid) {
+        const nextBoard = activeGraph.boards.find((b) => b.id !== bid) ?? null
+        setActiveBoardId(nextBoard?.id ?? null)
+      }
+      setSelection({ kind: 'graph', graphId: activeGraph.id })
+    } else if (pendingDelete.kind === 'layer') {
+      const lid = pendingDelete.layerId
+      commitDocEdit((d) => {
+        const nextLayerPres = { ...d.presentation.layers }
+        delete nextLayerPres[lid]
+
+        if (modeChoice === 'reassign' && reassignTargetId) {
+          return {
+            ...d,
+            pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), lid])] },
+            graphs: d.graphs.map((g) =>
+              g.id === pendingDelete.graphId
+                ? {
+                    ...g,
+                    layers: g.layers.filter((l) => l.id !== lid),
+                    boards: g.boards.map((b) => (b.layerId === lid ? { ...b, layerId: reassignTargetId } : b)),
+                  }
+                : g,
+            ),
+            presentation: {
+              ...d.presentation,
+              layers: nextLayerPres,
+              savedViews: d.presentation.savedViews.map((v) => ({
+                ...v,
+                isolatedLayerId: v.isolatedLayerId === lid ? reassignTargetId : v.isolatedLayerId,
+                hiddenLayerIds: v.hiddenLayerIds.filter((id) => id !== lid),
+              })),
+            },
+          }
+        }
+
+        const doomedBoards = new Set(activeGraph.boards.filter((b) => b.layerId === lid).map((b) => b.id))
+        const doomedNodes = new Set(activeGraph.nodes.filter((n) => doomedBoards.has(n.homeBoardId)).map((n) => n.id))
+        const removedRefs = new Set(
+          d.presentation.references
+            .filter((r) => doomedBoards.has(r.hostBoardId) || doomedNodes.has(r.canonicalNodeId))
+            .map((r) => r.id),
+        )
+        const nextBoardPres = { ...d.presentation.boards }
+        for (const bid of doomedBoards) delete nextBoardPres[bid]
+        const nextNodePres = { ...d.presentation.nodes }
+        for (const nid of doomedNodes) delete nextNodePres[nid]
+        const nextAnchors = { ...d.presentation.edgeAnchors }
+        for (const e of activeGraph.edges) {
+          if (doomedNodes.has(e.sourceNodeId) || doomedNodes.has(e.targetNodeId)) delete nextAnchors[e.id]
+        }
+        return {
+          ...d,
+          pack: {
+            ...d.pack,
+            tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), lid, ...doomedBoards, ...doomedNodes])],
+          },
           graphs: d.graphs.map((g) =>
             g.id === pendingDelete.graphId
               ? {
                   ...g,
                   layers: g.layers.filter((l) => l.id !== lid),
+                  boards: g.boards.filter((b) => !doomedBoards.has(b.id)),
                   nodes: g.nodes.filter((n) => !doomedNodes.has(n.id)),
                   edges: g.edges.filter((e) => !doomedNodes.has(e.sourceNodeId) && !doomedNodes.has(e.targetNodeId)),
                 }
@@ -685,14 +1113,27 @@ export default function GraphStudioApp() {
           presentation: {
             ...d.presentation,
             layers: nextLayerPres,
+            boards: nextBoardPres,
             nodes: nextNodePres,
             references: d.presentation.references.filter((r) => !removedRefs.has(r.id)),
             edgeAnchors: stripDeletedReferenceAnchors(nextAnchors, removedRefs),
+            savedViews: d.presentation.savedViews.map((v) => {
+              const isoCleared = v.isolatedLayerId === lid || (v.isolatedBoardId !== null && v.isolatedBoardId !== undefined && doomedBoards.has(v.isolatedBoardId))
+              return {
+                ...v,
+                mode: isoCleared ? ('3d' as const) : v.mode,
+                isolatedLayerId: v.isolatedLayerId === lid ? null : v.isolatedLayerId,
+                isolatedBoardId: v.isolatedBoardId && doomedBoards.has(v.isolatedBoardId) ? null : v.isolatedBoardId,
+                hiddenLayerIds: v.hiddenLayerIds.filter((id) => id !== lid),
+                hiddenBoardIds: v.hiddenBoardIds.filter((id) => !doomedBoards.has(id)),
+              }
+            }),
           },
         }
       })
-      if (isolatedLayerId === lid) {
+      if (isolatedLayerId === lid || (isolatedBoardId && activeGraph.boards.some((b) => b.id === isolatedBoardId && b.layerId === lid))) {
         setIsolatedLayerId(null)
+        setIsolatedBoardId(null)
         setMode('3d')
       }
       setSelection({ kind: 'graph', graphId: activeGraph.id })
@@ -746,15 +1187,19 @@ export default function GraphStudioApp() {
 
   const handlePasteClipboard = () => {
     if (!doc || !activeGraph || clipboardNodes.length === 0) return
-    const targetLayer = isolatedLayerId ?? activeLayerId ?? activeGraph.layers[0]?.id
-    if (!targetLayer) return
+    const targetBoard = isolatedBoardId ?? activeBoardId ?? activeGraph.boards[0]?.id
+    if (!targetBoard) return
+    if (isBoardEffectivelyLocked(doc, activeGraph, targetBoard)) {
+      setStatusMessage('Active board or its layer is locked; unlock before pasting.')
+      return
+    }
     const ids = collectAllDocumentIds(doc)
     const newNodes: GraphNode[] = []
     const newPres = { ...doc.presentation.nodes }
     for (const item of clipboardNodes) {
       const nid = makeStableId(`${item.node.name}-copy`, ids, doc.pack.tombstonedIds)
       ids.add(nid)
-      newNodes.push({ ...item.node, id: nid, name: `${item.node.name} Copy`, homeLayerId: targetLayer })
+      newNodes.push({ ...item.node, id: nid, name: `${item.node.name} Copy`, homeBoardId: targetBoard })
       newPres[nid] = { x: Math.round((item.x + 2) * 100) / 100, y: Math.round((item.y - 1.5) * 100) / 100 }
     }
     commitDocEdit((d) => ({
@@ -767,7 +1212,7 @@ export default function GraphStudioApp() {
         ? { kind: 'multi-nodes', graphId: activeGraph.id, nodeIds: newNodes.map((n) => n.id) }
         : { kind: 'node', graphId: activeGraph.id, nodeId: newNodes[0].id },
     )
-    setStatusMessage(`Pasted ${newNodes.length} node(s) onto active layer.`)
+    setStatusMessage(`Pasted ${newNodes.length} node(s) onto active board.`)
   }
 
   const handleSelectIssueTarget = (entityId: string | null | undefined) => {
@@ -776,7 +1221,13 @@ export default function GraphStudioApp() {
       setSelection({ kind: 'node', graphId: activeGraph.id, nodeId: entityId })
     } else if (activeGraph.edges.some((e) => e.id === entityId)) {
       setSelection({ kind: 'edge', graphId: activeGraph.id, edgeId: entityId })
+    } else if (activeGraph.boards.some((b) => b.id === entityId)) {
+      const b = activeGraph.boards.find((x) => x.id === entityId)!
+      setActiveBoardId(b.id)
+      setActiveLayerId(b.layerId)
+      setSelection({ kind: 'board', graphId: activeGraph.id, boardId: entityId })
     } else if (activeGraph.layers.some((l) => l.id === entityId)) {
+      setActiveLayerId(entityId)
       setSelection({ kind: 'layer', graphId: activeGraph.id, layerId: entityId })
     } else if (doc.presentation.references.some((r) => r.id === entityId)) {
       setSelection({ kind: 'reference', graphId: activeGraph.id, referenceId: entityId })
@@ -788,13 +1239,17 @@ export default function GraphStudioApp() {
   if (!doc || !activeGraph) {
     return (
       <div className="gs-loading">
-        <h1>Quasar Graph Studio V1</h1>
+        <h1>Quasar Graph Studio</h1>
         <p>{statusMessage}</p>
       </div>
     )
   }
 
   const errorCount = liveValidation.issues.filter((i) => i.severity === 'error').length
+  const targetBoardObj =
+    activeGraph.boards.find((b) => b.id === (isolatedBoardId ?? activeBoardId)) ?? activeGraph.boards[0] ?? null
+  const targetLayerObj = targetBoardObj ? activeGraph.layers.find((l) => l.id === targetBoardObj.layerId) : null
+  const connectSourceNode = connectSource ? activeGraph.nodes.find((n) => n.id === connectSource.nodeId) : null
 
   return (
     <div className="gs-shell">
@@ -811,27 +1266,42 @@ export default function GraphStudioApp() {
         </div>
 
         <div className="gs-toolbar-scroll">
-          <div className="gs-segmented">
+          <div className="gs-segmented" role="group" aria-label="View isolation mode">
             <button
               type="button"
               className={mode === '3d' ? 'active' : ''}
               onClick={() => {
                 setMode('3d')
                 setIsolatedLayerId(null)
+                setIsolatedBoardId(null)
               }}
             >
               3D Stack
             </button>
             <button
               type="button"
-              className={mode === '2d' ? 'active' : ''}
+              className={mode === '2d' && !isolatedBoardId ? 'active' : ''}
               onClick={() => {
-                const target = isolatedLayerId ?? activeLayerId ?? activeGraph.layers[0]?.id ?? null
-                setIsolatedLayerId(target)
+                const targetLayer = isolatedLayerId ?? activeLayerId ?? targetBoardObj?.layerId ?? activeGraph.layers[0]?.id ?? null
+                setIsolatedLayerId(targetLayer)
+                setIsolatedBoardId(null)
                 setMode('2d')
               }}
             >
               2D Layer
+            </button>
+            <button
+              type="button"
+              className={mode === '2d' && Boolean(isolatedBoardId) ? 'active' : ''}
+              onClick={() => {
+                const targetBoard = isolatedBoardId ?? activeBoardId ?? activeGraph.boards[0]?.id ?? null
+                const board = activeGraph.boards.find((b) => b.id === targetBoard)
+                setIsolatedLayerId(board?.layerId ?? activeLayerId)
+                setIsolatedBoardId(targetBoard)
+                setMode('2d')
+              }}
+            >
+              2D Board
             </button>
           </div>
 
@@ -897,17 +1367,13 @@ export default function GraphStudioApp() {
             type="button"
             className="gs-btn small"
             onClick={() => {
-              const target = isolatedLayerId ?? activeLayerId ?? activeGraph.layers[0]?.id
-              if (target) commitDocEdit((d) => applyAssistedLayerLayout(d, activeGraph.id, target))
+              const target = isolatedBoardId ?? activeBoardId ?? activeGraph.boards[0]?.id
+              if (target) commitDocEdit((d) => applyAssistedBoardLayout(d, activeGraph.id, target))
             }}
           >
             Auto-Layout
           </button>
-          <button
-            type="button"
-            className="gs-btn small"
-            onClick={() => viewportRef.current?.focusSelection()}
-          >
+          <button type="button" className="gs-btn small" onClick={() => viewportRef.current?.focusSelection()}>
             Focus
           </button>
           <button
@@ -923,7 +1389,14 @@ export default function GraphStudioApp() {
 
       {/* Secondary Display Strip */}
       <div className="gs-subbar">
-        <span>{statusMessage}</span>
+        <div className="gs-subbar-status">
+          {targetBoardObj && (
+            <span className="gs-target-pill">
+              Target: {targetLayerObj?.name ?? targetBoardObj.layerId} ▸ {targetBoardObj.name}
+            </span>
+          )}
+          <span>{statusMessage}</span>
+        </div>
         <div className="gs-subbar-controls">
           {toolMode === 'connect-edge' && doc.schema.edgeTypes.length > 0 && (
             <select
@@ -943,11 +1416,13 @@ export default function GraphStudioApp() {
             className="gs-mini-select"
             aria-label="Edge visibility filter"
             value={edgeVisibility}
-            onChange={(e) => setEdgeVisibility(e.target.value as 'all' | 'local' | 'cross-layer' | 'selected')}
+            onChange={(e) => setEdgeVisibility(e.target.value as EdgeVisibilityFilter)}
           >
             <option value="all">Edges: All</option>
-            <option value="local">Edges: Local Only</option>
-            <option value="cross-layer">Edges: Cross-Layer Only</option>
+            <option value="intra-board">Edges: Intra-Board</option>
+            <option value="same-layer-cross-board">Edges: Sibling Boards</option>
+            <option value="cross-layer">Edges: Cross-Layer</option>
+            <option value="cross-board">Edges: All Cross-Board</option>
             <option value="selected">Edges: Selected Only</option>
           </select>
           <label className="gs-mini-range">
@@ -972,6 +1447,24 @@ export default function GraphStudioApp() {
           )}
         </div>
       </div>
+
+      {toolMode === 'connect-edge' && connectSourceNode && (
+        <div className="gs-connect-bar" role="status">
+          <span>
+            Connecting from <strong>{connectSourceNode.name}</strong> — switch boards/layers or 2D/3D freely, then tap a target node or reference.
+          </span>
+          <button
+            type="button"
+            className="gs-mini-btn"
+            onClick={() => {
+              setConnectSource(null)
+              setToolMode('select')
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
 
       {conflictBanner && (
         <div className="gs-conflict-bar" role="alert">
@@ -1008,8 +1501,10 @@ export default function GraphStudioApp() {
                 document={doc}
                 graph={activeGraph}
                 activeLayerId={activeLayerId}
+                activeBoardId={activeBoardId}
                 mode={mode}
                 isolatedLayerId={isolatedLayerId}
+                isolatedBoardId={isolatedBoardId}
                 selection={selection}
                 busy={busy}
                 onSwitchProject={(pid) => {
@@ -1048,10 +1543,21 @@ export default function GraphStudioApp() {
                   setSelection(sel)
                   setRightTab('inspector')
                 }}
-                onSelectLayer={setActiveLayerId}
+                onActivateLayer={(lid) => {
+                  setActiveLayerId(lid)
+                  const firstChild = activeGraph.boards.find((b) => b.layerId === lid)
+                  if (firstChild) setActiveBoardId(firstChild.id)
+                }}
+                onActivateBoard={(bid, lid) => {
+                  setActiveBoardId(bid)
+                  setActiveLayerId(lid)
+                }}
                 onAddLayer={handleAddLayer}
-                onDuplicateLayer={handleDuplicateLayer}
+                onAddBoard={handleAddBoard}
+                onDuplicateLayer={handleRequestDuplicateLayer}
+                onDuplicateBoard={handleRequestDuplicateBoard}
                 onRequestDeleteLayer={(lid) => void requestDeleteLayer(lid)}
+                onRequestDeleteBoard={(bid) => void requestDeleteBoard(bid)}
                 onReorderLayer={handleReorderLayer}
                 onToggleLayerVisible={(lid) => {
                   const lp = doc.presentation.layers[lid] ?? getDefaultLayerPresentation(0)
@@ -1067,16 +1573,47 @@ export default function GraphStudioApp() {
                     presentation: { ...d.presentation, layers: { ...d.presentation.layers, [lid]: { ...lp, locked: !lp.locked } } },
                   }))
                 }}
+                onToggleBoardVisible={(bid) => {
+                  const bp = doc.presentation.boards[bid] ?? getDefaultBoardPresentation(0)
+                  commitDocEdit((d) => ({
+                    ...d,
+                    presentation: { ...d.presentation, boards: { ...d.presentation.boards, [bid]: { ...bp, visible: !bp.visible } } },
+                  }))
+                }}
+                onToggleBoardLocked={(bid) => {
+                  const bp = doc.presentation.boards[bid] ?? getDefaultBoardPresentation(0)
+                  commitDocEdit((d) => ({
+                    ...d,
+                    presentation: { ...d.presentation, boards: { ...d.presentation.boards, [bid]: { ...bp, locked: !bp.locked } } },
+                  }))
+                }}
                 onIsolateLayer2d={(lid) => {
                   setActiveLayerId(lid)
+                  if (!activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === lid)) {
+                    setActiveBoardId(activeGraph.boards.find((b) => b.layerId === lid)?.id ?? null)
+                  }
                   setIsolatedLayerId(lid)
+                  setIsolatedBoardId(null)
+                  setMode('2d')
+                  setMobileSheet('none')
+                }}
+                onIsolateBoard2d={(bid) => {
+                  const b = activeGraph.boards.find((x) => x.id === bid)
+                  if (b) setActiveLayerId(b.layerId)
+                  setActiveBoardId(bid)
+                  setIsolatedLayerId(b?.layerId ?? null)
+                  setIsolatedBoardId(bid)
                   setMode('2d')
                   setMobileSheet('none')
                 }}
                 onExitIsolated2d={() => {
                   setIsolatedLayerId(null)
+                  setIsolatedBoardId(null)
                   setMode('3d')
                 }}
+                onFocusLayer={(lid) => viewportRef.current?.focusLayer(lid)}
+                onFocusBoard={(bid) => viewportRef.current?.focusBoard(bid)}
+                onResolveLayerOverlaps={handleResolveLayerOverlaps}
                 onSaveView={(name) => {
                   const pose = viewportRef.current?.getCameraPose() ?? {
                     targetX: 0,
@@ -1084,12 +1621,15 @@ export default function GraphStudioApp() {
                     targetZ: 0,
                     alpha: Math.PI / 2,
                     beta: Math.PI / 3,
-                    radius: 26,
+                    radius: 30,
                   }
                   const vid = makeStableId('view', collectAllDocumentIds(doc), doc.pack.tombstonedIds)
                   const hiddenLayers = activeGraph.layers
                     .filter((l) => !(doc.presentation.layers[l.id]?.visible ?? true))
                     .map((l) => l.id)
+                  const hiddenBoards = activeGraph.boards
+                    .filter((b) => !(doc.presentation.boards[b.id]?.visible ?? true))
+                    .map((b) => b.id)
                   commitDocEdit((d) => ({
                     ...d,
                     presentation: {
@@ -1101,7 +1641,8 @@ export default function GraphStudioApp() {
                           name,
                           graphId: activeGraph.id,
                           mode,
-                          isolatedLayerId,
+                          isolatedLayerId: mode === '2d' && !isolatedBoardId ? isolatedLayerId : null,
+                          isolatedBoardId: mode === '2d' ? isolatedBoardId : null,
                           cameraTargetX: pose.targetX,
                           cameraTargetY: pose.targetY,
                           cameraTargetZ: pose.targetZ,
@@ -1109,6 +1650,7 @@ export default function GraphStudioApp() {
                           cameraBeta: pose.beta,
                           cameraRadius: pose.radius,
                           hiddenLayerIds: hiddenLayers,
+                          hiddenBoardIds: hiddenBoards,
                           hiddenEdgeTypeIds,
                         },
                       ],
@@ -1118,8 +1660,39 @@ export default function GraphStudioApp() {
                 onApplySavedView={(vid) => {
                   const view = doc.presentation.savedViews.find((v) => v.id === vid)
                   if (!view) return
+                  const hiddenL = new Set(view.hiddenLayerIds)
+                  const hiddenB = new Set(view.hiddenBoardIds)
+                  commitDocEdit(
+                    (d) => {
+                      const nextLayers = { ...d.presentation.layers }
+                      for (const l of activeGraph.layers) {
+                        const prev = nextLayers[l.id] ?? getDefaultLayerPresentation(0)
+                        nextLayers[l.id] = { ...prev, visible: !hiddenL.has(l.id) }
+                      }
+                      const nextBoards = { ...d.presentation.boards }
+                      for (const b of activeGraph.boards) {
+                        const prev = nextBoards[b.id] ?? getDefaultBoardPresentation(0)
+                        nextBoards[b.id] = { ...prev, visible: !hiddenB.has(b.id) }
+                      }
+                      return { ...d, presentation: { ...d.presentation, layers: nextLayers, boards: nextBoards } }
+                    },
+                    false,
+                  )
                   setMode(view.mode)
                   setIsolatedLayerId(view.isolatedLayerId ?? null)
+                  setIsolatedBoardId(view.isolatedBoardId ?? null)
+                  if (view.isolatedBoardId) {
+                    const b = activeGraph.boards.find((x) => x.id === view.isolatedBoardId)
+                    if (b) {
+                      setActiveLayerId(b.layerId)
+                      setActiveBoardId(b.id)
+                    }
+                  } else if (view.isolatedLayerId) {
+                    setActiveLayerId(view.isolatedLayerId)
+                    if (!activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === view.isolatedLayerId)) {
+                      setActiveBoardId(activeGraph.boards.find((b) => b.layerId === view.isolatedLayerId)?.id ?? null)
+                    }
+                  }
                   setHiddenEdgeTypeIds(view.hiddenEdgeTypeIds)
                   queueMicrotask(() =>
                     viewportRef.current?.applyCameraPose({
@@ -1139,16 +1712,20 @@ export default function GraphStudioApp() {
                   }))
                 }
                 onLoadScaleFixture={(nodeCount) => {
-                  const fixture = normalizeDocument(generateScaleFixture(nodeCount))
+                  const fixture = normalizeDocument(generateScaleFixture(nodeCount, 3, 3))
                   setDoc(fixture)
                   setIsBenchmarkOverlay(true)
                   setDirty(false)
                   setActiveLayerId(fixture.graphs[0].layers[0]?.id ?? null)
+                  setActiveBoardId(fixture.graphs[0].boards[0]?.id ?? null)
                   setIsolatedLayerId(null)
+                  setIsolatedBoardId(null)
                   setMode('3d')
                   setSelection({ kind: 'graph', graphId: fixture.graphs[0].id })
                   setMobileSheet('none')
-                  setStatusMessage(`Loaded in-memory ${nodeCount.toLocaleString()}-node benchmark fixture (${fixture.graphs[0].edges.length.toLocaleString()} edges).`)
+                  setStatusMessage(
+                    `Loaded in-memory ${nodeCount.toLocaleString()}-node multi-board benchmark (${fixture.graphs[0].layers.length}L / ${fixture.graphs[0].boards.length}B / ${fixture.graphs[0].edges.length.toLocaleString()}e).`,
+                  )
                 }}
               />
             )}
@@ -1194,7 +1771,9 @@ export default function GraphStudioApp() {
             graph={activeGraph}
             mode={mode}
             isolatedLayerId={isolatedLayerId}
+            isolatedBoardId={isolatedBoardId}
             activeLayerId={activeLayerId}
+            activeBoardId={activeBoardId}
             toolMode={toolMode}
             selection={selection}
             connectSource={connectSource}
@@ -1206,6 +1785,10 @@ export default function GraphStudioApp() {
             onSelect={(sel) => {
               setSelection(sel)
               setRightTab('inspector')
+            }}
+            onActivateBoard={(bid, lid) => {
+              setActiveBoardId(bid)
+              setActiveLayerId(lid)
             }}
             onMoveNode={(nodeId, x, y, commit) =>
               commitDocEdit(
@@ -1236,7 +1819,7 @@ export default function GraphStudioApp() {
           />
         </section>
 
-        {/* Right Sidebar: Contextual Inspector + Validation/History/Publish */}
+        {/* Right Sidebar */}
         <aside className={`gs-sidebar right${mobileSheet === 'inspector' || mobileSheet === 'checks' ? ' mobile-open' : ''}`}>
           <div className="gs-sidebar-tabs">
             <button type="button" className={rightTab === 'inspector' ? 'active' : ''} onClick={() => setRightTab('inspector')}>
@@ -1261,11 +1844,36 @@ export default function GraphStudioApp() {
                   setToolMode('connect-edge')
                   setConnectSource({ nodeId, referenceId: refId ?? null })
                   setMobileSheet('none')
-                  setStatusMessage(`Tap a target node or reference to connect from ${nodeId}.`)
+                  setStatusMessage(`Tap a target node or reference on any board/layer to connect from ${nodeId}.`)
                 }}
                 onCreateEdgeExplicit={handleCreateEdgeExplicit}
                 onPlaceReference={handlePlaceReference}
+                onMoveNodeToBoard={handleMoveNodeToBoard}
+                onReparentBoard={handleReparentBoard}
+                onAddBoardToLayer={handleAddBoard}
+                onDuplicateBoard={handleRequestDuplicateBoard}
+                onIsolateLayer2d={(lid) => {
+                  setActiveLayerId(lid)
+                  if (!activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === lid)) {
+                    setActiveBoardId(activeGraph.boards.find((b) => b.layerId === lid)?.id ?? null)
+                  }
+                  setIsolatedLayerId(lid)
+                  setIsolatedBoardId(null)
+                  setMode('2d')
+                  setMobileSheet('none')
+                }}
+                onIsolateBoard2d={(bid) => {
+                  const b = activeGraph.boards.find((x) => x.id === bid)
+                  if (b) setActiveLayerId(b.layerId)
+                  setActiveBoardId(bid)
+                  setIsolatedLayerId(b?.layerId ?? null)
+                  setIsolatedBoardId(bid)
+                  setMode('2d')
+                  setMobileSheet('none')
+                }}
+                onResolveLayerOverlaps={handleResolveLayerOverlaps}
                 onRequestDeleteNode={(nid) => void requestDeleteNode(nid)}
+                onRequestDeleteBoard={(bid) => void requestDeleteBoard(bid)}
                 onRequestDeleteLayer={(lid) => void requestDeleteLayer(lid)}
                 onDeleteReference={(refId) => {
                   const deleted = new Set([refId])
@@ -1293,34 +1901,59 @@ export default function GraphStudioApp() {
                   })
                   setSelection({ kind: 'graph', graphId: activeGraph.id })
                 }}
-                onAssistedLayoutLayer={(lid) => commitDocEdit((d) => applyAssistedLayerLayout(d, activeGraph.id, lid))}
+                onAssistedLayoutBoard={(bid) => commitDocEdit((d) => applyAssistedBoardLayout(d, activeGraph.id, bid))}
                 onFocusSelection={() => viewportRef.current?.focusSelection()}
                 onBulkUpdateNodes={(nodeIds, patch) => {
                   const idSet = new Set(nodeIds)
-                  commitDocEdit((d) => ({
-                    ...d,
-                    graphs: d.graphs.map((g) =>
-                      g.id === activeGraph.id
-                        ? {
-                            ...g,
-                            nodes: g.nodes.map((n) =>
-                              idSet.has(n.id)
-                                ? {
-                                    ...n,
-                                    nodeTypeId: patch.nodeTypeId ?? n.nodeTypeId,
-                                    homeLayerId: patch.homeLayerId ?? n.homeLayerId,
-                                    tags: patch.addTag && !n.tags.includes(patch.addTag) ? [...n.tags, patch.addTag] : n.tags,
-                                  }
-                                : n,
-                            ),
-                          }
-                        : g,
-                    ),
-                  }))
+                  if (patch.homeBoardId && isBoardEffectivelyLocked(doc, activeGraph, patch.homeBoardId)) {
+                    setStatusMessage('Destination board or its layer is locked.')
+                    return
+                  }
+                  commitDocEdit((d) => {
+                    const invalidatedRefs = patch.homeBoardId
+                      ? new Set(
+                          d.presentation.references
+                            .filter((r) => r.graphId === activeGraph.id && idSet.has(r.canonicalNodeId) && r.hostBoardId === patch.homeBoardId)
+                            .map((r) => r.id),
+                        )
+                      : new Set<string>()
+                    return {
+                      ...d,
+                      graphs: d.graphs.map((g) =>
+                        g.id === activeGraph.id
+                          ? {
+                              ...g,
+                              nodes: g.nodes.map((n) =>
+                                idSet.has(n.id) && !isBoardEffectivelyLocked(d, g, n.homeBoardId)
+                                  ? {
+                                      ...n,
+                                      nodeTypeId: patch.nodeTypeId ?? n.nodeTypeId,
+                                      homeBoardId: patch.homeBoardId ?? n.homeBoardId,
+                                      tags: patch.addTag && !n.tags.includes(patch.addTag) ? [...n.tags, patch.addTag] : n.tags,
+                                    }
+                                  : n,
+                              ),
+                            }
+                          : g,
+                      ),
+                      presentation: {
+                        ...d.presentation,
+                        references: d.presentation.references.filter((r) => !invalidatedRefs.has(r.id)),
+                        edgeAnchors: stripDeletedReferenceAnchors(d.presentation.edgeAnchors, invalidatedRefs),
+                      },
+                    }
+                  })
                 }}
                 onBulkDeleteNodes={(nodeIds) => {
-                  const idSet = new Set(nodeIds)
-                  if (!window.confirm(`Delete ${nodeIds.length} nodes along with their incident edges and shortcut references?`)) return
+                  const idSet = new Set(nodeIds.filter((id) => {
+                    const n = activeGraph.nodes.find((x) => x.id === id)
+                    return n && !isBoardEffectivelyLocked(doc, activeGraph, n.homeBoardId)
+                  }))
+                  if (idSet.size === 0) {
+                    setStatusMessage('Selected nodes are on locked boards.')
+                    return
+                  }
+                  if (!window.confirm(`Delete ${idSet.size} nodes along with their incident edges and shortcut references?`)) return
                   commitDocEdit((d) => {
                     const nextNodePres = { ...d.presentation.nodes }
                     for (const nid of idSet) delete nextNodePres[nid]
@@ -1497,6 +2130,95 @@ export default function GraphStudioApp() {
         </button>
       </nav>
 
+      {/* Safe Duplication Confirmation Modal */}
+      {pendingDuplicate && (
+        <div className="gs-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm duplication scope">
+          <div className="gs-modal">
+            <h3>Confirm Duplication</h3>
+            {pendingDuplicate.kind === 'board' && (
+              <>
+                <p>
+                  This board contains <strong>{pendingDuplicate.nodeCount}</strong> canonical technology node(s). Copying them
+                  creates <em>new</em> semantic technologies with new IDs. If you only want to show the same technologies on another
+                  board, use <strong>Shortcut References</strong> instead.
+                </p>
+                <div className="gs-row-actions">
+                  <button
+                    type="button"
+                    className="gs-btn primary"
+                    onClick={() => {
+                      executeDuplicateBoard(pendingDuplicate.boardId, false)
+                      setPendingDuplicate(null)
+                    }}
+                  >
+                    Duplicate Empty Board Frame
+                  </button>
+                  <button
+                    type="button"
+                    className="gs-btn"
+                    onClick={() => {
+                      executeDuplicateBoard(pendingDuplicate.boardId, true)
+                      setPendingDuplicate(null)
+                    }}
+                  >
+                    Copy Board &amp; {pendingDuplicate.nodeCount} Semantic Node(s)
+                  </button>
+                  <button type="button" className="gs-btn" onClick={() => setPendingDuplicate(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+            {pendingDuplicate.kind === 'layer' && (
+              <>
+                <p>
+                  This layer owns <strong>{pendingDuplicate.boardCount}</strong> board(s) and{' '}
+                  <strong>{pendingDuplicate.nodeCount}</strong> canonical node(s). Copying semantic nodes creates new IDs; use
+                  Shortcut References for visual reuse without duplicating technologies.
+                </p>
+                <div className="gs-row-actions">
+                  <button
+                    type="button"
+                    className="gs-btn primary"
+                    onClick={() => {
+                      executeDuplicateLayer(pendingDuplicate.layerId, 'empty')
+                      setPendingDuplicate(null)
+                    }}
+                  >
+                    Create Empty Layer
+                  </button>
+                  <button
+                    type="button"
+                    className="gs-btn"
+                    onClick={() => {
+                      executeDuplicateLayer(pendingDuplicate.layerId, 'frames-only')
+                      setPendingDuplicate(null)
+                    }}
+                  >
+                    Copy Board Frames Only
+                  </button>
+                  {pendingDuplicate.nodeCount > 0 && (
+                    <button
+                      type="button"
+                      className="gs-btn danger"
+                      onClick={() => {
+                        executeDuplicateLayer(pendingDuplicate.layerId, 'copy-semantic')
+                        setPendingDuplicate(null)
+                      }}
+                    >
+                      Copy All Boards &amp; {pendingDuplicate.nodeCount} Tech(s)
+                    </button>
+                  )}
+                  <button type="button" className="gs-btn" onClick={() => setPendingDuplicate(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Safe Deletion / Schema Change Impact Modal */}
       {pendingDelete && (
         <div className="gs-modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm safe deletion">
@@ -1523,23 +2245,75 @@ export default function GraphStudioApp() {
               </>
             )}
 
+            {pendingDelete.kind === 'board' && (
+              <>
+                <p>
+                  Board <code>{pendingDelete.boardId}</code> owns:
+                </p>
+                <ul>
+                  <li>{pendingDelete.impact.affectedNodeIds.length} canonical node(s)</li>
+                  <li>{pendingDelete.impact.affectedEdgeIds.length} incident edge(s)</li>
+                  <li>{pendingDelete.impact.affectedReferenceIds.length} shortcut reference(s)</li>
+                  <li>{pendingDelete.impact.affectedMetadataOwners.length} metadata reference pointer(s)</li>
+                  <li>{pendingDelete.impact.affectedSavedViewIds.length} saved view(s)</li>
+                </ul>
+                {activeGraph.boards.length > 1 && (
+                  <label className="gs-field">
+                    <span className="gs-field-label">Reassign nodes to another board (preserves all node IDs):</span>
+                    <select
+                      className="gs-input"
+                      value={reassignTargetId}
+                      onChange={(e) => setReassignTargetId(e.target.value)}
+                    >
+                      {activeGraph.boards
+                        .filter((b) => b.id !== pendingDelete.boardId && !isBoardEffectivelyLocked(doc, activeGraph, b.id))
+                        .map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {activeGraph.layers.find((l) => l.id === b.layerId)?.name ?? b.layerId} ▸ {b.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                )}
+                <div className="gs-row-actions">
+                  {activeGraph.boards.length > 1 && reassignTargetId && (
+                    <button type="button" className="gs-btn primary" onClick={() => executePendingDelete('reassign')}>
+                      Reassign Nodes &amp; Delete Board
+                    </button>
+                  )}
+                  <button type="button" className="gs-btn danger" onClick={() => executePendingDelete('cascade')}>
+                    Cascade Delete Board &amp; Nodes
+                  </button>
+                  <button type="button" className="gs-btn" onClick={() => setPendingDelete(null)}>
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+
             {pendingDelete.kind === 'layer' && (
               <>
                 <p>
-                  Layer <code>{pendingDelete.layerId}</code> currently owns{' '}
-                  <strong>{pendingDelete.impact.affectedNodeIds.length}</strong> canonical node(s) and{' '}
-                  <strong>{pendingDelete.impact.affectedReferenceIds.length}</strong> reference(s).
+                  Elevation layer <code>{pendingDelete.layerId}</code> currently contains:
                 </p>
-                {activeGraph.layers.length > 1 && (
+                <ul>
+                  <li>{pendingDelete.impact.affectedBoardIds.length} board(s)</li>
+                  <li>{pendingDelete.impact.affectedNodeIds.length} canonical node(s)</li>
+                  <li>{pendingDelete.impact.affectedEdgeIds.length} incident edge(s)</li>
+                  <li>{pendingDelete.impact.affectedReferenceIds.length} shortcut reference(s)</li>
+                  <li>{pendingDelete.impact.affectedMetadataOwners.length} metadata reference pointer(s)</li>
+                  <li>{pendingDelete.impact.affectedSavedViewIds.length} saved view(s)</li>
+                </ul>
+                {activeGraph.layers.length > 1 && pendingDelete.impact.affectedBoardIds.length > 0 && (
                   <label className="gs-field">
-                    <span className="gs-field-label">Reassign nodes to layer instead of deleting them:</span>
+                    <span className="gs-field-label">Move child boards to another layer (preserves all board &amp; node IDs):</span>
                     <select
                       className="gs-input"
-                      value={reassignLayerId}
-                      onChange={(e) => setReassignLayerId(e.target.value)}
+                      value={reassignTargetId}
+                      onChange={(e) => setReassignTargetId(e.target.value)}
                     >
                       {activeGraph.layers
-                        .filter((l) => l.id !== pendingDelete.layerId)
+                        .filter((l) => l.id !== pendingDelete.layerId && !doc.presentation.layers[l.id]?.locked)
                         .map((l) => (
                           <option key={l.id} value={l.id}>
                             {l.name}
@@ -1549,13 +2323,13 @@ export default function GraphStudioApp() {
                   </label>
                 )}
                 <div className="gs-row-actions">
-                  {activeGraph.layers.length > 1 && reassignLayerId && (
+                  {activeGraph.layers.length > 1 && reassignTargetId && pendingDelete.impact.affectedBoardIds.length > 0 && (
                     <button type="button" className="gs-btn primary" onClick={() => executePendingDelete('reassign')}>
-                      Reassign Nodes &amp; Delete Layer
+                      Move Boards &amp; Delete Layer
                     </button>
                   )}
                   <button type="button" className="gs-btn danger" onClick={() => executePendingDelete('cascade')}>
-                    Cascade Delete Layer &amp; Nodes
+                    Cascade Delete Layer, Boards &amp; Nodes
                   </button>
                   <button type="button" className="gs-btn" onClick={() => setPendingDelete(null)}>
                     Cancel

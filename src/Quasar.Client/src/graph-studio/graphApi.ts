@@ -25,6 +25,16 @@ export class ConcurrencyConflictError extends Error {
   }
 }
 
+export class UnsupportedFormatVersionError extends Error {
+  readonly requiredFormatVersion: number
+
+  constructor(message: string, requiredFormatVersion: number) {
+    super(message)
+    this.name = 'UnsupportedFormatVersionError'
+    this.requiredFormatVersion = requiredFormatVersion
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -45,6 +55,13 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     )
   }
 
+  if (response.status === 400 && payload.code === 'unsupported-format-version') {
+    throw new UnsupportedFormatVersionError(
+      String(payload.error ?? 'Graph Studio client version is outdated. Reload before saving.'),
+      Number(payload.requiredFormatVersion ?? 2),
+    )
+  }
+
   if (!response.ok) {
     throw new Error(String(payload.error ?? `Request failed with HTTP ${response.status}`))
   }
@@ -59,7 +76,7 @@ export const graphStudioApi = {
   },
 
   async createProject(body: {
-    template: 'blank' | 'starter' | 'import-existing-tech' | 'sample-multilayer' | 'import-json'
+    template: 'blank' | 'starter' | 'import-existing-tech' | 'sample-multilayer' | 'sample-multiboard' | 'import-json'
     name?: string
     projectId?: string
     namespace?: string
@@ -84,7 +101,10 @@ export const graphStudioApi = {
   ): Promise<GraphProjectDetail> {
     const res = await requestJson<GraphProjectDetail>(`/api/graph-studio/projects/${encodeURIComponent(projectId)}/draft`, {
       method: 'POST',
-      body: JSON.stringify({ expectedRevisionToken, document }),
+      headers: {
+        'X-Quasar-GraphStudio-Format': '2',
+      },
+      body: JSON.stringify({ expectedRevisionToken, document, clientFormatVersion: 2 }),
     })
     return { ...res, document: normalizeDocument(res.document) }
   },
@@ -98,7 +118,7 @@ export const graphStudioApi = {
 
   async analyzeImpact(
     projectId: string,
-    kind: 'node' | 'layer' | 'node-type' | 'edge-type' | 'property',
+    kind: 'node' | 'board' | 'layer' | 'node-type' | 'edge-type' | 'property',
     targetId: string,
     graphId?: string,
   ): Promise<GraphDeletionImpact | GraphSchemaChangeImpact> {

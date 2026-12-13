@@ -3,10 +3,11 @@ using System.Text.Json;
 
 namespace Quasar.Simulation.Graphs;
 
-/// <summary>Version constants and well-known supported C# behavior bindings for Graph Studio V1.</summary>
+/// <summary>Version constants and well-known supported C# behavior bindings for Graph Studio V2.</summary>
 public static class GraphStudioFormat
 {
-    public const int CurrentFormatVersion = 1;
+    public const int MinimumSupportedFormatVersion = 1;
+    public const int CurrentFormatVersion = 2;
 
     /// <summary>Supported C# behavior binding key for prerequisite edges in the technology DAG.</summary>
     public const string BindingTechPrerequisite = "tech.prerequisite";
@@ -25,6 +26,7 @@ public enum GraphEntityTargetKind
     Project,
     Graph,
     Layer,
+    Board,
     Node,
     Edge,
     Reference,
@@ -49,11 +51,24 @@ public enum GraphEdgeDirectionality
     Reciprocal,
 }
 
+/// <summary>
+/// Semantic board-membership scope constraint for an edge type, evaluated strictly by canonical
+/// home-board identity (never by numeric Z elevation).
+/// V1 'local-only' migrates to SameBoardOnly; V1 'cross-layer-only' migrates to CrossBoardOnly.
+/// </summary>
 public enum GraphEdgeScope
 {
-    LocalOnly,
-    CrossLayerOnly,
+    SameBoardOnly,
+    CrossBoardOnly,
     Both,
+}
+
+/// <summary>Derived topological location of an edge relative to its endpoints' boards and layers.</summary>
+public enum GraphEdgeLocationKind
+{
+    IntraBoard,
+    SameLayerCrossBoard,
+    CrossLayer,
 }
 
 public enum GraphBehaviorBindingKind
@@ -160,6 +175,10 @@ public sealed record GraphSchema(
     ImmutableArray<GraphEdgeType> EdgeTypes = default,
     ImmutableArray<GraphPropertyDefinition> PropertyDefinitions = default);
 
+/// <summary>
+/// Named elevation level in the 3D layer cake. Owns shared vertical stack elevation (via
+/// GraphLayerPresentation) and groups any number of coplanar GraphBoard rectangles.
+/// </summary>
 public sealed record GraphLayer(
     string Id,
     string Name,
@@ -167,9 +186,21 @@ public sealed record GraphLayer(
     ImmutableArray<string> Tags = default,
     ImmutableDictionary<string, JsonElement>? Metadata = null);
 
+/// <summary>
+/// Independently positioned rectangular board belonging to exactly one parent GraphLayer.
+/// Holds canonical nodes and shortcut references in board-local XY coordinates.
+/// </summary>
+public sealed record GraphBoard(
+    string Id,
+    string LayerId,
+    string Name,
+    string Description = "",
+    ImmutableArray<string> Tags = default,
+    ImmutableDictionary<string, JsonElement>? Metadata = null);
+
 public sealed record GraphNode(
     string Id,
-    string HomeLayerId,
+    string HomeBoardId,
     string NodeTypeId,
     string Name,
     string Summary = "",
@@ -195,12 +226,22 @@ public sealed record GraphDefinition(
     ImmutableArray<string> Tags = default,
     ImmutableDictionary<string, JsonElement>? Metadata = null,
     ImmutableArray<GraphLayer> Layers = default,
+    ImmutableArray<GraphBoard> Boards = default,
     ImmutableArray<GraphNode> Nodes = default,
     ImmutableArray<GraphEdge> Edges = default);
 
+/// <summary>Authoritative vertical stack presentation for a GraphLayer and its child boards.</summary>
 public sealed record GraphLayerPresentation(
     int StackIndex,
     double StackZ,
+    string Color = "#38bdf8",
+    bool Visible = true,
+    bool Locked = false);
+
+/// <summary>Planar footprint and visual presentation for a coplanar GraphBoard.</summary>
+public sealed record GraphBoardPresentation(
+    double OriginX,
+    double OriginY,
     double Width,
     double Height,
     string Color,
@@ -214,14 +255,14 @@ public sealed record GraphNodePresentation(
     GraphNodeStyleOverride? StyleOverride = null);
 
 /// <summary>
-/// Shortcut placement of a canonical node onto another layer. Carries presentation placement and
-/// optional style/metadata overrides only; it is never a second semantic node or unlock.
+/// Shortcut placement of a canonical node onto another board (either on a sibling coplanar board
+/// or on a different layer). Carries presentation placement and optional overrides only.
 /// </summary>
 public sealed record GraphNodeReference(
     string Id,
     string GraphId,
     string CanonicalNodeId,
-    string HostLayerId,
+    string HostBoardId,
     double X,
     double Y,
     GraphNodeStyleOverride? StyleOverride = null,
@@ -242,6 +283,7 @@ public sealed record GraphSavedView(
     string GraphId,
     string Mode,
     string? IsolatedLayerId,
+    string? IsolatedBoardId,
     double CameraTargetX,
     double CameraTargetY,
     double CameraTargetZ,
@@ -249,10 +291,12 @@ public sealed record GraphSavedView(
     double CameraBeta,
     double CameraRadius,
     ImmutableArray<string> HiddenLayerIds = default,
+    ImmutableArray<string> HiddenBoardIds = default,
     ImmutableArray<string> HiddenEdgeTypeIds = default);
 
 public sealed record GraphPresentation(
     ImmutableDictionary<string, GraphLayerPresentation>? Layers = null,
+    ImmutableDictionary<string, GraphBoardPresentation>? Boards = null,
     ImmutableDictionary<string, GraphNodePresentation>? Nodes = null,
     ImmutableArray<GraphNodeReference> References = default,
     ImmutableDictionary<string, GraphEdgeAnchor>? EdgeAnchors = null,
@@ -285,16 +329,20 @@ public sealed record GraphValidationReport(
 public sealed record GraphDeletionImpact(
     string TargetKind,
     string TargetId,
+    ImmutableArray<string> AffectedBoardIds,
     ImmutableArray<string> AffectedNodeIds,
     ImmutableArray<string> AffectedEdgeIds,
     ImmutableArray<string> AffectedReferenceIds,
-    ImmutableArray<string> AffectedMetadataOwners)
+    ImmutableArray<string> AffectedMetadataOwners,
+    ImmutableArray<string> AffectedSavedViewIds = default)
 {
     public bool HasImpact =>
-        !AffectedNodeIds.IsDefaultOrEmpty
+        !AffectedBoardIds.IsDefaultOrEmpty
+        || !AffectedNodeIds.IsDefaultOrEmpty
         || !AffectedEdgeIds.IsDefaultOrEmpty
         || !AffectedReferenceIds.IsDefaultOrEmpty
-        || !AffectedMetadataOwners.IsDefaultOrEmpty;
+        || !AffectedMetadataOwners.IsDefaultOrEmpty
+        || !AffectedSavedViewIds.IsDefaultOrEmpty;
 }
 
 public sealed record GraphSchemaChangeImpact(

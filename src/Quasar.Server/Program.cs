@@ -55,6 +55,7 @@ public static class QuasarHost
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphPropertyValueType>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphEdgeDirectionality>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphEdgeScope>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphEdgeLocationKind>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphBehaviorBindingKind>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphValidationSeverity>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
         });
@@ -241,10 +242,11 @@ public static class QuasarHost
             try
             {
                 var fileJson = File.ReadAllText(acceptedTechPath).Replace("\r\n", "\n", StringComparison.Ordinal);
+                var doc = GraphStudioCodec.Deserialize(fileJson);
+                var normalizedFileJson = GraphStudioCodec.Serialize(doc);
                 var builtInJson = GraphStudioCodec.Serialize(TechnologyCatalogGraphBridge.ExportExistingCatalog());
-                if (!string.Equals(fileJson, builtInJson, StringComparison.Ordinal))
+                if (!string.Equals(normalizedFileJson, builtInJson, StringComparison.Ordinal))
                 {
-                    var doc = GraphStudioCodec.Deserialize(fileJson);
                     var compiled = TechnologyCatalogGraphBridge.CompileTechnologyCatalog(doc);
                     if (compiled.Succeeded && compiled.Catalog is not null)
                         TechnologyCatalog.TryApplyValidatedOverride(compiled.Catalog, out _);

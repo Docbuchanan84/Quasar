@@ -5,13 +5,15 @@ using System.Text.RegularExpressions;
 namespace Quasar.Simulation.Graphs;
 
 /// <summary>
-/// Authoritative C# validator and safe-change impact analyzer for Graph Studio V1 documents.
-/// Separates blocking errors from authoring warnings and enforces progression DAG acyclicity across
-/// canonical nodes, cross-layer edges, and reference-mediated paths.
+/// Authoritative C# validator and safe-change impact analyzer for Graph Studio V2 documents.
+/// Separates blocking errors from authoring warnings, validates Layer -> Board -> Node hierarchy,
+/// enforces board-identity edge scopes (independent of Z), checks coplanar board overlaps, and
+/// enforces progression DAG acyclicity across the full canonical graph.
 /// </summary>
 public static class GraphStudioValidator
 {
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(200);
+    private const double OverlapEpsilon = 1e-6;
 
     public static GraphValidationReport Validate(
         GraphProjectDocument document,
@@ -41,8 +43,9 @@ public static class GraphStudioValidator
 
         var graphIds = new HashSet<string>(StringComparer.Ordinal);
         var graphMap = new Dictionary<string, GraphDefinition>(StringComparer.Ordinal);
-        var allNodeMapsByGraph = new Dictionary<string, Dictionary<string, GraphNode>>(StringComparer.Ordinal);
         var allLayerMapsByGraph = new Dictionary<string, Dictionary<string, GraphLayer>>(StringComparer.Ordinal);
+        var allBoardMapsByGraph = new Dictionary<string, Dictionary<string, GraphBoard>>(StringComparer.Ordinal);
+        var allNodeMapsByGraph = new Dictionary<string, Dictionary<string, GraphNode>>(StringComparer.Ordinal);
         var allEdgeMapsByGraph = new Dictionary<string, Dictionary<string, GraphEdge>>(StringComparer.Ordinal);
 
         foreach (var graph in SafeArray(document.Graphs))
@@ -82,8 +85,43 @@ public static class GraphStudioValidator
             }
             allLayerMapsByGraph[graph.Id] = layerMap;
 
+            var boardMap = new Dictionary<string, GraphBoard>(StringComparer.Ordinal);
+            var boardsPerLayer = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var board in SafeArray(graph.Boards))
+            {
+                if (string.IsNullOrWhiteSpace(board.Id))
+                {
+                    issues.Add(Error("missing-board-id", $"Graph '{graph.Id}' contains a board without an ID.", graph.Id));
+                    continue;
+                }
+                if (!boardMap.TryAdd(board.Id, board))
+                {
+                    issues.Add(Error("duplicate-board-id", $"Duplicate board ID '{board.Id}' in graph '{graph.Id}'.", graph.Id, board.Id));
+                    continue;
+                }
+                if (layerMap.ContainsKey(board.Id))
+                {
+                    issues.Add(Error("duplicate-entity-id", $"Board ID '{board.Id}' collides with a layer ID in graph '{graph.Id}'.", graph.Id, board.Id));
+                }
+                CheckTombstone(board.Id, "board", tombstones, issues, graph.Id);
+                if (string.IsNullOrWhiteSpace(board.Name))
+                    issues.Add(Error("missing-board-name", $"Board '{board.Id}' must have a name.", graph.Id, board.Id));
+
+                if (string.IsNullOrWhiteSpace(board.LayerId) || !layerMap.ContainsKey(board.LayerId))
+                {
+                    issues.Add(Error("dangling-board-layer",
+                        $"Board '{board.Id}' references missing parent layer '{board.LayerId}'.",
+                        graph.Id, board.Id));
+                }
+                else
+                {
+                    boardsPerLayer[board.LayerId] = boardsPerLayer.GetValueOrDefault(board.LayerId) + 1;
+                }
+            }
+            allBoardMapsByGraph[graph.Id] = boardMap;
+
             var nodeMap = new Dictionary<string, GraphNode>(StringComparer.Ordinal);
-            var nodesPerLayer = new Dictionary<string, int>(StringComparer.Ordinal);
+            var nodesPerBoard = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var node in SafeArray(graph.Nodes))
             {
                 if (string.IsNullOrWhiteSpace(node.Id))
@@ -100,15 +138,15 @@ public static class GraphStudioValidator
                 if (string.IsNullOrWhiteSpace(node.Name))
                     issues.Add(Error("missing-node-name", $"Node '{node.Id}' must have a name.", graph.Id, node.Id));
 
-                if (string.IsNullOrWhiteSpace(node.HomeLayerId) || !layerMap.ContainsKey(node.HomeLayerId))
+                if (string.IsNullOrWhiteSpace(node.HomeBoardId) || !boardMap.ContainsKey(node.HomeBoardId))
                 {
-                    issues.Add(Error("dangling-home-layer",
-                        $"Node '{node.Id}' references missing home layer '{node.HomeLayerId}'.",
+                    issues.Add(Error("dangling-home-board",
+                        $"Node '{node.Id}' references missing home board '{node.HomeBoardId}'.",
                         graph.Id, node.Id));
                 }
                 else
                 {
-                    nodesPerLayer[node.HomeLayerId] = nodesPerLayer.GetValueOrDefault(node.HomeLayerId) + 1;
+                    nodesPerBoard[node.HomeBoardId] = nodesPerBoard.GetValueOrDefault(node.HomeBoardId) + 1;
                 }
 
                 if (string.IsNullOrWhiteSpace(node.NodeTypeId) || !nodeTypes.TryGetValue(node.NodeTypeId, out var nt))
@@ -139,14 +177,21 @@ public static class GraphStudioValidator
             }
             allNodeMapsByGraph[graph.Id] = nodeMap;
 
-            // Validate graph, layer, and node metadata once nodeMap is complete so reference properties resolve cleanly.
+            // Validate graph, layer, board, and node metadata once nodeMap is complete.
             ValidateMetadata(graph.Metadata, GraphEntityTargetKind.Graph, default, propDefs, nodeMap, graph.Id, graph.Id, issues);
 
             foreach (var layer in layerMap.Values)
             {
                 ValidateMetadata(layer.Metadata, GraphEntityTargetKind.Layer, default, propDefs, nodeMap, graph.Id, layer.Id, issues);
-                if (nodesPerLayer.GetValueOrDefault(layer.Id) == 0)
-                    issues.Add(Warning("empty-layer", $"Layer '{layer.Name}' ({layer.Id}) has no canonical nodes.", graph.Id, layer.Id));
+                if (boardsPerLayer.GetValueOrDefault(layer.Id) == 0)
+                    issues.Add(Warning("empty-layer", $"Layer '{layer.Name}' ({layer.Id}) has no boards.", graph.Id, layer.Id));
+            }
+
+            foreach (var board in boardMap.Values)
+            {
+                ValidateMetadata(board.Metadata, GraphEntityTargetKind.Board, default, propDefs, nodeMap, graph.Id, board.Id, issues);
+                if (nodesPerBoard.GetValueOrDefault(board.Id) == 0)
+                    issues.Add(Warning("empty-board", $"Board '{board.Name}' ({board.Id}) has no canonical nodes.", graph.Id, board.Id));
             }
 
             foreach (var node in nodeMap.Values)
@@ -229,17 +274,18 @@ public static class GraphStudioValidator
                             graph.Id, edge.Id));
                     }
 
-                    var isCrossLayer = !string.Equals(sourceNode.HomeLayerId, targetNode.HomeLayerId, StringComparison.Ordinal);
-                    if (et.Scope == GraphEdgeScope.LocalOnly && isCrossLayer)
+                    // Edge scope is evaluated strictly by canonical HomeBoardId (never numeric Z).
+                    var isCrossBoard = !string.Equals(sourceNode.HomeBoardId, targetNode.HomeBoardId, StringComparison.Ordinal);
+                    if (et.Scope == GraphEdgeScope.SameBoardOnly && isCrossBoard)
                     {
                         issues.Add(Error("edge-scope-violation",
-                            $"Edge '{edge.Id}' ({et.Name}) is local-only but connects nodes on different home layers ('{sourceNode.HomeLayerId}' -> '{targetNode.HomeLayerId}').",
+                            $"Edge '{edge.Id}' ({et.Name}) is same-board-only but connects nodes on different boards ('{sourceNode.HomeBoardId}' -> '{targetNode.HomeBoardId}').",
                             graph.Id, edge.Id));
                     }
-                    else if (et.Scope == GraphEdgeScope.CrossLayerOnly && !isCrossLayer)
+                    else if (et.Scope == GraphEdgeScope.CrossBoardOnly && !isCrossBoard)
                     {
                         issues.Add(Error("edge-scope-violation",
-                            $"Edge '{edge.Id}' ({et.Name}) is cross-layer-only but both endpoints belong to layer '{sourceNode.HomeLayerId}'.",
+                            $"Edge '{edge.Id}' ({et.Name}) is cross-board-only but both endpoints belong to board '{sourceNode.HomeBoardId}'.",
                             graph.Id, edge.Id));
                     }
 
@@ -261,7 +307,7 @@ public static class GraphStudioValidator
                 }
             }
 
-            // Validate progression DAG acyclicity across the full canonical graph (local + cross-layer + reference-mediated).
+            // Validate progression DAG acyclicity across the full canonical graph (intra-board + sibling-board + cross-layer + ref-mediated).
             CheckDirectedCycles(
                 graph.Id,
                 nodeMap,
@@ -285,19 +331,18 @@ public static class GraphStudioValidator
                 issues);
         }
 
-        // Validate presentation: references, anchors, and layer/node presentation consistency
         ValidatePresentation(
             document.Presentation,
             tombstones,
             graphMap,
             allLayerMapsByGraph,
+            allBoardMapsByGraph,
             allNodeMapsByGraph,
             allEdgeMapsByGraph,
             edgeTypes,
             propDefs,
             issues);
 
-        // Warn on unused schema types (authoring hygiene)
         foreach (var nt in nodeTypes.Values)
         {
             if (!usedNodeTypes.Contains(nt.Id))
@@ -312,14 +357,30 @@ public static class GraphStudioValidator
         return new GraphValidationReport(issues.ToImmutable());
     }
 
-    public static bool IsCrossLayerEdge(GraphDefinition graph, GraphEdge edge)
+    public static GraphEdgeLocationKind ClassifyEdgeLocation(GraphDefinition graph, GraphEdge edge)
     {
         ArgumentNullException.ThrowIfNull(graph);
         ArgumentNullException.ThrowIfNull(edge);
         var src = SafeArray(graph.Nodes).FirstOrDefault(n => string.Equals(n.Id, edge.SourceNodeId, StringComparison.Ordinal));
         var dst = SafeArray(graph.Nodes).FirstOrDefault(n => string.Equals(n.Id, edge.TargetNodeId, StringComparison.Ordinal));
-        return src is not null && dst is not null && !string.Equals(src.HomeLayerId, dst.HomeLayerId, StringComparison.Ordinal);
+        if (src is null || dst is null)
+            return GraphEdgeLocationKind.IntraBoard;
+        if (string.Equals(src.HomeBoardId, dst.HomeBoardId, StringComparison.Ordinal))
+            return GraphEdgeLocationKind.IntraBoard;
+
+        var srcBoard = SafeArray(graph.Boards).FirstOrDefault(b => string.Equals(b.Id, src.HomeBoardId, StringComparison.Ordinal));
+        var dstBoard = SafeArray(graph.Boards).FirstOrDefault(b => string.Equals(b.Id, dst.HomeBoardId, StringComparison.Ordinal));
+        if (srcBoard is not null && dstBoard is not null && string.Equals(srcBoard.LayerId, dstBoard.LayerId, StringComparison.Ordinal))
+            return GraphEdgeLocationKind.SameLayerCrossBoard;
+
+        return GraphEdgeLocationKind.CrossLayer;
     }
+
+    public static bool IsCrossBoardEdge(GraphDefinition graph, GraphEdge edge) =>
+        ClassifyEdgeLocation(graph, edge) != GraphEdgeLocationKind.IntraBoard;
+
+    public static bool IsCrossLayerEdge(GraphDefinition graph, GraphEdge edge) =>
+        ClassifyEdgeLocation(graph, edge) == GraphEdgeLocationKind.CrossLayer;
 
     /// <summary>Computes all edges, shortcut references, and metadata references affected by deleting a canonical node.</summary>
     public static GraphDeletionImpact AnalyzeNodeDeletion(GraphProjectDocument document, string graphId, string nodeId)
@@ -327,7 +388,7 @@ public static class GraphStudioValidator
         ArgumentNullException.ThrowIfNull(document);
         var graph = SafeArray(document.Graphs).FirstOrDefault(g => string.Equals(g.Id, graphId, StringComparison.Ordinal));
         if (graph is null)
-            return new GraphDeletionImpact("node", nodeId, [], [], [], []);
+            return new GraphDeletionImpact("node", nodeId, [], [], [], [], [], []);
 
         var affectedEdges = SafeArray(graph.Edges)
             .Where(e => string.Equals(e.SourceNodeId, nodeId, StringComparison.Ordinal)
@@ -343,41 +404,29 @@ public static class GraphStudioValidator
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToImmutableArray();
 
-        var refPropIds = SafeArray(document.Schema.PropertyDefinitions)
-            .Where(p => p.ValueType == GraphPropertyValueType.Reference
-                || (p.ValueType == GraphPropertyValueType.List && p.Constraints?.ListItemType == GraphPropertyValueType.Reference))
-            .Select(p => p.Id)
-            .ToHashSet(StringComparer.Ordinal);
-
-        var affectedMetaOwners = new HashSet<string>(StringComparer.Ordinal);
-        CollectMetadataNodeReferences(graph.Metadata, $"graph:{graph.Id}", refPropIds, nodeId, affectedMetaOwners);
-        foreach (var layer in SafeArray(graph.Layers))
-            CollectMetadataNodeReferences(layer.Metadata, $"layer:{layer.Id}", refPropIds, nodeId, affectedMetaOwners);
-        foreach (var node in SafeArray(graph.Nodes))
-            if (!string.Equals(node.Id, nodeId, StringComparison.Ordinal))
-                CollectMetadataNodeReferences(node.Metadata, $"node:{node.Id}", refPropIds, nodeId, affectedMetaOwners);
-        foreach (var edge in SafeArray(graph.Edges))
-            CollectMetadataNodeReferences(edge.Metadata, $"edge:{edge.Id}", refPropIds, nodeId, affectedMetaOwners);
+        var affectedMetaOwners = CollectMetadataOwnersReferencingNodes(document, graph, new HashSet<string>(StringComparer.Ordinal) { nodeId });
 
         return new GraphDeletionImpact(
             "node",
             nodeId,
             ImmutableArray<string>.Empty,
+            ImmutableArray<string>.Empty,
             affectedEdges,
             affectedRefs,
-            [.. affectedMetaOwners.OrderBy(id => id, StringComparer.Ordinal)]);
+            affectedMetaOwners,
+            ImmutableArray<string>.Empty);
     }
 
-    /// <summary>Computes all canonical nodes, shortcut references, and incident edges affected by deleting a layer.</summary>
-    public static GraphDeletionImpact AnalyzeLayerDeletion(GraphProjectDocument document, string graphId, string layerId)
+    /// <summary>Computes all canonical nodes, incident edges, references, metadata pointers, and saved views affected by deleting a board.</summary>
+    public static GraphDeletionImpact AnalyzeBoardDeletion(GraphProjectDocument document, string graphId, string boardId)
     {
         ArgumentNullException.ThrowIfNull(document);
         var graph = SafeArray(document.Graphs).FirstOrDefault(g => string.Equals(g.Id, graphId, StringComparison.Ordinal));
         if (graph is null)
-            return new GraphDeletionImpact("layer", layerId, [], [], [], []);
+            return new GraphDeletionImpact("board", boardId, [], [], [], [], [], []);
 
         var affectedNodes = SafeArray(graph.Nodes)
-            .Where(n => string.Equals(n.HomeLayerId, layerId, StringComparison.Ordinal))
+            .Where(n => string.Equals(n.HomeBoardId, boardId, StringComparison.Ordinal))
             .Select(n => n.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToImmutableArray();
@@ -391,19 +440,90 @@ public static class GraphStudioValidator
 
         var affectedRefs = SafeArray(document.Presentation.References)
             .Where(r => string.Equals(r.GraphId, graphId, StringComparison.Ordinal)
-                && (string.Equals(r.HostLayerId, layerId, StringComparison.Ordinal)
+                && (string.Equals(r.HostBoardId, boardId, StringComparison.Ordinal)
                     || affectedNodeSet.Contains(r.CanonicalNodeId)))
             .Select(r => r.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+        var affectedMetaOwners = CollectMetadataOwnersReferencingNodes(document, graph, affectedNodeSet);
+
+        var affectedViews = SafeArray(document.Presentation.SavedViews)
+            .Where(v => string.Equals(v.GraphId, graphId, StringComparison.Ordinal)
+                && (string.Equals(v.IsolatedBoardId, boardId, StringComparison.Ordinal)
+                    || SafeArray(v.HiddenBoardIds).Contains(boardId)))
+            .Select(v => v.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+        return new GraphDeletionImpact(
+            "board",
+            boardId,
+            ImmutableArray<string>.Empty,
+            affectedNodes,
+            affectedEdges,
+            affectedRefs,
+            affectedMetaOwners,
+            affectedViews);
+    }
+
+    /// <summary>Computes all child boards, canonical nodes, edges, references, metadata pointers, and saved views affected by deleting a layer.</summary>
+    public static GraphDeletionImpact AnalyzeLayerDeletion(GraphProjectDocument document, string graphId, string layerId)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        var graph = SafeArray(document.Graphs).FirstOrDefault(g => string.Equals(g.Id, graphId, StringComparison.Ordinal));
+        if (graph is null)
+            return new GraphDeletionImpact("layer", layerId, [], [], [], [], [], []);
+
+        var affectedBoards = SafeArray(graph.Boards)
+            .Where(b => string.Equals(b.LayerId, layerId, StringComparison.Ordinal))
+            .Select(b => b.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToImmutableArray();
+        var affectedBoardSet = affectedBoards.ToHashSet(StringComparer.Ordinal);
+
+        var affectedNodes = SafeArray(graph.Nodes)
+            .Where(n => affectedBoardSet.Contains(n.HomeBoardId))
+            .Select(n => n.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToImmutableArray();
+        var affectedNodeSet = affectedNodes.ToHashSet(StringComparer.Ordinal);
+
+        var affectedEdges = SafeArray(graph.Edges)
+            .Where(e => affectedNodeSet.Contains(e.SourceNodeId) || affectedNodeSet.Contains(e.TargetNodeId))
+            .Select(e => e.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+        var affectedRefs = SafeArray(document.Presentation.References)
+            .Where(r => string.Equals(r.GraphId, graphId, StringComparison.Ordinal)
+                && (affectedBoardSet.Contains(r.HostBoardId)
+                    || affectedNodeSet.Contains(r.CanonicalNodeId)))
+            .Select(r => r.Id)
+            .OrderBy(id => id, StringComparer.Ordinal)
+            .ToImmutableArray();
+
+        var affectedMetaOwners = CollectMetadataOwnersReferencingNodes(document, graph, affectedNodeSet);
+
+        var affectedViews = SafeArray(document.Presentation.SavedViews)
+            .Where(v => string.Equals(v.GraphId, graphId, StringComparison.Ordinal)
+                && (string.Equals(v.IsolatedLayerId, layerId, StringComparison.Ordinal)
+                    || SafeArray(v.HiddenLayerIds).Contains(layerId)
+                    || (v.IsolatedBoardId is not null && affectedBoardSet.Contains(v.IsolatedBoardId))
+                    || SafeArray(v.HiddenBoardIds).Any(affectedBoardSet.Contains)))
+            .Select(v => v.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToImmutableArray();
 
         return new GraphDeletionImpact(
             "layer",
             layerId,
+            affectedBoards,
             affectedNodes,
             affectedEdges,
             affectedRefs,
-            ImmutableArray<string>.Empty);
+            affectedMetaOwners,
+            affectedViews);
     }
 
     /// <summary>Computes every entity affected by deleting or incompatibly altering a schema type or property definition.</summary>
@@ -445,6 +565,9 @@ public static class GraphStudioValidator
                     foreach (var layer in SafeArray(graph.Layers))
                         if (layer.Metadata?.ContainsKey(schemaElementId) == true)
                             affected.Add($"layer:{layer.Id}");
+                    foreach (var board in SafeArray(graph.Boards))
+                        if (board.Metadata?.ContainsKey(schemaElementId) == true)
+                            affected.Add($"board:{board.Id}");
                     foreach (var node in SafeArray(graph.Nodes))
                         if (node.Metadata?.ContainsKey(schemaElementId) == true)
                             affected.Add($"node:{node.Id}");
@@ -469,6 +592,40 @@ public static class GraphStudioValidator
             ? $"No entities reference {schemaElementKind} '{schemaElementId}'."
             : $"{ordered.Length} entity/schema reference(s) use {schemaElementKind} '{schemaElementId}' and require explicit migration or confirmation.";
         return new GraphSchemaChangeImpact(schemaElementKind, schemaElementId, ordered, summary);
+    }
+
+    private static ImmutableArray<string> CollectMetadataOwnersReferencingNodes(
+        GraphProjectDocument document,
+        GraphDefinition graph,
+        HashSet<string> doomedNodeIds)
+    {
+        if (doomedNodeIds.Count == 0)
+            return ImmutableArray<string>.Empty;
+
+        var refPropIds = SafeArray(document.Schema.PropertyDefinitions)
+            .Where(p => p.ValueType == GraphPropertyValueType.Reference
+                || (p.ValueType == GraphPropertyValueType.List && p.Constraints?.ListItemType == GraphPropertyValueType.Reference))
+            .Select(p => p.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        if (refPropIds.Count == 0)
+            return ImmutableArray<string>.Empty;
+
+        var affectedMetaOwners = new HashSet<string>(StringComparer.Ordinal);
+        CollectMetadataNodeReferences(graph.Metadata, $"graph:{graph.Id}", refPropIds, doomedNodeIds, affectedMetaOwners);
+        foreach (var layer in SafeArray(graph.Layers))
+            CollectMetadataNodeReferences(layer.Metadata, $"layer:{layer.Id}", refPropIds, doomedNodeIds, affectedMetaOwners);
+        foreach (var board in SafeArray(graph.Boards))
+            CollectMetadataNodeReferences(board.Metadata, $"board:{board.Id}", refPropIds, doomedNodeIds, affectedMetaOwners);
+        foreach (var node in SafeArray(graph.Nodes))
+            if (!doomedNodeIds.Contains(node.Id))
+                CollectMetadataNodeReferences(node.Metadata, $"node:{node.Id}", refPropIds, doomedNodeIds, affectedMetaOwners);
+        foreach (var edge in SafeArray(graph.Edges))
+            CollectMetadataNodeReferences(edge.Metadata, $"edge:{edge.Id}", refPropIds, doomedNodeIds, affectedMetaOwners);
+        foreach (var reference in SafeArray(document.Presentation.References))
+            if (string.Equals(reference.GraphId, graph.Id, StringComparison.Ordinal))
+                CollectMetadataNodeReferences(reference.Metadata, $"reference:{reference.Id}", refPropIds, doomedNodeIds, affectedMetaOwners);
+
+        return [.. affectedMetaOwners.OrderBy(id => id, StringComparer.Ordinal)];
     }
 
     private static void ValidatePackHeader(
@@ -593,7 +750,6 @@ public static class GraphStudioValidator
             nodeTypeProps[nt.Id] = validProps.ToImmutable();
         }
 
-        // Verify Reference property targetNodeTypeIds now that nodeTypes are indexed
         foreach (var prop in propDefs.Values)
         {
             if (prop.Constraints is not null)
@@ -732,6 +888,7 @@ public static class GraphStudioValidator
         HashSet<string> tombstones,
         Dictionary<string, GraphDefinition> graphMap,
         Dictionary<string, Dictionary<string, GraphLayer>> allLayerMapsByGraph,
+        Dictionary<string, Dictionary<string, GraphBoard>> allBoardMapsByGraph,
         Dictionary<string, Dictionary<string, GraphNode>> allNodeMapsByGraph,
         Dictionary<string, Dictionary<string, GraphEdge>> allEdgeMapsByGraph,
         Dictionary<string, GraphEdgeType> edgeTypes,
@@ -739,7 +896,7 @@ public static class GraphStudioValidator
         ImmutableArray<GraphValidationIssue>.Builder issues)
     {
         var refMap = new Dictionary<string, GraphNodeReference>(StringComparer.Ordinal);
-        var refPlacementsPerGraph = new HashSet<(string GraphId, string CanonicalNodeId, string HostLayerId)>();
+        var refPlacementsPerGraph = new HashSet<(string GraphId, string CanonicalNodeId, string HostBoardId)>();
 
         foreach (var reference in SafeArray(presentation.References))
         {
@@ -761,29 +918,29 @@ public static class GraphStudioValidator
                 continue;
             }
 
-            var layerMap = allLayerMapsByGraph[reference.GraphId];
+            var boardMap = allBoardMapsByGraph[reference.GraphId];
             var nodeMap = allNodeMapsByGraph[reference.GraphId];
 
-            if (!layerMap.ContainsKey(reference.HostLayerId))
+            if (!boardMap.ContainsKey(reference.HostBoardId))
             {
-                issues.Add(Error("dangling-reference-layer", $"Reference '{reference.Id}' targets missing host layer '{reference.HostLayerId}'.", reference.GraphId, reference.Id));
+                issues.Add(Error("dangling-reference-board", $"Reference '{reference.Id}' targets missing host board '{reference.HostBoardId}'.", reference.GraphId, reference.Id));
             }
 
             if (!nodeMap.TryGetValue(reference.CanonicalNodeId, out var canonicalNode))
             {
                 issues.Add(Error("dangling-reference-node", $"Reference '{reference.Id}' targets missing canonical node '{reference.CanonicalNodeId}'.", reference.GraphId, reference.Id));
             }
-            else if (string.Equals(canonicalNode.HomeLayerId, reference.HostLayerId, StringComparison.Ordinal))
+            else if (string.Equals(canonicalNode.HomeBoardId, reference.HostBoardId, StringComparison.Ordinal))
             {
-                issues.Add(Error("reference-on-home-layer",
-                    $"Reference '{reference.Id}' places node '{canonicalNode.Id}' onto its own home layer '{canonicalNode.HomeLayerId}'.",
+                issues.Add(Error("reference-on-home-board",
+                    $"Reference '{reference.Id}' places node '{canonicalNode.Id}' onto its own home board '{canonicalNode.HomeBoardId}'.",
                     reference.GraphId, reference.Id));
             }
 
-            if (!refPlacementsPerGraph.Add((reference.GraphId, reference.CanonicalNodeId, reference.HostLayerId)))
+            if (!refPlacementsPerGraph.Add((reference.GraphId, reference.CanonicalNodeId, reference.HostBoardId)))
             {
-                issues.Add(Warning("duplicate-reference-on-layer",
-                    $"Canonical node '{reference.CanonicalNodeId}' has multiple shortcut references on layer '{reference.HostLayerId}'.",
+                issues.Add(Warning("duplicate-reference-on-board",
+                    $"Canonical node '{reference.CanonicalNodeId}' has multiple shortcut references on board '{reference.HostBoardId}'.",
                     reference.GraphId, reference.Id));
             }
 
@@ -854,11 +1011,72 @@ public static class GraphStudioValidator
         {
             foreach (var (layerId, lp) in presentation.Layers)
             {
-                if (!double.IsFinite(lp.StackZ) || lp.Width <= 0 || lp.Height <= 0 || lp.Opacity < 0 || lp.Opacity > 1)
+                if (!double.IsFinite(lp.StackZ))
                 {
                     issues.Add(Error("invalid-layer-presentation",
-                        $"Layer presentation '{layerId}' has invalid dimensions, opacity, or stackZ.",
+                        $"Layer presentation '{layerId}' has non-finite stackZ.",
                         entityId: layerId));
+                }
+            }
+        }
+
+        if (presentation.Boards is not null)
+        {
+            foreach (var (boardId, bp) in presentation.Boards)
+            {
+                if (!double.IsFinite(bp.OriginX)
+                    || !double.IsFinite(bp.OriginY)
+                    || !double.IsFinite(bp.Width)
+                    || !double.IsFinite(bp.Height)
+                    || bp.Width <= 0
+                    || bp.Height <= 0
+                    || !double.IsFinite(bp.Opacity)
+                    || bp.Opacity < 0
+                    || bp.Opacity > 1)
+                {
+                    issues.Add(Error("invalid-board-presentation",
+                        $"Board presentation '{boardId}' has invalid origin, dimensions, or opacity.",
+                        entityId: boardId));
+                }
+            }
+        }
+
+        // Detect coplanar board overlaps within each parent layer (warning only; never destructive).
+        if (presentation.Boards is not null)
+        {
+            foreach (var (graphId, boardMap) in allBoardMapsByGraph)
+            {
+                foreach (var group in boardMap.Values.GroupBy(b => b.LayerId, StringComparer.Ordinal))
+                {
+                    var positioned = group
+                        .OrderBy(b => b.Id, StringComparer.Ordinal)
+                        .Select(b => (Board: b, HasPres: presentation.Boards.TryGetValue(b.Id, out var bp), Pres: bp))
+                        .Where(x => x.HasPres
+                            && x.Pres is not null
+                            && double.IsFinite(x.Pres.OriginX)
+                            && double.IsFinite(x.Pres.OriginY)
+                            && double.IsFinite(x.Pres.Width) && x.Pres.Width > 0
+                            && double.IsFinite(x.Pres.Height) && x.Pres.Height > 0)
+                        .ToArray();
+
+                    for (var i = 0; i < positioned.Length; i++)
+                    {
+                        var a = positioned[i];
+                        var pa = a.Pres!;
+                        for (var j = i + 1; j < positioned.Length; j++)
+                        {
+                            var b = positioned[j];
+                            var pb = b.Pres!;
+                            var overlapX = Math.Abs(pa.OriginX - pb.OriginX) < (pa.Width + pb.Width) * 0.5 - OverlapEpsilon;
+                            var overlapY = Math.Abs(pa.OriginY - pb.OriginY) < (pa.Height + pb.Height) * 0.5 - OverlapEpsilon;
+                            if (overlapX && overlapY)
+                            {
+                                issues.Add(Warning("board-overlap",
+                                    $"Board '{a.Board.Name}' ({a.Board.Id}) overlaps coplanar sibling '{b.Board.Name}' ({b.Board.Id}) on layer '{group.Key}'.",
+                                    graphId, a.Board.Id));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -873,6 +1091,40 @@ public static class GraphStudioValidator
                         $"Node presentation '{nodeId}' has non-finite coordinates.",
                         entityId: nodeId));
                 }
+            }
+        }
+
+        var savedViewIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var view in SafeArray(presentation.SavedViews))
+        {
+            if (string.IsNullOrWhiteSpace(view.Id))
+            {
+                issues.Add(Error("missing-saved-view-id", "Saved view is missing a stable ID."));
+                continue;
+            }
+            if (!savedViewIds.Add(view.Id))
+            {
+                issues.Add(Error("duplicate-saved-view-id", $"Duplicate saved view ID '{view.Id}'.", view.GraphId, view.Id));
+                continue;
+            }
+            CheckTombstone(view.Id, "saved-view", tombstones, issues, view.GraphId);
+            if (!graphMap.ContainsKey(view.GraphId))
+            {
+                issues.Add(Error("dangling-saved-view-graph", $"Saved view '{view.Id}' references missing graph '{view.GraphId}'.", view.GraphId, view.Id));
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(view.IsolatedLayerId) && !allLayerMapsByGraph[view.GraphId].ContainsKey(view.IsolatedLayerId))
+            {
+                issues.Add(Warning("dangling-saved-view-layer", $"Saved view '{view.Name}' ({view.Id}) isolates missing layer '{view.IsolatedLayerId}'.", view.GraphId, view.Id));
+            }
+            if (!string.IsNullOrWhiteSpace(view.IsolatedBoardId) && !allBoardMapsByGraph[view.GraphId].ContainsKey(view.IsolatedBoardId))
+            {
+                issues.Add(Warning("dangling-saved-view-board", $"Saved view '{view.Name}' ({view.Id}) isolates missing board '{view.IsolatedBoardId}'.", view.GraphId, view.Id));
+            }
+            if (!double.IsFinite(view.CameraTargetX) || !double.IsFinite(view.CameraTargetY) || !double.IsFinite(view.CameraTargetZ)
+                || !double.IsFinite(view.CameraAlpha) || !double.IsFinite(view.CameraBeta) || !double.IsFinite(view.CameraRadius) || view.CameraRadius <= 0)
+            {
+                issues.Add(Error("invalid-saved-view-camera", $"Saved view '{view.Id}' has invalid camera coordinates or radius.", view.GraphId, view.Id));
             }
         }
     }
@@ -901,7 +1153,6 @@ public static class GraphStudioValidator
         foreach (var list in adj.Values)
             list.Sort(StringComparer.Ordinal);
 
-        // 0 = unvisited, 1 = visiting (on stack), 2 = visited
         var state = new Dictionary<string, int>(StringComparer.Ordinal);
         var stack = new List<string>();
         var reportedCycles = new HashSet<string>(StringComparer.Ordinal);
@@ -954,7 +1205,6 @@ public static class GraphStudioValidator
         string entityId,
         ImmutableArray<GraphValidationIssue>.Builder issues)
     {
-        // Check required properties attached to this entity type (or global for target kinds without explicit types)
         IEnumerable<GraphPropertyDefinition> requiredProps = targetKind is GraphEntityTargetKind.Node or GraphEntityTargetKind.Edge
             ? SafeArray(attachedPropertyIds)
                 .Where(propDefs.ContainsKey)
@@ -1032,10 +1282,7 @@ public static class GraphStudioValidator
                         if (!Regex.IsMatch(text, constraints.Pattern, RegexOptions.None, RegexTimeout))
                             issues.Add(Error("property-constraint-violation", $"Property '{def.Id}' on '{entityId}' does not match pattern '{constraints.Pattern}'.", graphId, entityId, def.Id));
                     }
-                    catch (ArgumentException)
-                    {
-                        // Invalid regex patterns are already reported by ValidateSchema ('invalid-property-pattern').
-                    }
+                    catch (ArgumentException) { }
                     catch (RegexMatchTimeoutException)
                     {
                         issues.Add(Error("property-constraint-violation", $"Property '{def.Id}' pattern evaluation timed out.", graphId, entityId, def.Id));
@@ -1157,7 +1404,7 @@ public static class GraphStudioValidator
         ImmutableDictionary<string, JsonElement>? metadata,
         string ownerTag,
         HashSet<string> refPropIds,
-        string targetNodeId,
+        HashSet<string> targetNodeIds,
         HashSet<string> affected)
     {
         if (metadata is null || refPropIds.Count == 0)
@@ -1167,7 +1414,7 @@ public static class GraphStudioValidator
         {
             if (!refPropIds.Contains(propId))
                 continue;
-            if (val.ValueKind == JsonValueKind.String && string.Equals(val.GetString(), targetNodeId, StringComparison.Ordinal))
+            if (val.ValueKind == JsonValueKind.String && val.GetString() is string s && targetNodeIds.Contains(s))
             {
                 affected.Add($"{ownerTag}:{propId}");
             }
@@ -1175,7 +1422,7 @@ public static class GraphStudioValidator
             {
                 foreach (var item in val.EnumerateArray())
                 {
-                    if (item.ValueKind == JsonValueKind.String && string.Equals(item.GetString(), targetNodeId, StringComparison.Ordinal))
+                    if (item.ValueKind == JsonValueKind.String && item.GetString() is string itemStr && targetNodeIds.Contains(itemStr))
                     {
                         affected.Add($"{ownerTag}:{propId}");
                         break;
