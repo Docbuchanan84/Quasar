@@ -63,6 +63,13 @@ at `/` because it does not contain built client assets. Stop with Ctrl+C. Do not
 start the development backend while the published host already uses port 5080.
 See [HOSTING.md](HOSTING.md) for a built single-origin client/API publication.
 
+## Agent playtesting
+
+The [MCP installer and playtest guide](QUASAR_MCP.md) covers Windows
+registration for Codex and Antigravity, disposable campaigns, and the optional
+Tailscale connection. Standard verification exercises the MCP protocol and
+gameplay API against a fresh disposable host.
+
 ## Prepared frontend
 
 React/React DOM 19.3.1, TypeScript 7.0.2, and Vite 8.3.6 form the initial browser

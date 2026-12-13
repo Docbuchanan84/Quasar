@@ -103,6 +103,14 @@ checks. See [development setup](docs/DEVELOPMENT_SETUP.md) and the disposable
 [campaign](docs/CAMPAIGN_LIFECYCLE.md#verification) and
 [course planning](docs/COURSE_PLOTTING.md#verification) browser checks.
 
+## Play and test with an agent
+
+Install Quasar's MCP server for Codex and Antigravity with
+`./scripts/Install-QuasarMcp.ps1`. Agents can inspect state, preview and
+issue orders, and advance time in a disposable campaign or connect to your
+live Tailscale game. See the [MCP guide](docs/QUASAR_MCP.md) for setup,
+examples, and the copyable skill.
+
 ## Project records
 
 - [Parametric engineering designers](docs/PARAMETRIC_ENGINEERING_DESIGN.md)

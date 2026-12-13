@@ -105,6 +105,15 @@ PowerShell process. For manual starts, keep the host terminal open. Published
 files live under `%LOCALAPPDATA%\Quasar\host`, outside the OneDrive checkout.
 Do not run the development backend on port 5080 while the published host uses it.
 
+## Agent gameplay and API testing
+
+Use the [quasar-playtest skill](.agents/skills/quasar-playtest/SKILL.md)
+and [MCP guide](docs/QUASAR_MCP.md). The `quasar` MCP connection runs a
+disposable campaign from the installed worktree build. The `quasar-live`
+connection plays the owner's Tailscale game when requested. Call
+`quasar_status` before acting and use the game's identifiers and revisions
+for commands. Run browser and device checks for rendering and interaction.
+
 ## Commands on this Windows PC
 
 Use PowerShell 7 (`pwsh`). If your agent shell defaults to Windows PowerShell 5.1 (for example Antigravity's terminal), invoke scripts through `pwsh -NoProfile -File <script>`. These scripts resolve paths from their own location:
