@@ -1,18 +1,32 @@
-using System.Globalization;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
 
 namespace Quasar.Mcp;
 
-internal sealed partial class QuasarGame(HttpClient api, ICollection<EndpointDataSource> endpoints, bool live) : IDisposable
+internal sealed partial class QuasarGame(
+    HttpClient api,
+    ICollection<EndpointDataSource> endpoints,
+    IServiceProviderIsService serviceCheck,
+    bool live) : IDisposable
 {
-    private const int MaxOutputCharacters = 24_000;
+    public const int DefaultMaxOutputCharacters = 12_000;
+    public const int HardMaxOutputCharacters = 24_000;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOmitNulls = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
     private readonly SemaphoreSlim writes = new(1);
+    private readonly RouteInspector inspector = new(endpoints, serviceCheck);
+
     public string ClientId { get; } = Guid.NewGuid().ToString();
     public bool Live { get; } = live;
     public string Target => Live ? "live" : "disposable";
@@ -28,18 +42,12 @@ internal sealed partial class QuasarGame(HttpClient api, ICollection<EndpointDat
         return true;
     }
 
-    public string[] Routes(string? prefix) =>
-        [.. endpoints.SelectMany(source => source.Endpoints).OfType<RouteEndpoint>()
-            .SelectMany(endpoint =>
-            {
-                var path = endpoint.RoutePattern.RawText;
-                var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods;
-                return path is not null && IsGameRoute(path) && methods is not null
-                    && (prefix is null || path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                    ? methods.Where(method => method is "GET" or "POST").Select(method => $"{method} {path}")
-                    : [];
-            })
-            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    public string[] Routes(string? prefix) => inspector.ListRoutes(prefix, IsGameRoute);
+
+    public object[] GroupedRoutes(string? prefix) => inspector.GroupRoutes(prefix, IsGameRoute);
+
+    public object[] DescribeRoutes(string? path, string? prefix, int maxResults = 12) =>
+        inspector.DescribeRoutes(path, prefix, IsGameRoute, maxResults);
 
     public async Task<CallToolResult> Mutate(Func<Task<CallToolResult>> action, CancellationToken cancellationToken)
     {
@@ -77,66 +85,108 @@ internal sealed partial class QuasarGame(HttpClient api, ICollection<EndpointDat
         return new((int)response.StatusCode, data);
     }
 
-    public static CallToolResult Result(GameResponse response, string[]? select = null)
+    public static CallToolResult Result(
+        GameResponse response,
+        string[]? select = null,
+        bool shape = false,
+        bool omitNulls = false,
+        int? maxChars = null,
+        object? extraDelta = null)
     {
+        var limit = ClampLimit(maxChars);
         var value = response.Data;
-        if (response.Succeeded && value is { } document && select is { Length: > 0 })
+
+        if (response.Succeeded && value is { } document)
         {
-            var selected = new Dictionary<string, JsonElement?>();
-            foreach (var pointer in select)
-                selected[pointer] = ValueAt(document, pointer);
-            return Text(new
+            if (shape)
             {
-                status = response.Status,
-                data = selected,
-                missingPointers = selected.Where(entry => entry.Value is null).Select(entry => entry.Key).ToArray()
-            });
+                return Text(new
+                {
+                    status = response.Status,
+                    shape = JsonQuery.Outline(document, maxDepth: 3)
+                }, maxChars: limit);
+            }
+
+            if (select is { Length: > 0 })
+            {
+                var (selected, missingPointers) = JsonQuery.Select(document, select, omitNulls);
+                if (extraDelta is not null)
+                {
+                    return Text(new
+                    {
+                        status = response.Status,
+                        data = selected,
+                        missingPointers,
+                        delta = extraDelta
+                    }, maxChars: limit);
+                }
+
+                return Text(new
+                {
+                    status = response.Status,
+                    data = selected,
+                    missingPointers
+                }, maxChars: limit);
+            }
         }
-        var result = JsonSerializer.Serialize(new { status = response.Status, data = value }, Json);
-        return result.Length <= MaxOutputCharacters
-            ? Content(result, !response.Succeeded)
-            : Text(new
-            {
-                status = response.Status,
-                responseOmitted = true,
-                keys = value is { ValueKind: JsonValueKind.Object } obj
-                    ? obj.EnumerateObject().Select(property => property.Name).Take(50).ToArray() : null,
-                count = value is { ValueKind: JsonValueKind.Array } array ? array.GetArrayLength() : (int?)null,
-                detail = "Response is larger than the tool output limit. Read selected JSON pointers or request a smaller page. "
-                    + "If this was a POST, check the resulting state before issuing any further command."
-            }, !response.Succeeded);
+
+        object? payloadData = value is { } doc && omitNulls ? JsonQuery.ToNode(doc, omitNulls: true) : value;
+        var envelope = extraDelta is null
+            ? (object)new { status = response.Status, data = payloadData }
+            : new { status = response.Status, data = payloadData, delta = extraDelta };
+
+        var result = JsonSerializer.Serialize(envelope, Json);
+        if (result.Length <= limit)
+            return Content(result, !response.Succeeded);
+
+        var outline = value is { } largeDoc ? JsonQuery.Outline(largeDoc, maxDepth: 2) : null;
+        var omittedPayload = new
+        {
+            status = response.Status,
+            responseOmitted = true,
+            chars = result.Length,
+            keys = value is { ValueKind: JsonValueKind.Object } obj
+                ? obj.EnumerateObject().Select(property => property.Name).Take(50).ToArray() : null,
+            count = value is { ValueKind: JsonValueKind.Array } array ? array.GetArrayLength() : (int?)null,
+            shape = outline,
+            detail = $"Response ({result.Length} chars) exceeds output limit ({limit} chars). Use select (pointers, /*/{{a,b}}, [k=v], [-5:]) or shape:true. "
+                + "If this was a POST, inspect resulting state before issuing another command."
+        };
+        var omittedJson = JsonSerializer.Serialize(omittedPayload, JsonOmitNulls);
+        if (omittedJson.Length <= HardMaxOutputCharacters)
+            return Content(omittedJson, !response.Succeeded);
+
+        return Text(new
+        {
+            status = response.Status,
+            responseOmitted = true,
+            chars = result.Length,
+            keys = value is { ValueKind: JsonValueKind.Object } objFallback
+                ? objFallback.EnumerateObject().Select(property => property.Name).Take(50).ToArray() : null,
+            count = value is { ValueKind: JsonValueKind.Array } arrFallback ? arrFallback.GetArrayLength() : (int?)null,
+            shape = value is { } dFallback ? JsonQuery.Outline(dFallback, maxDepth: 1) : null,
+            detail = "Response exceeds the tool output limit. Narrow your select pointers or page size."
+        }, !response.Succeeded, omitNulls: true, maxChars: HardMaxOutputCharacters);
     }
 
-    public static CallToolResult Text(object value, bool isError = false)
+    public static CallToolResult Text(object value, bool isError = false, bool omitNulls = false, int? maxChars = null)
     {
-        var result = JsonSerializer.Serialize(value, Json);
-        return result.Length <= MaxOutputCharacters
+        var limit = ClampLimit(maxChars);
+        var result = JsonSerializer.Serialize(value, omitNulls ? JsonOmitNulls : Json);
+        return result.Length <= limit
             ? Content(result, isError)
-            : Content("""{"responseOmitted":true,"detail":"Use fewer or narrower JSON pointers or a smaller page. If this was a POST, inspect state before issuing another command."}""", isError);
+            : Content("""{"responseOmitted":true,"detail":"Use fewer or narrower select expressions or a smaller page. If this was a POST, inspect state before issuing another command."}""", isError);
     }
+
+    public static int ClampLimit(int? maxChars) =>
+        maxChars is { } requested
+            ? Math.Clamp(requested, 1_000, HardMaxOutputCharacters)
+            : DefaultMaxOutputCharacters;
 
     private static CallToolResult Content(string text, bool isError) =>
         new() { IsError = isError, Content = [new TextContentBlock { Text = text }] };
 
-    private static JsonElement? ValueAt(JsonElement value, string pointer)
-    {
-        if (pointer.Length == 0) return value;
-        if (!pointer.StartsWith('/')) return null;
-        foreach (var token in pointer[1..].Split('/'))
-        {
-            var key = token.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
-            if (value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var property))
-                value = property;
-            else if (value.ValueKind == JsonValueKind.Array
-                && int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var index)
-                && index < value.GetArrayLength())
-                value = value[index];
-            else return null;
-        }
-        return value;
-    }
-
-    private bool IsGameRoute(string path)
+    public bool IsGameRoute(string path)
     {
         var route = new Microsoft.AspNetCore.Http.PathString(path);
         return route == "/api/health"

@@ -45,50 +45,67 @@ HTTPS origin to enable live gameplay.
 | `quasar-live` | Inspecting or playing the owner's Tailscale game | Gameplay and saves are shared with the browser and other live clients. |
 
 Use `quasar_status` on live before issuing a command. If the game is at the
-main menu, use `quasar_resume` with the intended saved campaign ID. Find it in
-`continueTarget` or inspect `/api/shell/state` with `select: ["/storedCampaigns/0"]`.
-Live routes depend on the deployed Quasar build. The disposable connection
-also exposes local Graph Studio authoring routes.
+main menu, use `quasar_resume` with the intended saved campaign ID from
+`continueTarget` or the compact `saves` list returned by `quasar_status` (or
+`quasar_brief` with `scope: "saves"`). Live routes depend on the deployed Quasar
+build. The disposable connection also exposes local Graph Studio authoring routes.
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `quasar_status` | Identifies the connection and shows the foreground campaign, continue target, revisions, clock status, and save count. |
-| `quasar_routes` | Lists GET and POST route templates in the installed build. Filter with `prefix: "/api/universe/economy"` or another part of the game. |
-| `quasar_start` | Creates a disposable Pathfinder campaign or a seeded universe. A fixed 32-digit hex seed makes seeded playtests repeatable. |
-| `quasar_resume` | Opens the specified save using the game's Continue behavior, or reports the session if it is already loaded. |
-| `quasar_read` | Reads a game route or requests a GET preview. Supply query parameters as strings in `query`. |
-| `quasar_write` | Sends a JSON command and returns the result. It supplies a browser identity for legacy lab commands when omitted. |
-| `quasar_advance` | Advances time once using the current campaign version. In legacy, it runs the regular Once clock and reports its stop. In seeded, it calls the interval advance endpoint. |
+| `quasar_status` | Identifies the connection and shows the foreground campaign, continue target, revisions, clock status, save count, and compact saved-campaign summaries (`saves`). |
+| `quasar_routes` | Lists, groups (`grouped: true`), or describes (`path: "POST /api/..."` or `describe: true`) gameplay API routes from the installed build, including query/route params and POST JSON body schemas via reflection. |
+| `quasar_brief` | Computes a compact, high-signal campaign digest (~300–600 tokens) in one call across scopes: `overview`, `fleet`, `economy`, `engineering`, `events`, or `saves`. |
+| `quasar_batch` | Executes up to 8 read-only GET gameplay requests in a single turn with per-request `select` or `shape: true` projections. |
+| `quasar_start` | Creates a disposable Pathfinder campaign or a seeded universe (optional fixed 32-digit hex seed and optional `select`). |
+| `quasar_resume` | Opens the specified save using the game's Continue behavior, or reports the session if already loaded (optional `select`). |
+| `quasar_read` | Reads a game route or requests a GET preview. Supports extended `select` queries, `shape: true` structural outline, `omitNulls` (default `true`), and `maxChars` (default `12000`, max `24000`). |
+| `quasar_write` | Sends a JSON command and returns the result (supports `select`, `omitNulls`, and `maxChars`). Supplies a browser identity for legacy lab commands when omitted. |
+| `quasar_advance` | Advances time using the current campaign version. Supports optional `select`, `diff: true` (elapsed delta and new events), and seeded `until: "anyEvent" \| "interrupt"` with `stepSeconds`. |
 
-Read and write tools report the HTTP status. Supply JSON pointers such as
-`/world/elapsedTicks` or `/items/0/id` in `select` to return a small response.
-If the tool omits an oversized result after a write, inspect state before
-issuing another command. Do the same after a timeout or disconnection.
-On a version conflict, refresh state and review the command.
+## Token-saving query syntax (`select` & `shape`)
+
+`quasar_read`, `quasar_write`, `quasar_batch`, `quasar_start`, `quasar_resume`,
+and `quasar_advance` accept RFC 6901 JSON pointers plus compact query extensions:
+
+- **Exact pointer:** `/world/elapsedTicks`, `/fastest/previewId`
+- **Wildcard tabular projection:** `/world/objects/*/{id,name,kind}` returns
+  `{"columns":["id","name","kind"],"rows":[...]}` to avoid repeating JSON keys.
+- **Equality/inequality filter:** `/world/objects[id=planet-earth]/0/name` or
+  `/spacecraft[mapThrusting=true]/{id,name}`
+- **Array slice:** `/items[-5:]/{sequence,kind,message}` or `/world/objects[0:3]/{id,name}`
+- **Structural outline (`shape: true`):** returns a compact tree with array
+  counts, sample element keys, and approximate character sizes before querying.
+- **Oversized fallback:** if a response exceeds `maxChars`, the server returns
+  `responseOmitted: true` along with `chars` and a 2-level `shape` outline so
+  the next `select` call succeeds immediately. If a POST response is omitted,
+  inspect resulting state before issuing another command.
 
 ## First playtest
 
-1. On `quasar`, call `quasar_start` with `{"family":"legacy"}`. Read
-   `quasar_status` and inspect `/api/lab` using
-   `select: ["/world/ship", "/world/elapsedTicks"]`.
-2. Use `quasar_read` on `/api/lab/course-preview`, with
+1. On `quasar`, call `quasar_start` with `{"family":"legacy"}`. Call
+   `quasar_brief` (`scope: "overview"`) to see the clock, version, ship, and
+   bodies in one compact call.
+2. Inspect route parameters if needed with `quasar_routes` and
+   `path: "GET /api/lab/course-preview"`.
+3. Use `quasar_read` on `/api/lab/course-preview`, with
    `{"mode":"auto","shipId":"ship-pathfinder","destinationId":"planet-earth","arrivalKind":"approach"}`
    in `query`. Select `/fastest/previewId`, `/fastest/instanceId`,
    `/fastest/revision`, `/fastest/trajectory/travelSeconds`, and
    `/fastest/trajectory/fuel`. Review the route and fuel estimate.
-3. To issue that order, send `quasar_write` to `/api/lab/commands` with the
+4. To issue that order, send `quasar_write` to `/api/lab/commands` with the
    preview's `instanceId`, `revision`, and `previewId`, plus
    `operation: "commit-course"` and `shipId: "ship-pathfinder"`. Select
    `/revision` and `/world/trajectory/arrivalTicks`.
-4. With the current version, call `quasar_advance` with
-   `family: "legacy"` and `seconds: 60`. Check elapsed ticks and any interrupt.
+5. With the current version, call `quasar_advance` with
+   `family: "legacy"`, `seconds: 60`, and `diff: true`.
 
 For economy and engineering, start a seeded campaign with
-`seedHex: "0000000000000000000000000000002a"`. Inspect its active system IDs
-and use `quasar_routes` with `/api/universe/economy` or
-`/api/universe/engineering`. See [scoped universe API](SCOPED_UNIVERSE_API.md),
+`seedHex: "0000000000000000000000000000002a"`. Use `quasar_brief` (`overview`,
+`fleet`, `economy`, `engineering`, `events`), `quasar_batch`, and
+`quasar_routes` with `grouped: true` or `path: "POST /api/universe/..."`.
+See [scoped universe API](SCOPED_UNIVERSE_API.md),
 [Economy Gameplay V1 verification](ECONOMY_GAMEPLAY_V1_VERIFICATION.md),
 [campaign lifecycle](CAMPAIGN_LIFECYCLE.md), and [course plotting](COURSE_PLOTTING.md).
 
