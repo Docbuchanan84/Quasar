@@ -805,20 +805,21 @@ export default function GraphStudioApp() {
     setStatusMessage('Packed sibling boards cleanly without altering local node coordinates.')
   }
 
-  const handlePlaceNodeAt = (boardId: string, x: number, y: number) => {
+  const handlePlaceNodeAt = (boardId: string, x: number, y: number, customName?: string, openInspector = false) => {
     if (!doc || !activeGraph) return
     if (isBoardEffectivelyLocked(doc, activeGraph, boardId)) {
       setStatusMessage('Board or parent layer is locked. Unlock it to add or move nodes.')
       return
     }
     const { doc: withType, nodeTypeId } = ensureNodeType(doc)
-    const newId = makeStableId('node', collectAllDocumentIds(withType), withType.pack.tombstonedIds)
     const count = activeGraph.nodes.length + 1
+    const cleanName = customName?.trim() || `Node ${count}`
+    const newId = makeStableId(customName?.trim() || 'node', collectAllDocumentIds(withType), withType.pack.tombstonedIds)
     const newNode: GraphNode = {
       id: newId,
       homeBoardId: boardId,
       nodeTypeId,
-      name: `Node ${count}`,
+      name: cleanName,
       summary: '',
       description: '',
       tags: [],
@@ -833,10 +834,37 @@ export default function GraphStudioApp() {
         nodes: { ...withType.presentation.nodes, [newId]: { x, y } },
       },
     }))
+    const board = activeGraph.boards.find((b) => b.id === boardId)
+    if (board) {
+      setActiveBoardId(board.id)
+      setActiveLayerId(board.layerId)
+    }
     setSelection({ kind: 'node', graphId: activeGraph.id, nodeId: newId })
+    if (openInspector) {
+      setRightTab('inspector')
+      setMobileSheet('inspector')
+    }
     setToolMode('select')
-    const boardName = activeGraph.boards.find((b) => b.id === boardId)?.name ?? boardId
+    const boardName = board?.name ?? boardId
     setStatusMessage(`Created node "${newNode.name}" on "${boardName}" (${x}, ${y}).`)
+  }
+
+  const handleAddNodeToBoard = (boardId: string, customName?: string, openInspector = false) => {
+    if (!doc || !activeGraph) return
+    const bp = doc.presentation.boards[boardId] ?? getDefaultBoardPresentation(0)
+    const countOnBoard = activeGraph.nodes.filter((n) => n.homeBoardId === boardId).length
+    const cols = bp.width < 10 ? 2 : bp.width < 16 ? 3 : 5
+    const stepX = Math.min(3.2, Math.max(1.4, (bp.width * 0.72) / Math.max(1, cols - 1)))
+    const stepY = Math.min(2.8, Math.max(1.2, bp.height * 0.24))
+    const col = countOnBoard % cols
+    const row = Math.floor(countOnBoard / cols)
+    const rawX = (col - (cols - 1) / 2) * stepX
+    const rawY = (1 - row) * stepY
+    const maxX = Math.max(0.5, bp.width * 0.42)
+    const maxY = Math.max(0.5, bp.height * 0.38)
+    const x = Math.round(Math.max(-maxX, Math.min(maxX, rawX)) * 100) / 100
+    const y = Math.round(Math.max(-maxY, Math.min(maxY, rawY)) * 100) / 100
+    handlePlaceNodeAt(boardId, x, y, customName, openInspector)
   }
 
   const handleQuickAddNode = () => {
@@ -864,10 +892,7 @@ export default function GraphStudioApp() {
       )
       return
     }
-    const countOnBoard = activeGraph.nodes.filter((n) => n.homeBoardId === targetBoard).length
-    const x = ((countOnBoard % 5) - 2) * 3.2
-    const y = (1 - Math.floor(countOnBoard / 5)) * 2.8
-    handlePlaceNodeAt(targetBoard, x, y)
+    handleAddNodeToBoard(targetBoard)
   }
 
   const handleCreateEdgeExplicit = (
@@ -1718,6 +1743,7 @@ export default function GraphStudioApp() {
                 onAddLayer={handleAddLayer}
                 onAddBoard={handleAddBoard}
                 onAddChildBoard={handleAddChildBoard}
+                onAddNodeToBoard={handleAddNodeToBoard}
                 onDuplicateLayer={handleRequestDuplicateLayer}
                 onDuplicateBoard={handleRequestDuplicateBoard}
                 onRequestDeleteLayer={(lid) => void requestDeleteLayer(lid)}

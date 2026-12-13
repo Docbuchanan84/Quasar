@@ -38,6 +38,7 @@ export type LayerNavigatorProps = {
   onAddLayer: (name: string) => void
   onAddBoard: (layerId: string, name: string) => void
   onAddChildBoard: (parentBoardId: string, name?: string) => void
+  onAddNodeToBoard: (boardId: string, name?: string, openInspector?: boolean) => void
   onDuplicateLayer: (layerId: string) => void
   onDuplicateBoard: (boardId: string) => void
   onRequestDeleteLayer: (layerId: string) => void
@@ -80,6 +81,7 @@ export default function LayerNavigator({
   onAddLayer,
   onAddBoard,
   onAddChildBoard,
+  onAddNodeToBoard,
   onDuplicateLayer,
   onDuplicateBoard,
   onRequestDeleteLayer,
@@ -103,6 +105,8 @@ export default function LayerNavigator({
   const [newProjectName, setNewProjectName] = useState('')
   const [newLayerName, setNewLayerName] = useState('')
   const [newBoardNames, setNewBoardNames] = useState<Record<string, string>>({})
+  const [addingNodeBoardId, setAddingNodeBoardId] = useState<string | null>(null)
+  const [newNodeName, setNewNodeName] = useState('')
   const [collapsedLayers, setCollapsedLayers] = useState<Record<string, boolean>>({})
   const [collapsedBoards, setCollapsedBoards] = useState<Record<string, boolean>>({})
   const [newViewName, setNewViewName] = useState('')
@@ -480,6 +484,18 @@ export default function LayerNavigator({
                               <div className="gs-layer-actions">
                                 <button
                                   type="button"
+                                  className={`gs-mini-btn${addingNodeBoardId === board.id ? ' active' : ''}`}
+                                  title="Add node directly onto this board"
+                                  disabled={effectiveLocked}
+                                  onClick={() => {
+                                    setAddingNodeBoardId((prev) => (prev === board.id ? null : board.id))
+                                    setNewNodeName('')
+                                  }}
+                                >
+                                  + Node
+                                </button>
+                                <button
+                                  type="button"
                                   className="gs-mini-btn"
                                   title="Add nested child board inside this board"
                                   disabled={effectiveLocked}
@@ -526,6 +542,51 @@ export default function LayerNavigator({
                                   ×
                                 </button>
                               </div>
+                              {addingNodeBoardId === board.id && (
+                                <div className="gs-inline-add gs-board-add" style={{ marginTop: '0.35rem', flexWrap: 'wrap' }}>
+                                  <input
+                                    className="gs-input gs-input-compact"
+                                    placeholder={`New node on ${board.name}…`}
+                                    aria-label={`New node name for ${board.name}`}
+                                    autoFocus
+                                    disabled={effectiveLocked}
+                                    value={newNodeName}
+                                    onChange={(e) => setNewNodeName(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        onAddNodeToBoard(board.id, newNodeName.trim() || undefined, false)
+                                        setNewNodeName('')
+                                      } else if (e.key === 'Escape') {
+                                        setAddingNodeBoardId(null)
+                                        setNewNodeName('')
+                                      }
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="gs-btn small primary"
+                                    disabled={effectiveLocked}
+                                    onClick={() => {
+                                      onAddNodeToBoard(board.id, newNodeName.trim() || undefined, false)
+                                      setNewNodeName('')
+                                    }}
+                                  >
+                                    Add
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="gs-btn small"
+                                    disabled={effectiveLocked}
+                                    onClick={() => {
+                                      onAddNodeToBoard(board.id, newNodeName.trim() || undefined, true)
+                                      setNewNodeName('')
+                                      setAddingNodeBoardId(null)
+                                    }}
+                                  >
+                                    Add &amp; Edit
+                                  </button>
+                                </div>
+                              )}
                             </div>,
                           )
 
