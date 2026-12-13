@@ -96,6 +96,26 @@ async (page) => {
 
   await button(page, 'Engineering & Tech').click()
   await onRoute('engineering')
+  await page.getByRole('tab', { name: 'Tech Graph', exact: true }).click()
+  const lab = page.getByRole('combobox', { name: 'Research Lab', exact: true })
+  await lab.waitFor()
+  const selectedLabName = () => lab.evaluate((select) => select.selectedOptions[0]?.label)
+  if (await selectedLabName() !== 'Lunar Base Alpha')
+    throw new Error('The lab picker should select Lunar Base Alpha by name.')
+
+  const deepDrilling = page.getByText('Deep Subterranean Drilling', { exact: true }).locator('xpath=../..')
+  const startResearch = button(deepDrilling, 'Start Research')
+  const [started] = await Promise.all([
+    page.waitForResponse((res) => new URL(res.url()).pathname === '/api/universe/engineering/research/start'),
+    startResearch.click(),
+  ])
+  if (!started.ok()) throw new Error(await started.text())
+  if ((await started.json()).researchOrder?.techId !== 'deep-drilling')
+    throw new Error('The selected lab should start Deep Subterranean Drilling.')
+  await lab.locator('option').filter({ hasText: 'Lunar Base Alpha (Busy)' }).waitFor({ state: 'attached' })
+  if (await selectedLabName() !== 'Lunar Base Alpha (Busy)' || await page.getByRole('button', { name: 'Start Research', exact: true }).first().isEnabled())
+    throw new Error('The selected lab should stay selected and block new projects while busy.')
+
   await enterEconomy(desktop)
   await button(desktop, 'Event History').click()
   await onRoute('events')
@@ -111,5 +131,11 @@ async (page) => {
   await reopened
   await heading('Empire Industrial Overview').waitFor()
   await elapsed.waitFor()
+  await button(page, 'Engineering & Tech').click()
+  await onRoute('engineering')
+  await page.getByRole('tab', { name: 'Tech Graph', exact: true }).click()
+  await lab.waitFor()
+  if (await selectedLabName() !== 'Lunar Base Alpha (Busy)')
+    throw new Error('The lab picker should show the active project after reloading at phone width.')
   return 'ECONOMY_BROWSER_OK'
 }

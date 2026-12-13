@@ -13,6 +13,8 @@ public sealed record TechnologyNode(
     string Summary,
     ImmutableArray<string> Unlocks);
 
+public sealed record ResearchLab(string FacilityId, string Name, bool Busy);
+
 /// <summary>Active or completed analytical research project running at a facility with a Research Lab.</summary>
 public sealed record ResearchProjectOrder(
     string OrderId,

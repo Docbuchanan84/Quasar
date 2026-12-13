@@ -17,6 +17,10 @@ public sealed class EconomyEngineeringAndTechTests
         var hub = lunaFacs.Single(f => f.ProjectedFacility.Name == "Lunar Base Alpha").ProjectedFacility;
         var mine = lunaFacs.Single(f => f.ProjectedFacility.Name == "Tranquillitatis Mine").ProjectedFacility;
 
+        Assert.Equal(new ResearchLab(hub.FacilityId, "Lunar Base Alpha", Busy: false),
+            Assert.Single(campaign.GetResearchLabs("civ-sol")));
+        Assert.Empty(campaign.GetResearchLabs("another-civilization"));
+
         // 1. Tech-gated validation: 2.2m titanium drill requires 'deep-drilling' -> rejected before unlock!
         var drillParams = new Dictionary<string, double>
         {
@@ -38,10 +42,13 @@ public sealed class EconomyEngineeringAndTechTests
         var researchOrder = campaign.StartTechnologyResearch("civ-sol", hub.FacilityId, TechnologyCatalog.DeepDrilling);
         Assert.True(researchOrder.RatePointsPerHour >= 16.0); // 8 base + 8 engineers * 1.25 = 18 RP/hr
         Assert.NotNull(researchOrder.CompletesAtTicks);
+        Assert.True(Assert.Single(campaign.GetResearchLabs("civ-sol")).Busy);
+        Assert.True(Assert.Single(SeededCampaign.Restore(campaign.Save()).GetResearchLabs("civ-sol")).Busy);
 
         var advTech = campaign.AdvanceTo(researchOrder.CompletesAtTicks!.Value + TimeSpan.TicksPerMinute);
         Assert.Contains(advTech.Events, e => e.Kind == SeededCampaign.EventTechUnlocked);
         Assert.Contains(TechnologyCatalog.DeepDrilling, campaign.GetUnlockedTechnologies("civ-sol"));
+        Assert.False(Assert.Single(campaign.GetResearchLabs("civ-sol")).Busy);
 
         // 3. Validate & save Revision 1 upgraded drill now that 'deep-drilling' is unlocked!
         var rev1 = campaign.SaveComponentDesign("civ-sol", ComponentDesignFamily.ExcavationDrill, "Mk-2 Deep Drill", drillParams);
