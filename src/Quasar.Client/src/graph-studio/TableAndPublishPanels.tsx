@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { isCrossLayerEdge } from './graphModelUtils.ts'
+import { classifyEdgeLocation, formatEdgeLocationLabel } from './graphModelUtils.ts'
 import type {
   GraphDefinition,
+  GraphEdgeLocationKind,
   GraphProjectDocument,
   GraphPublishJobRecord,
   GraphPublishPreviewResponse,
@@ -34,21 +35,44 @@ export function TableDataView({
 }: TableDataViewProps) {
   const [tableTab, setTableTab] = useState<'nodes' | 'edges' | 'refs'>('nodes')
   const [layerFilter, setLayerFilter] = useState('')
-  const [crossOnly, setCrossOnly] = useState(false)
+  const [boardFilter, setBoardFilter] = useState('')
+  const [edgeLocFilter, setEdgeLocFilter] = useState<'all' | GraphEdgeLocationKind | 'cross-board'>('all')
 
   const q = searchQuery.trim().toLowerCase()
+  const layerById = new Map(graph.layers.map((l) => [l.id, l]))
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
   const selectedIds = new Set(
     selection.kind === 'multi-nodes' ? selection.nodeIds : selection.kind === 'node' ? [selection.nodeId] : [],
   )
 
+  const boardsForSelectedLayer = layerFilter
+    ? graph.boards.filter((b) => b.layerId === layerFilter)
+    : graph.boards
+
+  const boardBreadcrumb = (boardId: string): string => {
+    const board = boardById.get(boardId)
+    if (!board) return boardId
+    const layer = layerById.get(board.layerId)
+    return layer ? `${layer.name} ▸ ${board.name}` : board.name
+  }
+
   const filteredNodes = graph.nodes.filter((n) => {
-    if (layerFilter && n.homeLayerId !== layerFilter) return false
+    const board = boardById.get(n.homeBoardId)
+    if (layerFilter && board?.layerId !== layerFilter) return false
+    if (boardFilter && n.homeBoardId !== boardFilter) return false
     if (!q) return true
-    return n.name.toLowerCase().includes(q) || n.id.toLowerCase().includes(q) || n.summary.toLowerCase().includes(q)
+    return (
+      n.name.toLowerCase().includes(q) ||
+      n.id.toLowerCase().includes(q) ||
+      n.summary.toLowerCase().includes(q) ||
+      (board?.name.toLowerCase().includes(q) ?? false)
+    )
   })
 
   const filteredEdges = graph.edges.filter((e) => {
-    if (crossOnly && !isCrossLayerEdge(graph, e)) return false
+    const loc = classifyEdgeLocation(graph, e)
+    if (edgeLocFilter === 'cross-board' && loc === 'intra-board') return false
+    if (edgeLocFilter !== 'all' && edgeLocFilter !== 'cross-board' && loc !== edgeLocFilter) return false
     if (!q) return true
     return (
       e.id.toLowerCase().includes(q) ||
@@ -74,7 +98,7 @@ export function TableDataView({
     <div className="gs-panel-stack">
       <input
         className="gs-input"
-        placeholder="Search nodes, edges, IDs…"
+        placeholder="Search nodes, boards, edges, IDs…"
         value={searchQuery}
         onChange={(e) => onSearchChange(e.target.value)}
       />
@@ -92,21 +116,44 @@ export function TableDataView({
 
       {tableTab === 'nodes' && (
         <>
-          <select className="gs-input" value={layerFilter} onChange={(e) => setLayerFilter(e.target.value)}>
-            <option value="">All Layers</option>
-            {graph.layers.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
+          <div className="gs-two-col">
+            <select
+              className="gs-input"
+              aria-label="Filter nodes by layer"
+              value={layerFilter}
+              onChange={(e) => {
+                setLayerFilter(e.target.value)
+                setBoardFilter('')
+              }}
+            >
+              <option value="">All Layers</option>
+              {graph.layers.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+            <select
+              className="gs-input"
+              aria-label="Filter nodes by board"
+              value={boardFilter}
+              onChange={(e) => setBoardFilter(e.target.value)}
+            >
+              <option value="">All Boards</option>
+              {boardsForSelectedLayer.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
           <div className="gs-table-wrap">
             <table className="gs-table">
               <thead>
                 <tr>
                   <th />
                   <th>Node</th>
-                  <th>Layer</th>
+                  <th>Layer ▸ Board</th>
                   <th />
                 </tr>
               </thead>
@@ -124,7 +171,7 @@ export function TableDataView({
                         onChange={(e) => onRenameNode(n.id, e.target.value)}
                       />
                     </td>
-                    <td>{graph.layers.find((l) => l.id === n.homeLayerId)?.name ?? n.homeLayerId}</td>
+                    <td>{boardBreadcrumb(n.homeBoardId)}</td>
                     <td>
                       <button
                         type="button"
@@ -148,31 +195,44 @@ export function TableDataView({
 
       {tableTab === 'edges' && (
         <>
-          <label className="gs-check">
-            <input type="checkbox" checked={crossOnly} onChange={(e) => setCrossOnly(e.target.checked)} />
-            Cross-layer edges only
-          </label>
+          <select
+            className="gs-input"
+            aria-label="Filter edges by location"
+            value={edgeLocFilter}
+            onChange={(e) => setEdgeLocFilter(e.target.value as 'all' | GraphEdgeLocationKind | 'cross-board')}
+          >
+            <option value="all">All Relationship Locations</option>
+            <option value="intra-board">Intra-Board Only</option>
+            <option value="same-layer-cross-board">Same-Layer Sibling Boards</option>
+            <option value="cross-layer">Cross-Layer (Different Elevations)</option>
+            <option value="cross-board">All Cross-Board (Sibling + Cross-Layer)</option>
+          </select>
           <div className="gs-table-wrap">
             <table className="gs-table">
               <thead>
                 <tr>
                   <th>Source → Target</th>
                   <th>Type</th>
+                  <th>Scope</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredEdges.slice(0, 200).map((e) => (
-                  <tr
-                    key={e.id}
-                    className={selection.kind === 'edge' && selection.edgeId === e.id ? 'selected' : ''}
-                    onClick={() => onSelect({ kind: 'edge', graphId: graph.id, edgeId: e.id })}
-                  >
-                    <td>
-                      {e.sourceNodeId} → {e.targetNodeId}
-                    </td>
-                    <td>{e.edgeTypeId}</td>
-                  </tr>
-                ))}
+                {filteredEdges.slice(0, 200).map((e) => {
+                  const loc = classifyEdgeLocation(graph, e)
+                  return (
+                    <tr
+                      key={e.id}
+                      className={selection.kind === 'edge' && selection.edgeId === e.id ? 'selected' : ''}
+                      onClick={() => onSelect({ kind: 'edge', graphId: graph.id, edgeId: e.id })}
+                    >
+                      <td>
+                        {e.sourceNodeId} → {e.targetNodeId}
+                      </td>
+                      <td>{e.edgeTypeId}</td>
+                      <td>{formatEdgeLocationLabel(loc)}</td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -185,7 +245,7 @@ export function TableDataView({
             <thead>
               <tr>
                 <th>Canonical Node</th>
-                <th>Host Layer</th>
+                <th>Host Layer ▸ Board</th>
               </tr>
             </thead>
             <tbody>
@@ -196,7 +256,7 @@ export function TableDataView({
                   onClick={() => onSelect({ kind: 'reference', graphId: graph.id, referenceId: r.id })}
                 >
                   <td>{graph.nodes.find((n) => n.id === r.canonicalNodeId)?.name ?? r.canonicalNodeId}</td>
-                  <td>{graph.layers.find((l) => l.id === r.hostLayerId)?.name ?? r.hostLayerId}</td>
+                  <td>{boardBreadcrumb(r.hostBoardId)}</td>
                 </tr>
               ))}
             </tbody>
@@ -228,6 +288,36 @@ export type ValidationHistoryPublishProps = {
   onPreviewPublish: (targetSlug: string) => Promise<GraphPublishPreviewResponse>
   onSubmitPublish: (targetSlug: string, baseSha: string, title: string, notes: string) => Promise<void>
   onRefreshPublishJob: (jobId: string) => void
+}
+
+function summarizeSemanticDiff(diff: GraphRevisionDiffResult): string {
+  if (diff.identical) return 'Draft is identical to selected baseline.'
+  const s = diff.semantic
+  const parts: string[] = []
+  if (diff.fromFormatVersion > 0 && diff.fromFormatVersion !== diff.toFormatVersion) {
+    parts.push(`format v${diff.fromFormatVersion} → v${diff.toFormatVersion}`)
+  }
+  if (s.isLayoutOnly) {
+    parts.push(`layout-only (${s.layoutChanges.length} visual change${s.layoutChanges.length === 1 ? '' : 's'})`)
+    return parts.join(' · ')
+  }
+  if (s.addedLayers.length || s.removedLayers.length || s.modifiedLayers.length) {
+    parts.push(`+${s.addedLayers.length}/-${s.removedLayers.length}/~${s.modifiedLayers.length} layers`)
+  }
+  if (s.addedBoards.length || s.removedBoards.length || s.modifiedBoards.length) {
+    parts.push(`+${s.addedBoards.length}/-${s.removedBoards.length}/~${s.modifiedBoards.length} boards`)
+  }
+  if (s.reparentedBoards.length) parts.push(`${s.reparentedBoards.length} board reparent${s.reparentedBoards.length === 1 ? '' : 's'}`)
+  if (s.movedNodes.length) parts.push(`${s.movedNodes.length} node board-move${s.movedNodes.length === 1 ? '' : 's'}`)
+  if (s.addedNodes.length || s.removedNodes.length || s.modifiedNodes.length) {
+    parts.push(`+${s.addedNodes.length}/-${s.removedNodes.length}/~${s.modifiedNodes.length} nodes`)
+  }
+  if (s.addedEdges.length || s.removedEdges.length || s.modifiedEdges.length) {
+    parts.push(`+${s.addedEdges.length}/-${s.removedEdges.length}/~${s.modifiedEdges.length} edges`)
+  }
+  if (s.schemaChanges.length) parts.push(`${s.schemaChanges.length} schema`)
+  if (s.layoutChanges.length) parts.push(`${s.layoutChanges.length} layout`)
+  return parts.length > 0 ? parts.join(' · ') : 'Metadata / revision header updated.'
 }
 
 export function ValidationHistoryPublishPanel({
@@ -367,11 +457,17 @@ export function ValidationHistoryPublishPanel({
               </div>
               {diffResult && (
                 <div className="gs-diff-box">
-                  <div className="gs-muted">
-                    {diffResult.identical
-                      ? 'Draft is identical to selected revision.'
-                      : `+${diffResult.semantic.addedNodes.length}/-${diffResult.semantic.removedNodes.length}/~${diffResult.semantic.modifiedNodes.length} nodes · +${diffResult.semantic.addedEdges.length}/-${diffResult.semantic.removedEdges.length} edges`}
-                  </div>
+                  <div className="gs-muted">{summarizeSemanticDiff(diffResult)}</div>
+                  {diffResult.semantic.reparentedBoards.length > 0 && (
+                    <div className="gs-muted">
+                      Reparented: {diffResult.semantic.reparentedBoards.join(', ')}
+                    </div>
+                  )}
+                  {diffResult.semantic.movedNodes.length > 0 && (
+                    <div className="gs-muted">
+                      Moved nodes: {diffResult.semantic.movedNodes.join(', ')}
+                    </div>
+                  )}
                   <pre className="gs-pre">{diffResult.unifiedJsonDiff}</pre>
                 </div>
               )}
@@ -405,7 +501,6 @@ export function ValidationHistoryPublishPanel({
       {/* Play Live & GitHub Publishing Tab */}
       {subTab === 'publish' && (
         <section className="gs-section">
-          {/* Quick Play on This Host */}
           <div className="gs-subcard">
             <h4 style={{ margin: 0 }}>Play Changes on This Quasar Host</h4>
             <p className="gs-muted">
@@ -436,7 +531,6 @@ export function ValidationHistoryPublishPanel({
             )}
           </div>
 
-          {/* Deterministic JSON Export */}
           <div className="gs-subcard">
             <h4 style={{ margin: 0 }}>Portable JSON Export</h4>
             <button type="button" className="gs-btn small" onClick={onExportDownload}>
@@ -444,7 +538,6 @@ export function ValidationHistoryPublishPanel({
             </button>
           </div>
 
-          {/* GitHub PR Publishing */}
           <div className="gs-subcard">
             <h4 style={{ margin: 0 }}>Submit Pull Request to GitHub</h4>
             <p className="gs-muted">
@@ -477,6 +570,7 @@ export function ValidationHistoryPublishPanel({
                     ? `Ready to open PR on ${publishPreview.repositorySlug} (${publishPreview.proposedBranchName})`
                     : publishPreview.blockerMessage ?? 'Submission blocked.'}
                 </div>
+                <div className="gs-muted">{summarizeSemanticDiff(publishPreview.diff)}</div>
                 {publishPreview.developerReviewRequired && (
                   <div className="gs-status-banner warn">
                     Flagged for Developer Review: contains future/unimplemented behavior bindings.

@@ -14,11 +14,27 @@ import '@babylonjs/core/Culling/ray.js'
 import '@babylonjs/core/Meshes/thinInstanceMesh.js'
 import { MapGesture } from '../mapGestures.ts'
 import { createSpaceCamera, frameCamera, scaleCameraPan, stopCamera } from '../spaceCamera.ts'
-import { getDefaultLayerPresentation } from './graphModelUtils.ts'
+import {
+  boardLocalToWorld,
+  computeOrthoHalfHeightForBounds,
+  computeWorldBoundsForBoards,
+  detectCoplanarBoardOverlaps,
+  getBoardWorldRect,
+  getDefaultBoardPresentation,
+  getDefaultLayerPresentation,
+  pointInBoardWorldRect,
+  worldToBoardLocal,
+} from './graphCoordinates.ts'
+import { isBoardEffectivelyLocked } from './graphModelUtils.ts'
 import type {
+  EdgeVisibilityFilter,
+  GraphBoard,
+  GraphBoardPresentation,
   GraphDefinition,
   GraphEdgeType,
+  GraphLayerPresentation,
   GraphNode,
+  GraphNodeReference,
   GraphNodeType,
   GraphProjectDocument,
   StudioSelection,
@@ -37,6 +53,8 @@ export type CameraPoseSnapshot = {
 export type GraphViewportHandle = {
   resetView: () => void
   focusSelection: () => void
+  focusBoard: (boardId: string) => void
+  focusLayer: (layerId: string) => void
   focusPoint: (x: number, y: number, z: number, radius?: number) => void
   zoomBy: (factor: number) => void
   getCameraPose: () => CameraPoseSnapshot
@@ -48,19 +66,22 @@ export type GraphViewportProps = {
   graph: GraphDefinition
   mode: '3d' | '2d'
   isolatedLayerId: string | null
+  isolatedBoardId: string | null
   activeLayerId: string | null
+  activeBoardId: string | null
   toolMode: StudioToolMode
   selection: StudioSelection
   connectSource: { nodeId: string; referenceId?: string | null } | null
   searchQuery: string
   hiddenEdgeTypeIds: readonly string[]
-  edgeVisibility: 'all' | 'local' | 'cross-layer' | 'selected'
+  edgeVisibility: EdgeVisibilityFilter
   spacingScale: number
   showLabels: boolean
   onSelect: (selection: StudioSelection) => void
+  onActivateBoard: (boardId: string, layerId: string) => void
   onMoveNode: (nodeId: string, x: number, y: number, commit: boolean) => void
   onMoveReference: (referenceId: string, x: number, y: number, commit: boolean) => void
-  onPlaceNodeAt: (layerId: string, x: number, y: number) => void
+  onPlaceNodeAt: (boardId: string, x: number, y: number) => void
   onConnectPick: (nodeId: string, referenceId?: string | null) => void
 }
 
@@ -68,6 +89,7 @@ type PickTarget = {
   kind: 'node' | 'reference'
   id: string
   canonicalNodeId: string
+  boardId: string
   layerId: string
   x: number
   y: number
@@ -76,6 +98,24 @@ type PickTarget = {
   label: string
   selected: boolean
   isReference: boolean
+}
+
+type BoardTitleBadge = {
+  boardId: string
+  layerId: string
+  x: number
+  y: number
+  z: number
+  text: string
+  active: boolean
+  locked: boolean
+  overlapping: boolean
+}
+
+type VisibleBoardEntry = {
+  board: GraphBoard
+  boardPres: GraphBoardPresentation
+  layerPres: GraphLayerPresentation
 }
 
 type EdgePickSegment = {
@@ -87,6 +127,8 @@ type EdgePickSegment = {
 declare global {
   interface Window {
     __graphStudioPerf?: {
+      layerCount: number
+      boardCount: number
       nodeCount: number
       edgeCount: number
       referenceCount: number
@@ -95,7 +137,9 @@ declare global {
       avgFrameMs: number
       frameSamples: number
       renderedLabels: number
+      renderedBoardTitles: number
       mode: '3d' | '2d'
+      isolationScope: '3d' | '2d-layer' | '2d-board'
     }
   }
 }
@@ -119,7 +163,21 @@ function pointToSegmentDistSq(p: Vector3, a: Vector3, b: Vector3): number {
   return Vector3.DistanceSquared(p, closest)
 }
 
+function buildPresentationMaps(doc: GraphProjectDocument, graph: GraphDefinition) {
+  const layerPresMap = new Map<string, GraphLayerPresentation>()
+  graph.layers.forEach((layer, idx) => {
+    layerPresMap.set(layer.id, doc.presentation.layers[layer.id] ?? getDefaultLayerPresentation(idx))
+  })
+  const boardPresMap = new Map<string, GraphBoardPresentation>()
+  graph.boards.forEach((board, idx) => {
+    const lp = layerPresMap.get(board.layerId)
+    boardPresMap.set(board.id, doc.presentation.boards[board.id] ?? getDefaultBoardPresentation(idx, lp?.color))
+  })
+  return { layerPresMap, boardPresMap }
+}
+
 const MAX_RENDERED_LABELS = 72
+const MAX_BOARD_TITLES = 48
 
 const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(function GraphViewport(props, ref) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -135,6 +193,8 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
     markDirty: () => void
     rebuild: () => void
     resetView: () => void
+    focusBoard: (boardId: string) => void
+    focusLayer: (layerId: string) => void
     focusPoint: (x: number, y: number, z: number, radius?: number) => void
     zoomBy: (factor: number) => void
     orthoHalfHeight: number
@@ -145,6 +205,8 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
     markDirty: () => {},
     rebuild: () => {},
     resetView: () => {},
+    focusBoard: () => {},
+    focusLayer: () => {},
     focusPoint: () => {},
     zoomBy: () => {},
     orthoHalfHeight: 14,
@@ -158,39 +220,93 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
 
   useImperativeHandle(ref, () => ({
     resetView: () => runtimeRef.current.resetView(),
+    focusBoard: (boardId) => runtimeRef.current.focusBoard(boardId),
+    focusLayer: (layerId) => runtimeRef.current.focusLayer(layerId),
     focusSelection: () => {
       const p = propsRef.current
       const sel = p.selection
+      const { layerPresMap, boardPresMap } = buildPresentationMaps(p.document, p.graph)
+      const boardById = new Map(p.graph.boards.map((b) => [b.id, b]))
+
       if (sel.kind === 'node') {
         const node = p.graph.nodes.find((n) => n.id === sel.nodeId)
         if (!node) return
+        const board = boardById.get(node.homeBoardId)
+        const bp = boardPresMap.get(node.homeBoardId) ?? getDefaultBoardPresentation(0)
+        const lp = (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0)
         const np = p.document.presentation.nodes[node.id] ?? { x: 0, y: 0 }
-        const lp = p.document.presentation.layers[node.homeLayerId] ?? getDefaultLayerPresentation(0)
-        runtimeRef.current.focusPoint(np.x * p.spacingScale, np.y * p.spacingScale, lp.stackZ, 11)
+        const w = boardLocalToWorld(np.x, np.y, bp, lp, p.spacingScale)
+        runtimeRef.current.focusPoint(w.x, w.y, w.z, 11)
       } else if (sel.kind === 'reference') {
         const r = p.document.presentation.references.find((x) => x.id === sel.referenceId)
         if (!r) return
-        const lp = p.document.presentation.layers[r.hostLayerId] ?? getDefaultLayerPresentation(0)
-        runtimeRef.current.focusPoint(r.x * p.spacingScale, r.y * p.spacingScale, lp.stackZ, 11)
+        const board = boardById.get(r.hostBoardId)
+        const bp = boardPresMap.get(r.hostBoardId) ?? getDefaultBoardPresentation(0)
+        const lp = (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0)
+        const w = boardLocalToWorld(r.x, r.y, bp, lp, p.spacingScale)
+        runtimeRef.current.focusPoint(w.x, w.y, w.z, 11)
+      } else if (sel.kind === 'board') {
+        runtimeRef.current.focusBoard(sel.boardId)
       } else if (sel.kind === 'layer') {
-        const lp = p.document.presentation.layers[sel.layerId] ?? getDefaultLayerPresentation(0)
-        runtimeRef.current.focusPoint(0, 0, lp.stackZ, Math.max(16, lp.width * 0.9))
+        runtimeRef.current.focusLayer(sel.layerId)
       } else if (sel.kind === 'edge') {
         const e = p.graph.edges.find((x) => x.id === sel.edgeId)
         if (!e) return
         const sNode = p.graph.nodes.find((n) => n.id === e.sourceNodeId)
         const tNode = p.graph.nodes.find((n) => n.id === e.targetNodeId)
         if (!sNode || !tNode) return
-        const sp = p.document.presentation.nodes[sNode.id] ?? { x: 0, y: 0 }
-        const tp = p.document.presentation.nodes[tNode.id] ?? { x: 0, y: 0 }
-        const sl = p.document.presentation.layers[sNode.homeLayerId] ?? getDefaultLayerPresentation(0)
-        const tl = p.document.presentation.layers[tNode.homeLayerId] ?? getDefaultLayerPresentation(0)
-        runtimeRef.current.focusPoint(
-          ((sp.x + tp.x) / 2) * p.spacingScale,
-          ((sp.y + tp.y) / 2) * p.spacingScale,
-          (sl.stackZ + tl.stackZ) / 2,
-          14,
+        const anchor = p.document.presentation.edgeAnchors[e.id]
+        const sRef = anchor?.sourceReferenceId
+          ? p.document.presentation.references.find((r) => r.id === anchor.sourceReferenceId)
+          : undefined
+        const tRef = anchor?.targetReferenceId
+          ? p.document.presentation.references.find((r) => r.id === anchor.targetReferenceId)
+          : undefined
+        const sBoardId = sRef?.hostBoardId ?? sNode.homeBoardId
+        const tBoardId = tRef?.hostBoardId ?? tNode.homeBoardId
+        const sLocal = sRef ? { x: sRef.x, y: sRef.y } : (p.document.presentation.nodes[sNode.id] ?? { x: 0, y: 0 })
+        const tLocal = tRef ? { x: tRef.x, y: tRef.y } : (p.document.presentation.nodes[tNode.id] ?? { x: 0, y: 0 })
+        const sBoard = boardById.get(sBoardId)
+        const tBoard = boardById.get(tBoardId)
+        const wA = boardLocalToWorld(
+          sLocal.x,
+          sLocal.y,
+          boardPresMap.get(sBoardId) ?? getDefaultBoardPresentation(0),
+          (sBoard ? layerPresMap.get(sBoard.layerId) : undefined) ?? getDefaultLayerPresentation(0),
+          p.spacingScale,
         )
+        const wB = boardLocalToWorld(
+          tLocal.x,
+          tLocal.y,
+          boardPresMap.get(tBoardId) ?? getDefaultBoardPresentation(0),
+          (tBoard ? layerPresMap.get(tBoard.layerId) : undefined) ?? getDefaultLayerPresentation(0),
+          p.spacingScale,
+        )
+        const dist = Math.hypot(wB.x - wA.x, wB.y - wA.y, wB.z - wA.z)
+        runtimeRef.current.focusPoint((wA.x + wB.x) / 2, (wA.y + wB.y) / 2, (wA.z + wB.z) / 2, Math.max(12, dist * 0.9))
+      } else if (sel.kind === 'multi-nodes' && sel.nodeIds.length > 0) {
+        let sumX = 0
+        let sumY = 0
+        let sumZ = 0
+        let count = 0
+        for (const nid of sel.nodeIds) {
+          const n = p.graph.nodes.find((x) => x.id === nid)
+          if (!n) continue
+          const board = boardById.get(n.homeBoardId)
+          const np = p.document.presentation.nodes[n.id] ?? { x: 0, y: 0 }
+          const w = boardLocalToWorld(
+            np.x,
+            np.y,
+            boardPresMap.get(n.homeBoardId) ?? getDefaultBoardPresentation(0),
+            (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0),
+            p.spacingScale,
+          )
+          sumX += w.x
+          sumY += w.y
+          sumZ += w.z
+          count++
+        }
+        if (count > 0) runtimeRef.current.focusPoint(sumX / count, sumY / count, sumZ / count, 18)
       } else {
         runtimeRef.current.resetView()
       }
@@ -199,7 +315,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
     zoomBy: (factor) => runtimeRef.current.zoomBy(factor),
     getCameraPose: () => {
       const cam = runtimeRef.current.camera
-      if (!cam) return { targetX: 0, targetY: 0, targetZ: 0, alpha: Math.PI / 2, beta: Math.PI / 3, radius: 26 }
+      if (!cam) return { targetX: 0, targetY: 0, targetZ: 0, alpha: Math.PI / 2, beta: Math.PI / 3, radius: 28 }
       return {
         targetX: Math.round(cam.target.x * 100) / 100,
         targetY: Math.round(cam.target.y * 100) / 100,
@@ -230,7 +346,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
     canvas.className = 'gs-canvas'
     canvas.setAttribute(
       'aria-label',
-      'Graph Studio interactive 3D and 2D viewport. Tap to select; drag to orbit in 3D or pan in 2D; pinch or scroll to zoom.',
+      'Graph Studio interactive 3D and 2D multi-board viewport. Tap to select; drag to orbit in 3D or pan in 2D; pinch or scroll to zoom.',
     )
     host.appendChild(canvas)
 
@@ -251,14 +367,14 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
       const gesture = new MapGesture()
       const camera = createSpaceCamera(scene, gesture)
       camera.lowerRadiusLimit = 2.5
-      camera.upperRadiusLimit = 450
+      camera.upperRadiusLimit = 650
       camera.minZ = 0.05
-      camera.maxZ = 2000
+      camera.maxZ = 3000
       camera.alpha = Math.PI / 2
       camera.beta = Math.PI / 3
-      camera.radius = 28
+      camera.radius = 34
 
-      // Reusable base meshes for GPU ThinInstance batching (scales cleanly to 10,000 nodes)
+      // Reusable base meshes for GPU ThinInstance batching (scales cleanly to 10,000+ nodes across many boards)
       const baseMat = new StandardMaterial('gs-node-mat', scene)
       baseMat.diffuseColor = Color3.White()
       baseMat.emissiveColor = new Color3(0.22, 0.25, 0.3)
@@ -271,7 +387,6 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         cylinder: MeshBuilder.CreateCylinder('tpl-cyl', { diameter: 1.1, height: 0.45, tessellation: 14 }, scene),
         reference: MeshBuilder.CreateTorus('tpl-ref', { diameter: 1.35, thickness: 0.26, tessellation: 16 }, scene),
       }
-      // Orient torus flat in XY plane (Z-up)
       shapeTemplates.reference.rotation.x = Math.PI / 2
       shapeTemplates.reference.bakeCurrentTransformIntoVertices()
       shapeTemplates.cylinder.rotation.x = Math.PI / 2
@@ -286,10 +401,14 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
 
       let dynamicDisposables: Array<Mesh | LinesMesh | StandardMaterial> = []
       let pickTargets: PickTarget[] = []
+      let boardTitleBadges: BoardTitleBadge[] = []
+      let visibleBoardEntries: VisibleBoardEntry[] = []
       let edgePickSegments: EdgePickSegment[] = []
       let activeDrag: {
         kind: 'node' | 'reference'
         id: string
+        boardId: string
+        boardPres: GraphBoardPresentation
         layerZ: number
         pointerId: number
         lastX: number
@@ -303,17 +422,17 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
       let frameCount = 0
       let lastBuildMs = 0
       let lastMode: '3d' | '2d' = propsRef.current.mode
-      let lastIsolatedLayer: string | null = propsRef.current.isolatedLayerId
+      let lastIsolatedKey = `${propsRef.current.isolatedLayerId ?? ''}|${propsRef.current.isolatedBoardId ?? ''}`
       let hoveredId: string | null = null
 
       const markDirty = (frames = 2) => {
         dirtyFrames = Math.max(dirtyFrames, frames)
       }
 
+      const getCanvasAspect = () => Math.max(0.32, Math.max(1, canvas.clientWidth) / Math.max(1, canvas.clientHeight))
+
       const updateOrthoBounds = () => {
-        const w = Math.max(1, canvas.clientWidth)
-        const h = Math.max(1, canvas.clientHeight)
-        const aspect = w / h
+        const aspect = getCanvasAspect()
         const halfH = runtimeRef.current.orthoHalfHeight
         camera.orthoTop = halfH
         camera.orthoBottom = -halfH
@@ -321,24 +440,67 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         camera.orthoRight = halfH * aspect
       }
 
+      const fitBoards = (boardsToFit: readonly GraphBoard[], force2d = false) => {
+        const p = propsRef.current
+        const { layerPresMap, boardPresMap } = buildPresentationMaps(p.document, p.graph)
+        const bounds = computeWorldBoundsForBoards(boardsToFit, boardPresMap, layerPresMap, p.spacingScale)
+        stopCamera(camera)
+        if (!bounds) {
+          camera.setTarget(new Vector3(0, 0, 0), false, true, true)
+          if (p.mode === '2d' || force2d) {
+            runtimeRef.current.orthoHalfHeight = 14
+            updateOrthoBounds()
+          } else {
+            camera.radius = 28
+          }
+          markDirty(4)
+          return
+        }
+
+        if (p.mode === '2d' || force2d) {
+          camera.setTarget(new Vector3(bounds.centerX, bounds.centerY, bounds.centerZ), false, true, true)
+          camera.radius = 80
+          runtimeRef.current.orthoHalfHeight = computeOrthoHalfHeightForBounds(bounds.width, bounds.height, getCanvasAspect(), 1.2)
+          updateOrthoBounds()
+        } else {
+          frameCamera(camera, new Vector3(bounds.centerX, bounds.centerY, bounds.centerZ), true)
+          const span = Math.hypot(bounds.width, bounds.height, bounds.depth)
+          camera.radius = Math.max(16, Math.min(camera.upperRadiusLimit ?? 650, span * 0.92))
+        }
+        markDirty(4)
+      }
+
+      const getIsolatedTargetBoards = (p: GraphViewportProps): GraphBoard[] => {
+        if (p.isolatedBoardId) {
+          const b = p.graph.boards.find((x) => x.id === p.isolatedBoardId)
+          return b ? [b] : []
+        }
+        if (p.isolatedLayerId) {
+          const onLayer = p.graph.boards.filter((x) => x.layerId === p.isolatedLayerId)
+          const visOnLayer = onLayer.filter((b) => p.document.presentation.boards[b.id]?.visible !== false)
+          return visOnLayer.length > 0 ? visOnLayer : onLayer
+        }
+        if (p.activeBoardId) {
+          const b = p.graph.boards.find((x) => x.id === p.activeBoardId)
+          if (b) return [b]
+        }
+        return p.graph.boards.length > 0 ? [p.graph.boards[0]] : []
+      }
+
       const syncCameraMode = () => {
         const p = propsRef.current
+        const isoKey = `${p.isolatedLayerId ?? ''}|${p.isolatedBoardId ?? ''}`
         if (p.mode === '2d') {
           camera.mode = Camera.ORTHOGRAPHIC_CAMERA
           camera.lowerBetaLimit = 0.001
           camera.upperBetaLimit = 0.01
           camera.alpha = Math.PI / 2
           camera.beta = 0.002
-          const targetLayerId = p.isolatedLayerId ?? p.activeLayerId ?? p.graph.layers[0]?.id
-          const lp = targetLayerId ? p.document.presentation.layers[targetLayerId] : undefined
-          const z = lp?.stackZ ?? 0
-          if (lastMode !== '2d' || lastIsolatedLayer !== p.isolatedLayerId) {
-            stopCamera(camera)
-            camera.setTarget(new Vector3(0, 0, z), false, true, true)
-            camera.radius = 60
-            runtimeRef.current.orthoHalfHeight = Math.max(8, (lp?.height ?? 16) * 0.68)
+          if (lastMode !== '2d' || lastIsolatedKey !== isoKey) {
+            fitBoards(getIsolatedTargetBoards(p), true)
+          } else {
+            updateOrthoBounds()
           }
-          updateOrthoBounds()
           camera.detachControl()
         } else {
           camera.mode = Camera.PERSPECTIVE_CAMERA
@@ -347,40 +509,45 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           if (lastMode !== '3d') {
             stopCamera(camera)
             camera.beta = Math.PI / 3
-            camera.radius = Math.max(12, runtimeRef.current.orthoHalfHeight * 1.9)
+            camera.radius = Math.max(14, runtimeRef.current.orthoHalfHeight * 1.9)
             camera.attachControl(canvas, false)
           }
         }
         lastMode = p.mode
-        lastIsolatedLayer = p.isolatedLayerId
+        lastIsolatedKey = isoKey
       }
 
       const resetView = () => {
         const p = propsRef.current
-        const layers = p.graph.layers
-        let avgZ = 0
-        let maxDim = 24
-        if (layers.length > 0) {
-          let sumZ = 0
-          for (let i = 0; i < layers.length; i++) {
-            const lp = p.document.presentation.layers[layers[i].id] ?? getDefaultLayerPresentation(i)
-            sumZ += lp.stackZ
-            maxDim = Math.max(maxDim, lp.width, lp.height)
-          }
-          avgZ = sumZ / layers.length
-        }
         if (p.mode === '2d') {
-          const targetLayerId = p.isolatedLayerId ?? p.activeLayerId ?? layers[0]?.id
-          const lp = targetLayerId ? p.document.presentation.layers[targetLayerId] : undefined
-          stopCamera(camera)
-          camera.setTarget(new Vector3(0, 0, lp?.stackZ ?? 0), false, true, true)
-          runtimeRef.current.orthoHalfHeight = Math.max(8, (lp?.height ?? 16) * 0.68)
-          updateOrthoBounds()
-        } else {
-          frameCamera(camera, new Vector3(0, 0, avgZ), true)
-          camera.radius = Math.max(18, maxDim * 1.15)
+          fitBoards(getIsolatedTargetBoards(p), true)
+          return
         }
-        markDirty(4)
+        const { layerPresMap, boardPresMap } = buildPresentationMaps(p.document, p.graph)
+        const visible = p.graph.boards.filter((b) => {
+          const lp = layerPresMap.get(b.layerId)
+          const bp = boardPresMap.get(b.id)
+          return (lp?.visible ?? true) && (bp?.visible ?? true)
+        })
+        fitBoards(visible.length > 0 ? visible : p.graph.boards, false)
+      }
+
+      const focusBoard = (boardId: string) => {
+        const p = propsRef.current
+        const board = p.graph.boards.find((b) => b.id === boardId)
+        if (!board) return
+        fitBoards([board], p.mode === '2d')
+      }
+
+      const focusLayer = (layerId: string) => {
+        const p = propsRef.current
+        const onLayer = p.graph.boards.filter((b) => b.layerId === layerId)
+        if (onLayer.length > 0) {
+          fitBoards(onLayer, p.mode === '2d')
+          return
+        }
+        const lp = p.document.presentation.layers[layerId] ?? getDefaultLayerPresentation(0)
+        focusPoint(0, 0, lp.stackZ, 22)
       }
 
       const focusPoint = (x: number, y: number, z: number, radius = 12) => {
@@ -390,17 +557,17 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           runtimeRef.current.orthoHalfHeight = Math.max(4, radius * 0.65)
           updateOrthoBounds()
         } else {
-          camera.radius = Math.max(4, radius)
+          camera.radius = Math.max(4, Math.min(camera.upperRadiusLimit ?? 650, radius))
         }
         markDirty(4)
       }
 
       const zoomBy = (factor: number) => {
         if (propsRef.current.mode === '2d') {
-          runtimeRef.current.orthoHalfHeight = Math.max(2.5, Math.min(260, runtimeRef.current.orthoHalfHeight * factor))
+          runtimeRef.current.orthoHalfHeight = Math.max(2.5, Math.min(360, runtimeRef.current.orthoHalfHeight * factor))
           updateOrthoBounds()
         } else {
-          camera.radius = Math.max(camera.lowerRadiusLimit ?? 2.5, Math.min(camera.upperRadiusLimit ?? 450, camera.radius * factor))
+          camera.radius = Math.max(camera.lowerRadiusLimit ?? 2.5, Math.min(camera.upperRadiusLimit ?? 650, camera.radius * factor))
         }
         markDirty(3)
       }
@@ -413,6 +580,8 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         for (const item of dynamicDisposables) item.dispose()
         dynamicDisposables = []
         pickTargets = []
+        boardTitleBadges = []
+        visibleBoardEntries = []
         edgePickSegments = []
 
         const p = propsRef.current
@@ -423,6 +592,9 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         const hiddenEdges = new Set(p.hiddenEdgeTypeIds)
         const nodeTypeMap = new Map<string, GraphNodeType>(doc.schema.nodeTypes.map((nt) => [nt.id, nt]))
         const edgeTypeMap = new Map<string, GraphEdgeType>(doc.schema.edgeTypes.map((et) => [et.id, et]))
+        const layerById = new Map(graph.layers.map((l) => [l.id, l]))
+        const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+        const { layerPresMap, boardPresMap } = buildPresentationMaps(doc, graph)
 
         const selectedNodeIds = new Set<string>()
         if (p.selection.kind === 'node') selectedNodeIds.add(p.selection.nodeId)
@@ -430,52 +602,105 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         const selectedRefId = p.selection.kind === 'reference' ? p.selection.referenceId : null
         const selectedEdgeId = p.selection.kind === 'edge' ? p.selection.edgeId : null
         const selectedLayerId = p.selection.kind === 'layer' ? p.selection.layerId : null
+        const selectedBoardId = p.selection.kind === 'board' ? p.selection.boardId : null
 
-        const visibleLayerSet = new Set<string>()
-        const layerPresMap = new Map<string, ReturnType<typeof getDefaultLayerPresentation>>()
-        graph.layers.forEach((layer, idx) => {
-          const lp = doc.presentation.layers[layer.id] ?? getDefaultLayerPresentation(idx)
-          layerPresMap.set(layer.id, lp)
-          const showInMode = p.mode === '2d' ? layer.id === (p.isolatedLayerId ?? p.activeLayerId ?? graph.layers[0]?.id) : lp.visible
-          if (showInMode) visibleLayerSet.add(layer.id)
-        })
+        const overlapIds = new Set<string>()
+        for (const pair of detectCoplanarBoardOverlaps(graph, doc.presentation)) {
+          overlapIds.add(pair.boardAId)
+          overlapIds.add(pair.boardBId)
+        }
 
-        // 1. Layer planes & subtle frames
+        const visibleBoardSet = new Set<string>()
+        if (p.mode === '2d') {
+          for (const b of getIsolatedTargetBoards(p)) {
+            visibleBoardSet.add(b.id)
+          }
+        } else {
+          for (const b of graph.boards) {
+            const lp = layerPresMap.get(b.layerId)
+            const bp = boardPresMap.get(b.id)
+            if ((lp?.visible ?? true) && (bp?.visible ?? true)) {
+              visibleBoardSet.add(b.id)
+            }
+          }
+        }
+
+        // 1. Coplanar Board planes & frames (positioned via centralized graphCoordinates)
         const frameLines: Vector3[][] = []
         const frameColors: Color4[][] = []
-        for (const layer of graph.layers) {
-          if (!visibleLayerSet.has(layer.id)) continue
-          const lp = layerPresMap.get(layer.id)!
-          const halfW = (lp.width * scale) / 2
-          const halfH = (lp.height * scale) / 2
-          const z = lp.stackZ
-          const planeMesh = MeshBuilder.CreatePlane(`layer-${layer.id}`, { width: lp.width * scale, height: lp.height * scale }, scene)
-          planeMesh.position.set(0, 0, z - 0.08)
-          const mat = new StandardMaterial(`layer-mat-${layer.id}`, scene)
-          const col = parseHexColor(lp.color, '#1e3a5f')
+        const showLayerPrefix = p.mode === '3d' && graph.layers.length > 1
+
+        for (const board of graph.boards) {
+          if (!visibleBoardSet.has(board.id)) continue
+          const bp = boardPresMap.get(board.id)!
+          const lp = layerPresMap.get(board.layerId) ?? getDefaultLayerPresentation(0)
+          const rect = getBoardWorldRect(bp, lp, scale)
+          visibleBoardEntries.push({ board, boardPres: bp, layerPres: lp })
+
+          const isBoardActive = board.id === selectedBoardId || board.id === p.activeBoardId
+          const isParentLayerSelected = selectedLayerId === board.layerId
+          const isOverlapping = overlapIds.has(board.id)
+          const isLocked = Boolean(lp.locked || bp.locked)
+
+          const planeMesh = MeshBuilder.CreatePlane(`board-${board.id}`, { width: rect.width, height: rect.height }, scene)
+          planeMesh.position.set(rect.centerX, rect.centerY, rect.z - 0.08)
+          const mat = new StandardMaterial(`board-mat-${board.id}`, scene)
+          const col = parseHexColor(bp.color, '#1e3a5f')
           mat.diffuseColor = col
-          mat.emissiveColor = col.scale(layer.id === selectedLayerId || layer.id === p.activeLayerId ? 0.42 : 0.22)
-          mat.alpha = Math.max(0.06, Math.min(0.85, lp.opacity))
+          mat.emissiveColor = col.scale(isBoardActive ? 0.42 : isParentLayerSelected ? 0.32 : 0.22)
+          mat.alpha = Math.max(0.06, Math.min(0.85, bp.opacity))
           mat.backFaceCulling = false
           mat.needDepthPrePass = false
           planeMesh.material = mat
           planeMesh.isPickable = false
           dynamicDisposables.push(planeMesh, mat)
 
-          const borderCol =
-            layer.id === selectedLayerId || layer.id === p.activeLayerId
-              ? new Color4(0.49, 0.83, 0.99, 0.95)
-              : new Color4(col.r, col.g, col.b, 0.72)
-          const c0 = new Vector3(-halfW, -halfH, z - 0.05)
-          const c1 = new Vector3(halfW, -halfH, z - 0.05)
-          const c2 = new Vector3(halfW, halfH, z - 0.05)
-          const c3 = new Vector3(-halfW, halfH, z - 0.05)
+          const borderCol = isBoardActive
+            ? new Color4(0.49, 0.83, 0.99, 0.98)
+            : isOverlapping
+              ? new Color4(0.98, 0.75, 0.14, 0.95)
+              : isParentLayerSelected
+                ? new Color4(0.38, 0.74, 0.98, 0.88)
+                : new Color4(col.r, col.g, col.b, 0.74)
+
+          const zFrame = rect.z - 0.05
+          const c0 = new Vector3(rect.minX, rect.minY, zFrame)
+          const c1 = new Vector3(rect.maxX, rect.minY, zFrame)
+          const c2 = new Vector3(rect.maxX, rect.maxY, zFrame)
+          const c3 = new Vector3(rect.minX, rect.maxY, zFrame)
           frameLines.push([c0, c1, c2, c3, c0])
           frameColors.push([borderCol, borderCol, borderCol, borderCol, borderCol])
+
+          // Distinct inner accent border for active/selected board
+          if (isBoardActive) {
+            const inset = Math.min(0.45, Math.min(rect.width, rect.height) * 0.06)
+            const i0 = new Vector3(rect.minX + inset, rect.minY + inset, zFrame + 0.01)
+            const i1 = new Vector3(rect.maxX - inset, rect.minY + inset, zFrame + 0.01)
+            const i2 = new Vector3(rect.maxX - inset, rect.maxY - inset, zFrame + 0.01)
+            const i3 = new Vector3(rect.minX + inset, rect.maxY - inset, zFrame + 0.01)
+            const innerCol = new Color4(0.85, 0.96, 1, 0.7)
+            frameLines.push([i0, i1, i2, i3, i0])
+            frameColors.push([innerCol, innerCol, innerCol, innerCol, innerCol])
+          }
+
+          const layerName = layerById.get(board.layerId)?.name
+          const titleBase = showLayerPrefix && layerName ? `${layerName} · ${board.name}` : board.name
+          const titleText = `${titleBase}${isLocked ? ' [Locked]' : ''}${isOverlapping ? ' [!]' : ''}`
+          boardTitleBadges.push({
+            boardId: board.id,
+            layerId: board.layerId,
+            x: rect.minX + Math.min(rect.width * 0.12, 1.5),
+            y: rect.maxY - Math.min(rect.height * 0.06, 0.45),
+            z: rect.z + 0.15,
+            text: titleText,
+            active: isBoardActive || isParentLayerSelected,
+            locked: isLocked,
+            overlapping: isOverlapping,
+          })
         }
 
         if (frameLines.length > 0) {
-          const borderMesh = MeshBuilder.CreateLineSystem('layer-frames', { lines: frameLines, colors: frameColors }, scene)
+          const borderMesh = MeshBuilder.CreateLineSystem('board-frames', { lines: frameLines, colors: frameColors }, scene)
           borderMesh.isPickable = false
           dynamicDisposables.push(borderMesh)
         }
@@ -495,14 +720,14 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
 
         for (const node of graph.nodes) {
           nodeMap.set(node.id, node)
-          const lp = layerPresMap.get(node.homeLayerId) ?? getDefaultLayerPresentation(0)
+          const board = boardById.get(node.homeBoardId)
+          const bp = boardPresMap.get(node.homeBoardId) ?? getDefaultBoardPresentation(0)
+          const lp = (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0)
           const np = doc.presentation.nodes[node.id] ?? { x: 0, y: 0 }
-          const x = np.x * scale
-          const y = np.y * scale
-          const z = lp.stackZ + 0.25
-          nodePos3d.set(node.id, new Vector3(x, y, z))
+          const world = boardLocalToWorld(np.x, np.y, bp, lp, scale, 0.25)
+          nodePos3d.set(node.id, new Vector3(world.x, world.y, world.z))
 
-          if (!visibleLayerSet.has(node.homeLayerId)) continue
+          if (!visibleBoardSet.has(node.homeBoardId)) continue
 
           const nt = nodeTypeMap.get(node.nodeTypeId)
           const shapeKey = (np.styleOverride?.shape ?? nt?.defaultStyle.shape ?? 'rounded-box') in buckets
@@ -520,7 +745,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
               : baseCol.scale(0.32)
 
           const s = isSelected || isConnectSrc ? size * 1.24 : size
-          Matrix.ComposeToRef(new Vector3(s, s, s), Quaternion.Identity(), new Vector3(x, y, z), matTmp)
+          Matrix.ComposeToRef(new Vector3(s, s, s), Quaternion.Identity(), new Vector3(world.x, world.y, world.z), matTmp)
           const bucket = buckets[shapeKey]
           for (let k = 0; k < 16; k++) bucket.matrices.push(matTmp.m[k])
           bucket.colors.push(finalCol.r, finalCol.g, finalCol.b, matchesSearch ? 1 : 0.35)
@@ -529,10 +754,11 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             kind: 'node',
             id: node.id,
             canonicalNodeId: node.id,
-            layerId: node.homeLayerId,
-            x,
-            y,
-            z,
+            boardId: node.homeBoardId,
+            layerId: board?.layerId ?? '',
+            x: world.x,
+            y: world.y,
+            z: world.z,
             radius: 0.9 * s,
             label: node.name,
             selected: isSelected || isConnectSrc,
@@ -540,17 +766,19 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           })
         }
 
+        const refById = new Map<string, GraphNodeReference>()
         const refPos3d = new Map<string, Vector3>()
         for (const reference of doc.presentation.references) {
           if (reference.graphId !== graph.id) continue
-          const lp = layerPresMap.get(reference.hostLayerId)
-          if (!lp) continue
-          const x = reference.x * scale
-          const y = reference.y * scale
-          const z = lp.stackZ + 0.25
-          refPos3d.set(reference.id, new Vector3(x, y, z))
+          refById.set(reference.id, reference)
+          const board = boardById.get(reference.hostBoardId)
+          const bp = boardPresMap.get(reference.hostBoardId)
+          if (!bp) continue
+          const lp = (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0)
+          const world = boardLocalToWorld(reference.x, reference.y, bp, lp, scale, 0.25)
+          refPos3d.set(reference.id, new Vector3(world.x, world.y, world.z))
 
-          if (!visibleLayerSet.has(reference.hostLayerId)) continue
+          if (!visibleBoardSet.has(reference.hostBoardId)) continue
           const canonical = nodeMap.get(reference.canonicalNodeId)
           const nt = canonical ? nodeTypeMap.get(canonical.nodeTypeId) : undefined
           const isSelected = selectedRefId === reference.id || selectedNodeIds.has(reference.canonicalNodeId)
@@ -560,7 +788,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             ? new Color3(1, 0.86, 0.32)
             : parseHexColor(reference.styleOverride?.color ?? '#facc15', '#facc15')
           const s = isSelected || isConnectSrc ? size * 1.22 : size
-          Matrix.ComposeToRef(new Vector3(s, s, s), Quaternion.Identity(), new Vector3(x, y, z), matTmp)
+          Matrix.ComposeToRef(new Vector3(s, s, s), Quaternion.Identity(), new Vector3(world.x, world.y, world.z), matTmp)
           const bucket = buckets.reference
           for (let k = 0; k < 16; k++) bucket.matrices.push(matTmp.m[k])
           bucket.colors.push(col.r, col.g, col.b, 1)
@@ -569,10 +797,11 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             kind: 'reference',
             id: reference.id,
             canonicalNodeId: reference.canonicalNodeId,
-            layerId: reference.hostLayerId,
-            x,
-            y,
-            z,
+            boardId: reference.hostBoardId,
+            layerId: board?.layerId ?? '',
+            x: world.x,
+            y: world.y,
+            z: world.z,
             radius: 0.95 * s,
             label: `↗ ${canonical?.name ?? reference.canonicalNodeId}`,
             selected: isSelected || isConnectSrc,
@@ -591,7 +820,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           tpl.thinInstanceSetBuffer('color', new Float32Array(bucket.colors), 4, false)
         }
 
-        // 3. Batched local & cross-layer edges
+        // 3. Batched intra-board, same-layer cross-board, and cross-layer edges
         const edgeLines: Vector3[][] = []
         const edgeColors: Color4[][] = []
         const enableEdgePicking = graph.edges.length <= 2500
@@ -602,20 +831,16 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           const dstNode = nodeMap.get(edge.targetNodeId)
           if (!srcNode || !dstNode) continue
 
-          const anchor = doc.presentation.edgeAnchors[edge.id]
-          const srcRef = anchor?.sourceReferenceId
-            ? doc.presentation.references.find((r) => r.id === anchor.sourceReferenceId)
-            : undefined
-          const dstRef = anchor?.targetReferenceId
-            ? doc.presentation.references.find((r) => r.id === anchor.targetReferenceId)
-            : undefined
-
-          const srcLayerId = srcRef?.hostLayerId ?? srcNode.homeLayerId
-          const dstLayerId = dstRef?.hostLayerId ?? dstNode.homeLayerId
-          const isSemanticCross = srcNode.homeLayerId !== dstNode.homeLayerId
-
-          if (p.edgeVisibility === 'local' && isSemanticCross) continue
-          if (p.edgeVisibility === 'cross-layer' && !isSemanticCross) continue
+          const edgeLoc =
+            srcNode.homeBoardId === dstNode.homeBoardId
+              ? 'intra-board'
+              : boardById.get(srcNode.homeBoardId)?.layerId === boardById.get(dstNode.homeBoardId)?.layerId
+                ? 'same-layer-cross-board'
+                : 'cross-layer'
+          if (p.edgeVisibility === 'intra-board' && edgeLoc !== 'intra-board') continue
+          if (p.edgeVisibility === 'same-layer-cross-board' && edgeLoc !== 'same-layer-cross-board') continue
+          if (p.edgeVisibility === 'cross-layer' && edgeLoc !== 'cross-layer') continue
+          if (p.edgeVisibility === 'cross-board' && edgeLoc === 'intra-board') continue
           if (
             p.edgeVisibility === 'selected' &&
             edge.id !== selectedEdgeId &&
@@ -625,28 +850,35 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             continue
           }
 
-          const srcVis = visibleLayerSet.has(srcLayerId)
-          const dstVis = visibleLayerSet.has(dstLayerId)
+          const anchor = doc.presentation.edgeAnchors[edge.id]
+          const srcRef = anchor?.sourceReferenceId ? refById.get(anchor.sourceReferenceId) : undefined
+          const dstRef = anchor?.targetReferenceId ? refById.get(anchor.targetReferenceId) : undefined
+
+          const srcBoardId = srcRef?.hostBoardId ?? srcNode.homeBoardId
+          const dstBoardId = dstRef?.hostBoardId ?? dstNode.homeBoardId
+          const srcVis = visibleBoardSet.has(srcBoardId)
+          const dstVis = visibleBoardSet.has(dstBoardId)
           if (!srcVis && !dstVis) continue
 
           const pA = srcRef ? refPos3d.get(srcRef.id) : nodePos3d.get(edge.sourceNodeId)
           const pB = dstRef ? refPos3d.get(dstRef.id) : nodePos3d.get(edge.targetNodeId)
           if (!pA || !pB) continue
 
-          // In isolated 2D mode, draw short ghosted portal stubs for cross-layer links leaving the plane
+          // Draw directional ghosted portal stubs whenever one endpoint lives on a hidden/non-isolated board
           let start = pA
           let end = pB
-          if (p.mode === '2d' && (!srcVis || !dstVis)) {
+          const isPortalStub = srcVis !== dstVis
+          if (isPortalStub) {
             if (srcVis) {
               const dir = pB.subtract(pA)
-              dir.z = 0
+              if (p.mode === '2d') dir.z = 0
               const len = dir.length()
-              end = len > 0.01 ? pA.add(dir.scale(Math.min(2.2, len) / len)) : pA.add(new Vector3(1.5, 0, 0))
+              end = len > 0.01 ? pA.add(dir.scale(Math.min(2.4, len) / len)) : pA.add(new Vector3(1.6, 0, 0))
             } else {
               const dir = pA.subtract(pB)
-              dir.z = 0
+              if (p.mode === '2d') dir.z = 0
               const len = dir.length()
-              start = len > 0.01 ? pB.add(dir.scale(Math.min(2.2, len) / len)) : pB.add(new Vector3(-1.5, 0, 0))
+              start = len > 0.01 ? pB.add(dir.scale(Math.min(2.4, len) / len)) : pB.add(new Vector3(-1.6, 0, 0))
             }
           }
 
@@ -658,33 +890,42 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             ? new Color4(1, 0.88, 0.32, 1)
             : isIncident
               ? new Color4(Math.min(1, baseColor.r + 0.25), Math.min(1, baseColor.g + 0.25), Math.min(1, baseColor.b + 0.25), 0.98)
-              : new Color4(baseColor.r, baseColor.g, baseColor.b, srcVis && dstVis ? 0.72 : 0.42)
+              : new Color4(baseColor.r, baseColor.g, baseColor.b, isPortalStub ? 0.5 : 0.76)
 
-          const isVisualCross = Math.abs(start.z - end.z) > 0.1
+          const isVisualVertical = !isPortalStub && Math.abs(start.z - end.z) > 0.1
+          const isVisualSiblingBridge = !isPortalStub && !isVisualVertical && srcBoardId !== dstBoardId
           const lineStyle = anchor?.styleOverride?.lineStyle ?? et?.defaultStyle.lineStyle ?? 'solid'
 
-          if (isVisualCross) {
-            // Smooth 3D vertical arch for cross-layer clarity
+          let arrowDir = end.subtract(start)
+
+          if (isVisualVertical || isVisualSiblingBridge) {
             const mid = start.add(end).scale(0.5)
             const dx = end.x - start.x
             const dy = end.y - start.y
             const horiz = Math.hypot(dx, dy)
-            const lift = Math.min(1.6, Math.max(0.4, horiz * 0.08))
-            const perp = horiz > 0.01 ? new Vector3(-dy / horiz, dx / horiz, 0).scale(lift) : new Vector3(0.6, 0, 0)
-            const ctrl = mid.add(perp)
+            let ctrl: Vector3
+            if (isVisualVertical) {
+              const lift = Math.min(1.8, Math.max(0.4, horiz * 0.08))
+              const perp = horiz > 0.01 ? new Vector3(-dy / horiz, dx / horiz, 0).scale(lift) : new Vector3(0.6, 0, 0)
+              ctrl = mid.add(perp)
+            } else {
+              // Gentle lateral/Z lift so sibling-board bridges visually clear coplanar borders
+              const bow = Math.min(1.2, Math.max(0.3, horiz * 0.05))
+              const perp = horiz > 0.01 ? new Vector3(-dy / horiz, dx / horiz, 0).scale(bow) : new Vector3(0, 0.4, 0)
+              ctrl = mid.add(perp).add(new Vector3(0, 0, p.mode === '3d' ? 0.35 : 0))
+            }
             const pts: Vector3[] = []
             const cols: Color4[] = []
             const steps = 8
             for (let s = 0; s <= steps; s++) {
               const t = s / steps
               const inv = 1 - t
-              pts.push(
-                start.scale(inv * inv).add(ctrl.scale(2 * inv * t)).add(end.scale(t * t)),
-              )
+              pts.push(start.scale(inv * inv).add(ctrl.scale(2 * inv * t)).add(end.scale(t * t)))
               cols.push(col4)
             }
             edgeLines.push(pts)
             edgeColors.push(cols)
+            arrowDir = end.subtract(ctrl)
           } else if (lineStyle === 'dashed' || lineStyle === 'dotted') {
             const segs = lineStyle === 'dotted' ? 12 : 7
             for (let s = 0; s < segs; s += 2) {
@@ -698,15 +939,16 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             edgeColors.push([col4, col4])
           }
 
-          // Directional arrowhead chevron
+          // Directional arrowhead chevron aligned with endpoint tangent
           const arrowHead = anchor?.styleOverride?.arrowHead ?? et?.defaultStyle.arrowHead ?? 'arrow'
           if (arrowHead !== 'none' && et?.directionality !== 'undirected') {
-            const dir = end.subtract(start)
-            const len = dir.length()
-            if (len > 1.2) {
-              const unit = dir.scale(1 / len)
-              const tip = end.subtract(unit.scale(0.85))
-              const side = Math.abs(unit.z) < 0.95 ? Vector3.Cross(unit, Vector3.Up()).normalize() : new Vector3(1, 0, 0)
+            const chordLen = Vector3.Distance(start, end)
+            const tangentLen = arrowDir.length()
+            if (chordLen > 1.0 && tangentLen > 0.01) {
+              const unit = arrowDir.scale(1 / tangentLen)
+              const tipOffset = isPortalStub ? 0.15 : 0.85
+              const tip = end.subtract(unit.scale(Math.min(tipOffset, chordLen * 0.45)))
+              const side = Math.abs(unit.z) < 0.95 ? Vector3.Cross(unit, new Vector3(0, 0, 1)).normalize() : new Vector3(1, 0, 0)
               const wingA = tip.subtract(unit.scale(0.55)).add(side.scale(0.28))
               const wingB = tip.subtract(unit.scale(0.55)).subtract(side.scale(0.28))
               edgeLines.push([wingA, tip, wingB])
@@ -727,18 +969,34 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         markDirty(3)
       }
 
-      const projectRayToPlane = (clientX: number, clientY: number, zPlane: number): { x: number; y: number } | null => {
+      const projectRayToWorldPlane = (clientX: number, clientY: number, zPlane: number): { x: number; y: number; dist: number } | null => {
         const rect = canvas.getBoundingClientRect()
         const ray = scene.createPickingRay(clientX - rect.left, clientY - rect.top, Matrix.Identity(), camera)
         const plane = Plane.FromPositionAndNormal(new Vector3(0, 0, zPlane), new Vector3(0, 0, 1))
         const dist = ray.intersectsPlane(plane)
         if (dist === null || !Number.isFinite(dist)) return null
         const hit = ray.origin.add(ray.direction.scale(dist))
-        const scale = Math.max(0.1, propsRef.current.spacingScale)
-        return {
-          x: Math.round((hit.x / scale) * 100) / 100,
-          y: Math.round((hit.y / scale) * 100) / 100,
+        return { x: hit.x, y: hit.y, dist }
+      }
+
+      const pickBoardAtClient = (clientX: number, clientY: number): { entry: VisibleBoardEntry; worldX: number; worldY: number } | null => {
+        const p = propsRef.current
+        let best: { entry: VisibleBoardEntry; worldX: number; worldY: number; dist: number; priority: number } | null = null
+        for (const entry of visibleBoardEntries) {
+          const hit = projectRayToWorldPlane(clientX, clientY, entry.layerPres.stackZ)
+          if (!hit) continue
+          if (!pointInBoardWorldRect(hit.x, hit.y, entry.boardPres, entry.layerPres, p.spacingScale)) continue
+          const priority = entry.board.id === p.activeBoardId ? 0 : 1
+          if (
+            !best ||
+            Math.abs(hit.dist - best.dist) < 0.05
+              ? priority < (best?.priority ?? 9)
+              : hit.dist < best.dist
+          ) {
+            best = { entry, worldX: hit.x, worldY: hit.y, dist: hit.dist, priority }
+          }
         }
+        return best ? { entry: best.entry, worldX: best.worldX, worldY: best.worldY } : null
       }
 
       const pickAtClient = (clientX: number, clientY: number): PickTarget | { kind: 'edge'; edgeId: string } | null => {
@@ -762,7 +1020,6 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         }
         if (bestTarget) return bestTarget
 
-        // Secondary edge hit-test when no node/reference was hit
         let bestEdge: string | null = null
         let bestEdgeErr = 0.55 * 0.55
         for (const seg of edgePickSegments) {
@@ -797,15 +1054,18 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         if (e.button === 0 && p.toolMode === 'move' && !gesture.multiTouch) {
           const hit = pickAtClient(e.clientX, e.clientY)
           if (hit && hit.kind !== 'edge') {
-            const lp = p.document.presentation.layers[hit.layerId]
-            if (!lp?.locked) {
+            if (!isBoardEffectivelyLocked(p.document, p.graph, hit.boardId)) {
+              const bp = p.document.presentation.boards[hit.boardId] ?? getDefaultBoardPresentation(0)
+              const local = worldToBoardLocal(hit.x, hit.y, bp, p.spacingScale)
               activeDrag = {
                 kind: hit.kind,
                 id: hit.id,
+                boardId: hit.boardId,
+                boardPres: bp,
                 layerZ: hit.z - 0.25,
                 pointerId: e.pointerId,
-                lastX: hit.x / p.spacingScale,
-                lastY: hit.y / p.spacingScale,
+                lastX: local.x,
+                lastY: local.y,
               }
               camera.detachControl()
               canvas.setPointerCapture(e.pointerId)
@@ -824,12 +1084,13 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         const p = propsRef.current
 
         if (activeDrag && activeDrag.pointerId === e.pointerId) {
-          const pt = projectRayToPlane(e.clientX, e.clientY, activeDrag.layerZ)
-          if (pt) {
-            activeDrag.lastX = pt.x
-            activeDrag.lastY = pt.y
-            if (activeDrag.kind === 'node') p.onMoveNode(activeDrag.id, pt.x, pt.y, false)
-            else p.onMoveReference(activeDrag.id, pt.x, pt.y, false)
+          const hit = projectRayToWorldPlane(e.clientX, e.clientY, activeDrag.layerZ)
+          if (hit) {
+            const local = worldToBoardLocal(hit.x, hit.y, activeDrag.boardPres, p.spacingScale)
+            activeDrag.lastX = local.x
+            activeDrag.lastY = local.y
+            if (activeDrag.kind === 'node') p.onMoveNode(activeDrag.id, local.x, local.y, false)
+            else p.onMoveReference(activeDrag.id, local.x, local.y, false)
             markDirty(2)
           }
           return
@@ -840,7 +1101,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
             const pts = [...gesture.pointers.values()]
             const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
             if (dist > 4) {
-              runtimeRef.current.orthoHalfHeight = Math.max(2.5, Math.min(260, pinchStartOrtho * (pinchStartDist / dist)))
+              runtimeRef.current.orthoHalfHeight = Math.max(2.5, Math.min(360, pinchStartOrtho * (pinchStartDist / dist)))
               updateOrthoBounds()
               markDirty(2)
             }
@@ -895,13 +1156,27 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         if (!isTap) return
 
         if (p.toolMode === 'add-node') {
-          const targetLayerId = p.isolatedLayerId ?? p.activeLayerId ?? p.graph.layers[0]?.id
-          if (targetLayerId) {
-            const lp = p.document.presentation.layers[targetLayerId] ?? getDefaultLayerPresentation(0)
-            if (!lp.locked) {
-              const pt = projectRayToPlane(e.clientX, e.clientY, lp.stackZ)
-              if (pt) {
-                p.onPlaceNodeAt(targetLayerId, pt.x, pt.y)
+          const boardHit = p.isolatedBoardId ? null : pickBoardAtClient(e.clientX, e.clientY)
+          const targetBoardId =
+            p.isolatedBoardId ??
+            boardHit?.entry.board.id ??
+            p.activeBoardId ??
+            visibleBoardEntries[0]?.board.id ??
+            p.graph.boards[0]?.id
+
+          if (targetBoardId) {
+            const targetBoard = p.graph.boards.find((b) => b.id === targetBoardId)
+            if (targetBoard && !isBoardEffectivelyLocked(p.document, p.graph, targetBoardId)) {
+              const bp = p.document.presentation.boards[targetBoardId] ?? getDefaultBoardPresentation(0)
+              const lp = p.document.presentation.layers[targetBoard.layerId] ?? getDefaultLayerPresentation(0)
+              const worldHit =
+                boardHit && boardHit.entry.board.id === targetBoardId
+                  ? { x: boardHit.worldX, y: boardHit.worldY }
+                  : projectRayToWorldPlane(e.clientX, e.clientY, lp.stackZ)
+              if (worldHit) {
+                const local = worldToBoardLocal(worldHit.x, worldHit.y, bp, p.spacingScale)
+                p.onActivateBoard(targetBoardId, targetBoard.layerId)
+                p.onPlaceNodeAt(targetBoardId, local.x, local.y)
                 return
               }
             }
@@ -910,7 +1185,15 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
 
         const hit = pickAtClient(e.clientX, e.clientY)
         if (!hit) {
-          if (p.toolMode === 'select') p.onSelect({ kind: 'graph', graphId: p.graph.id })
+          if (p.toolMode === 'select') {
+            const boardHit = pickBoardAtClient(e.clientX, e.clientY)
+            if (boardHit) {
+              p.onActivateBoard(boardHit.entry.board.id, boardHit.entry.board.layerId)
+              p.onSelect({ kind: 'board', graphId: p.graph.id, boardId: boardHit.entry.board.id })
+            } else {
+              p.onSelect({ kind: 'graph', graphId: p.graph.id })
+            }
+          }
           return
         }
 
@@ -922,6 +1205,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         if (hit.kind === 'edge') {
           p.onSelect({ kind: 'edge', graphId: p.graph.id, edgeId: hit.edgeId })
         } else if (hit.kind === 'reference') {
+          p.onActivateBoard(hit.boardId, hit.layerId)
           p.onSelect({ kind: 'reference', graphId: p.graph.id, referenceId: hit.id })
         } else if (e.shiftKey || e.ctrlKey || e.metaKey) {
           const currentIds =
@@ -941,6 +1225,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
                 : { kind: 'graph', graphId: p.graph.id },
           )
         } else {
+          p.onActivateBoard(hit.boardId, hit.layerId)
           p.onSelect({ kind: 'node', graphId: p.graph.id, nodeId: hit.id })
         }
       }
@@ -978,57 +1263,69 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         markDirty(2)
       })
 
-      const projectLabels = (): number => {
+      const projectLabels = (): { nodeLabels: number; boardTitles: number } => {
         const container = labelLayerRef.current
-        if (!container) return 0
+        if (!container) return { nodeLabels: 0, boardTitles: 0 }
         const p = propsRef.current
-        if (!p.showLabels || pickTargets.length === 0) {
-          container.textContent = ''
-          return 0
-        }
-
         const w = canvas.clientWidth
         const h = canvas.clientHeight
         const viewport = camera.viewport.toGlobal(w, h)
         const transform = scene.getTransformMatrix()
         const camPos = camera.position
-
-        // Prioritize selected, hovered, then closest to camera; cap DOM work cleanly for 10,000-node graphs
-        const scored = pickTargets
-          .map((t) => {
-            const priority = t.selected ? 0 : t.id === hoveredId ? 1 : 2
-            const dx = t.x - camPos.x
-            const dy = t.y - camPos.y
-            const dz = t.z - camPos.z
-            return { t, priority, distSq: dx * dx + dy * dy + dz * dz }
-          })
-          .sort((a, b) => a.priority - b.priority || a.distSq - b.distSq)
-
-        const placed: Array<{ x: number; y: number }> = []
         const frag = document.createDocumentFragment()
-        let rendered = 0
 
-        for (const item of scored) {
-          if (rendered >= MAX_RENDERED_LABELS) break
-          const t = item.t
-          const screen = Vector3.Project(new Vector3(t.x, t.y, t.z + 0.55), Matrix.Identity(), transform, viewport)
-          if (screen.z < 0 || screen.z > 1 || screen.x < 10 || screen.x > w - 10 || screen.y < 10 || screen.y > h - 10) {
+        // 1. Project board titles (separate budget from the 72-label node cap)
+        let renderedBoardTitles = 0
+        for (const badge of boardTitleBadges) {
+          if (renderedBoardTitles >= MAX_BOARD_TITLES) break
+          const screen = Vector3.Project(new Vector3(badge.x, badge.y, badge.z), Matrix.Identity(), transform, viewport)
+          if (screen.z < 0 || screen.z > 1 || screen.x < -80 || screen.x > w + 80 || screen.y < 4 || screen.y > h - 4) {
             continue
           }
-          // Avoid overlapping clutter unless selected/hovered
-          if (item.priority > 1 && placed.some((pt) => Math.abs(pt.x - screen.x) < 76 && Math.abs(pt.y - screen.y) < 20)) {
-            continue
-          }
-          placed.push({ x: screen.x, y: screen.y })
           const el = document.createElement('span')
-          el.className = `gs-label${t.selected ? ' selected' : ''}${t.isReference ? ' ref' : ''}`
-          el.textContent = t.label
-          el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0) translate(-50%, -100%)`
+          el.className = `gs-board-title${badge.active ? ' active' : ''}${badge.overlapping ? ' overlap' : ''}`
+          el.textContent = badge.text
+          el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0)`
           frag.appendChild(el)
-          rendered++
+          renderedBoardTitles++
         }
+
+        // 2. Project canonical node & reference labels (capped at MAX_RENDERED_LABELS = 72)
+        let rendered = 0
+        if (p.showLabels && pickTargets.length > 0) {
+          const scored = pickTargets
+            .map((t) => {
+              const priority = t.selected ? 0 : t.id === hoveredId ? 1 : 2
+              const dx = t.x - camPos.x
+              const dy = t.y - camPos.y
+              const dz = t.z - camPos.z
+              return { t, priority, distSq: dx * dx + dy * dy + dz * dz }
+            })
+            .sort((a, b) => a.priority - b.priority || a.distSq - b.distSq)
+
+          const placed: Array<{ x: number; y: number }> = []
+          for (const item of scored) {
+            if (rendered >= MAX_RENDERED_LABELS) break
+            const t = item.t
+            const screen = Vector3.Project(new Vector3(t.x, t.y, t.z + 0.55), Matrix.Identity(), transform, viewport)
+            if (screen.z < 0 || screen.z > 1 || screen.x < 10 || screen.x > w - 10 || screen.y < 10 || screen.y > h - 10) {
+              continue
+            }
+            if (item.priority > 1 && placed.some((pt) => Math.abs(pt.x - screen.x) < 76 && Math.abs(pt.y - screen.y) < 20)) {
+              continue
+            }
+            placed.push({ x: screen.x, y: screen.y })
+            const el = document.createElement('span')
+            el.className = `gs-label${t.selected ? ' selected' : ''}${t.isReference ? ' ref' : ''}`
+            el.textContent = t.label
+            el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0) translate(-50%, -100%)`
+            frag.appendChild(el)
+            rendered++
+          }
+        }
+
         container.replaceChildren(frag)
-        return rendered
+        return { nodeLabels: rendered, boardTitles: renderedBoardTitles }
       }
 
       const resizeObserver = new ResizeObserver(() => {
@@ -1057,6 +1354,8 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         markDirty,
         rebuild,
         resetView,
+        focusBoard,
+        focusLayer,
         focusPoint,
         zoomBy,
         orthoHalfHeight: 14,
@@ -1079,13 +1378,18 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
 
         const f0 = performance.now()
         scene.render()
-        const labelsCount = projectLabels()
+        const { nodeLabels, boardTitles } = projectLabels()
         const frameMs = Math.round((performance.now() - f0) * 100) / 100
         frameSum += frameMs
         frameCount += 1
 
         const p = propsRef.current
+        const isolationScope: '3d' | '2d-layer' | '2d-board' =
+          p.mode === '3d' ? '3d' : p.isolatedBoardId ? '2d-board' : '2d-layer'
+
         window.__graphStudioPerf = {
+          layerCount: p.graph.layers.length,
+          boardCount: p.graph.boards.length,
           nodeCount: p.graph.nodes.length,
           edgeCount: p.graph.edges.length,
           referenceCount: p.document.presentation.references.filter((r) => r.graphId === p.graph.id).length,
@@ -1093,11 +1397,13 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           lastFrameMs: frameMs,
           avgFrameMs: Math.round((frameSum / frameCount) * 100) / 100,
           frameSamples: frameCount,
-          renderedLabels: labelsCount,
+          renderedLabels: nodeLabels,
+          renderedBoardTitles: boardTitles,
           mode: p.mode,
+          isolationScope,
         }
         if (frameCount === 1 || frameCount % 12 === 0) {
-          setPerfBadge({ buildMs: lastBuildMs, frameMs, labels: labelsCount })
+          setPerfBadge({ buildMs: lastBuildMs, frameMs, labels: nodeLabels })
         }
       })
 
@@ -1127,6 +1433,9 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
     return () => cleanup()
   }, [])
 
+  const modeLabel =
+    props.mode === '3d' ? '3D' : props.isolatedBoardId ? '2D BOARD' : '2D LAYER'
+
   return (
     <div className="gs-viewport-wrap" ref={hostRef}>
       <div className="gs-label-layer" ref={labelLayerRef} aria-hidden="true" />
@@ -1150,7 +1459,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         </button>
       </div>
       <div className="gs-perf-pill" aria-label="Viewport stats">
-        {props.mode.toUpperCase()} · {props.graph.nodes.length} nodes · {props.graph.edges.length} edges · {perfBadge.frameMs.toFixed(1)} ms
+        {modeLabel} · {props.graph.layers.length}L · {props.graph.boards.length}B · {props.graph.nodes.length}n · {props.graph.edges.length}e · {perfBadge.frameMs.toFixed(1)} ms
       </div>
     </div>
   )

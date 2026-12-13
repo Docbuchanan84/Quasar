@@ -1,18 +1,29 @@
-import type {
-  GraphDefinition,
-  GraphEdge,
-  GraphEdgeType,
-  GraphLayer,
-  GraphLayerPresentation,
-  GraphNode,
-  GraphNodePresentation,
-  GraphNodeReference,
-  GraphProjectDocument,
-  GraphPropertyDefinition,
-  GraphValidationIssue,
-  GraphValidationReport,
-  JsonValue,
+import {
+  detectCoplanarBoardOverlaps,
+  getDefaultBoardPresentation,
+  getDefaultLayerPresentation,
+} from './graphCoordinates.ts'
+import {
+  CURRENT_GRAPH_FORMAT_VERSION,
+  type GraphBoard,
+  type GraphBoardPresentation,
+  type GraphDefinition,
+  type GraphEdge,
+  type GraphEdgeLocationKind,
+  type GraphEdgeType,
+  type GraphLayer,
+  type GraphLayerPresentation,
+  type GraphNode,
+  type GraphNodePresentation,
+  type GraphNodeReference,
+  type GraphProjectDocument,
+  type GraphPropertyDefinition,
+  type GraphValidationIssue,
+  type GraphValidationReport,
+  type JsonValue,
 } from './types.ts'
+
+export { getDefaultBoardPresentation, getDefaultLayerPresentation }
 
 export const SUPPORTED_CSHARP_BINDINGS = new Set(['tech.prerequisite', 'tech.civilian-node'])
 
@@ -41,17 +52,22 @@ export function normalizeDocument(doc: GraphProjectDocument): GraphProjectDocume
       ...g,
       tags: g.tags ?? [],
       layers: (g.layers ?? []).map((l) => ({ ...l, tags: l.tags ?? [] })),
+      boards: (g.boards ?? []).map((b) => ({ ...b, tags: b.tags ?? [] })),
       nodes: (g.nodes ?? []).map((n) => ({ ...n, tags: n.tags ?? [], sources: n.sources ?? [] })),
       edges: g.edges ?? [],
     })),
     presentation: {
       layers: doc.presentation?.layers ?? {},
+      boards: doc.presentation?.boards ?? {},
       nodes: doc.presentation?.nodes ?? {},
       references: doc.presentation?.references ?? [],
       edgeAnchors: doc.presentation?.edgeAnchors ?? {},
       savedViews: (doc.presentation?.savedViews ?? []).map((v) => ({
         ...v,
+        isolatedLayerId: v.isolatedLayerId ?? null,
+        isolatedBoardId: v.isolatedBoardId ?? null,
         hiddenLayerIds: v.hiddenLayerIds ?? [],
+        hiddenBoardIds: v.hiddenBoardIds ?? [],
         hiddenEdgeTypeIds: v.hiddenEdgeTypeIds ?? [],
       })),
     },
@@ -59,24 +75,52 @@ export function normalizeDocument(doc: GraphProjectDocument): GraphProjectDocume
   }
 }
 
-export function getDefaultLayerPresentation(index: number): GraphLayerPresentation {
-  const palette = ['#0369a1', '#b45309', '#047857', '#6d28d9', '#be185d', '#0f766e']
-  return {
-    stackIndex: index,
-    stackZ: index * 6,
-    width: 24,
-    height: 16,
-    color: palette[index % palette.length],
-    opacity: 0.28,
-    visible: true,
-    locked: false,
+export function classifyEdgeLocation(graph: GraphDefinition, edge: GraphEdge): GraphEdgeLocationKind {
+  const src = graph.nodes.find((n) => n.id === edge.sourceNodeId)
+  const dst = graph.nodes.find((n) => n.id === edge.targetNodeId)
+  if (!src || !dst) return 'intra-board'
+  if (src.homeBoardId === dst.homeBoardId) return 'intra-board'
+  const srcBoard = graph.boards.find((b) => b.id === src.homeBoardId)
+  const dstBoard = graph.boards.find((b) => b.id === dst.homeBoardId)
+  if (srcBoard && dstBoard && srcBoard.layerId === dstBoard.layerId) {
+    return 'same-layer-cross-board'
   }
+  return 'cross-layer'
+}
+
+export function isCrossBoardEdge(graph: GraphDefinition, edge: GraphEdge): boolean {
+  return classifyEdgeLocation(graph, edge) !== 'intra-board'
 }
 
 export function isCrossLayerEdge(graph: GraphDefinition, edge: GraphEdge): boolean {
-  const src = graph.nodes.find((n) => n.id === edge.sourceNodeId)
-  const dst = graph.nodes.find((n) => n.id === edge.targetNodeId)
-  return Boolean(src && dst && src.homeLayerId !== dst.homeLayerId)
+  return classifyEdgeLocation(graph, edge) === 'cross-layer'
+}
+
+export function formatEdgeLocationLabel(location: GraphEdgeLocationKind): string {
+  if (location === 'intra-board') return 'Intra-Board'
+  if (location === 'same-layer-cross-board') return 'Sibling Board'
+  return 'Cross-Layer'
+}
+
+export function isBoardEffectivelyLocked(
+  doc: GraphProjectDocument,
+  graph: GraphDefinition,
+  boardId: string,
+): boolean {
+  const board = graph.boards.find((b) => b.id === boardId)
+  if (!board) return false
+  const lp = doc.presentation.layers[board.layerId]
+  const bp = doc.presentation.boards[board.id]
+  return Boolean(lp?.locked || bp?.locked)
+}
+
+export function isLayerEffectivelyLocked(
+  doc: GraphProjectDocument,
+  graph: GraphDefinition,
+  layerId: string,
+): boolean {
+  if (doc.presentation.layers[layerId]?.locked) return true
+  return graph.boards.some((b) => b.layerId === layerId && doc.presentation.boards[b.id]?.locked)
 }
 
 export function makeStableId(prefix: string, usedIds: ReadonlySet<string>, tombstones: readonly string[] = []): string {
@@ -105,6 +149,7 @@ export function collectAllDocumentIds(doc: GraphProjectDocument): Set<string> {
   for (const g of doc.graphs) {
     ids.add(g.id)
     for (const l of g.layers) ids.add(l.id)
+    for (const b of g.boards) ids.add(b.id)
     for (const n of g.nodes) ids.add(n.id)
     for (const e of g.edges) ids.add(e.id)
   }
@@ -125,7 +170,7 @@ export function canonicalizeUndirectedEdge(edge: GraphEdge, edgeType: GraphEdgeT
 }
 
 /**
- * Instant client-side validator mirroring C# GraphStudioValidator rules for immediate authoring
+ * Instant client-side validator mirroring C# GraphStudioValidator V2 rules for immediate authoring
  * feedback. Server-side C# validation remains authoritative for saves and publication gates.
  */
 export function validateGraphDocument(
@@ -141,7 +186,9 @@ export function validateGraphDocument(
   const warn = (code: string, message: string, graphId?: string, entityId?: string, propertyId?: string) =>
     issues.push({ severity: 'warning', code, message, graphId: graphId ?? null, entityId: entityId ?? null, propertyId: propertyId ?? null })
 
-  if (doc.pack.formatVersion !== 1) err('unsupported-format-version', `Unsupported formatVersion ${doc.pack.formatVersion}.`)
+  if (doc.pack.formatVersion !== CURRENT_GRAPH_FORMAT_VERSION) {
+    err('unsupported-format-version', `Unsupported formatVersion ${doc.pack.formatVersion}. Expected ${CURRENT_GRAPH_FORMAT_VERSION}.`)
+  }
   if (!doc.pack.projectId.trim()) err('missing-project-id', 'Project ID is required.')
   if (!doc.pack.name.trim()) err('missing-project-name', 'Project name is required.')
   if (!doc.pack.namespace.trim()) err('missing-namespace', 'Pack namespace is required.')
@@ -186,19 +233,61 @@ export function validateGraphDocument(
     }
   }
 
+  const allGraphs = new Map<string, GraphDefinition>()
+  const allLayerMaps = new Map<string, Map<string, GraphLayer>>()
+  const allBoardMaps = new Map<string, Map<string, GraphBoard>>()
+  const allNodeMaps = new Map<string, Map<string, GraphNode>>()
+  const allEdgeMaps = new Map<string, Map<string, GraphEdge>>()
+
   for (const graph of doc.graphs) {
+    allGraphs.set(graph.id, graph)
     const layerMap = new Map<string, GraphLayer>()
     for (const l of graph.layers) {
+      if (!l.id.trim()) {
+        err('missing-layer-id', `Graph '${graph.id}' contains a layer without an ID.`, graph.id)
+        continue
+      }
       if (layerMap.has(l.id)) err('duplicate-layer-id', `Duplicate layer ID '${l.id}'.`, graph.id, l.id)
       if (tombstones.has(l.id)) err('tombstoned-id-reused', `Layer ID '${l.id}' is tombstoned.`, graph.id, l.id)
+      if (!l.name.trim()) err('missing-layer-name', `Layer '${l.id}' must have a name.`, graph.id, l.id)
       layerMap.set(l.id, l)
     }
+    allLayerMaps.set(graph.id, layerMap)
+
+    const boardMap = new Map<string, GraphBoard>()
+    const boardsPerLayer = new Map<string, number>()
+    for (const b of graph.boards) {
+      if (!b.id.trim()) {
+        err('missing-board-id', `Graph '${graph.id}' contains a board without an ID.`, graph.id)
+        continue
+      }
+      if (boardMap.has(b.id)) err('duplicate-board-id', `Duplicate board ID '${b.id}'.`, graph.id, b.id)
+      if (layerMap.has(b.id)) err('duplicate-entity-id', `Board ID '${b.id}' collides with a layer ID.`, graph.id, b.id)
+      if (tombstones.has(b.id)) err('tombstoned-id-reused', `Board ID '${b.id}' is tombstoned.`, graph.id, b.id)
+      if (!b.name.trim()) err('missing-board-name', `Board '${b.id}' must have a name.`, graph.id, b.id)
+      if (!b.layerId || !layerMap.has(b.layerId)) {
+        err('dangling-board-layer', `Board '${b.id}' references missing parent layer '${b.layerId}'.`, graph.id, b.id)
+      } else {
+        boardsPerLayer.set(b.layerId, (boardsPerLayer.get(b.layerId) ?? 0) + 1)
+      }
+      boardMap.set(b.id, b)
+    }
+    allBoardMaps.set(graph.id, boardMap)
 
     const nodeMap = new Map<string, GraphNode>()
+    const nodesPerBoard = new Map<string, number>()
     for (const n of graph.nodes) {
+      if (!n.id.trim()) {
+        err('missing-node-id', `Graph '${graph.id}' contains a node without an ID.`, graph.id)
+        continue
+      }
       if (nodeMap.has(n.id)) err('duplicate-node-id', `Duplicate node ID '${n.id}'.`, graph.id, n.id)
       if (tombstones.has(n.id)) err('tombstoned-id-reused', `Node ID '${n.id}' is tombstoned.`, graph.id, n.id)
-      if (!layerMap.has(n.homeLayerId)) err('dangling-home-layer', `Node '${n.id}' references missing home layer '${n.homeLayerId}'.`, graph.id, n.id)
+      if (!n.homeBoardId || !boardMap.has(n.homeBoardId)) {
+        err('dangling-home-board', `Node '${n.id}' references missing home board '${n.homeBoardId}'.`, graph.id, n.id)
+      } else {
+        nodesPerBoard.set(n.homeBoardId, (nodesPerBoard.get(n.homeBoardId) ?? 0) + 1)
+      }
       const nt = nodeTypes.get(n.nodeTypeId)
       if (!nt) err('dangling-node-type', `Node '${n.id}' uses unknown node type '${n.nodeTypeId}'.`, graph.id, n.id)
       else if (nt.behaviorBinding?.kind === 'future-unimplemented') {
@@ -207,16 +296,29 @@ export function validateGraphDocument(
       }
       nodeMap.set(n.id, n)
     }
+    allNodeMaps.set(graph.id, nodeMap)
 
+    for (const l of graph.layers) {
+      validateEntityMetadata(l.metadata ?? undefined, 'layer', null, propDefs, nodeMap, graph.id, l.id, err, warn)
+      if ((boardsPerLayer.get(l.id) ?? 0) === 0) {
+        warn('empty-layer', `Layer '${l.name}' (${l.id}) has no boards.`, graph.id, l.id)
+      }
+    }
+    for (const b of graph.boards) {
+      validateEntityMetadata(b.metadata ?? undefined, 'board', null, propDefs, nodeMap, graph.id, b.id, err, warn)
+      if ((nodesPerBoard.get(b.id) ?? 0) === 0) {
+        warn('empty-board', `Board '${b.name}' (${b.id}) has no canonical nodes.`, graph.id, b.id)
+      }
+    }
     for (const n of graph.nodes) {
       const nt = nodeTypes.get(n.nodeTypeId)
       validateEntityMetadata(n.metadata ?? undefined, 'node', nt?.propertyIds ?? [], propDefs, nodeMap, graph.id, n.id, err, warn)
     }
 
-    const edgeIds = new Set<string>()
+    const edgeMap = new Map<string, GraphEdge>()
     for (const e of graph.edges) {
-      if (edgeIds.has(e.id)) err('duplicate-edge-id', `Duplicate edge ID '${e.id}'.`, graph.id, e.id)
-      edgeIds.add(e.id)
+      if (edgeMap.has(e.id)) err('duplicate-edge-id', `Duplicate edge ID '${e.id}'.`, graph.id, e.id)
+      edgeMap.set(e.id, e)
       if (tombstones.has(e.id)) err('tombstoned-id-reused', `Edge ID '${e.id}' is tombstoned.`, graph.id, e.id)
 
       const src = nodeMap.get(e.sourceNodeId)
@@ -239,11 +341,11 @@ export function validateGraphDocument(
         if (src.id === dst.id && (et.participatesInProgression || !et.allowCycles)) {
           err('invalid-self-loop', `Edge '${e.id}' creates a disallowed self-loop on '${src.id}'.`, graph.id, e.id)
         }
-        const cross = src.homeLayerId !== dst.homeLayerId
-        if (et.scope === 'local-only' && cross) {
-          err('edge-scope-violation', `Edge '${e.id}' (${et.name}) is local-only but crosses layers.`, graph.id, e.id)
-        } else if (et.scope === 'cross-layer-only' && !cross) {
-          err('edge-scope-violation', `Edge '${e.id}' (${et.name}) is cross-layer-only but stays within one layer.`, graph.id, e.id)
+        const crossBoard = src.homeBoardId !== dst.homeBoardId
+        if (et.scope === 'same-board-only' && crossBoard) {
+          err('edge-scope-violation', `Edge '${e.id}' (${et.name}) is same-board-only but connects different boards.`, graph.id, e.id)
+        } else if (et.scope === 'cross-board-only' && !crossBoard) {
+          err('edge-scope-violation', `Edge '${e.id}' (${et.name}) is cross-board-only but stays within one board.`, graph.id, e.id)
         }
         const allowedSrc = et.allowedSourceNodeTypeIds
         const allowedDst = et.allowedTargetNodeTypeIds
@@ -262,30 +364,127 @@ export function validateGraphDocument(
       }
       validateEntityMetadata(e.metadata ?? undefined, 'edge', et.propertyIds, propDefs, nodeMap, graph.id, e.id, err, warn)
     }
+    allEdgeMaps.set(graph.id, edgeMap)
 
-    // Progression DAG cycle detection across full canonical graph (local + cross-layer + ref-mediated)
+    // Progression DAG cycle detection across full canonical graph
     const progEdges = graph.edges.filter((e) => edgeTypes.get(e.edgeTypeId)?.participatesInProgression)
     findDirectedCycles(graph.id, nodeMap, progEdges, 'progression-cycle', 'Progression dependency cycle detected', err)
 
-    // Non-progression strict directed edges
     const strictNonProg = graph.edges.filter((e) => {
       const et = edgeTypes.get(e.edgeTypeId)
       return et && !et.participatesInProgression && !et.allowCycles && et.directionality === 'directed'
     })
     findDirectedCycles(graph.id, nodeMap, strictNonProg, 'disallowed-edge-cycle', 'Disallowed directed cycle detected', err)
 
-    // Shortcut references for this graph
-    for (const ref of doc.presentation.references) {
-      if (ref.graphId !== graph.id) continue
-      if (!layerMap.has(ref.hostLayerId)) {
-        err('dangling-reference-layer', `Reference '${ref.id}' points to missing host layer '${ref.hostLayerId}'.`, graph.id, ref.id)
+    // Coplanar board overlaps (warning only)
+    for (const pair of detectCoplanarBoardOverlaps(graph, doc.presentation)) {
+      const a = boardMap.get(pair.boardAId)
+      const b = boardMap.get(pair.boardBId)
+      warn(
+        'board-overlap',
+        `Board '${a?.name ?? pair.boardAId}' overlaps coplanar sibling '${b?.name ?? pair.boardBId}'.`,
+        graph.id,
+        pair.boardAId,
+      )
+    }
+  }
+
+  // Presentation validation (references, anchors, layer/board/node coordinates, saved views)
+  const refMap = new Map<string, GraphNodeReference>()
+  for (const ref of doc.presentation.references) {
+    if (!ref.id.trim()) {
+      err('missing-reference-id', 'Reference is missing an ID.')
+      continue
+    }
+    if (refMap.has(ref.id)) err('duplicate-reference-id', `Duplicate reference ID '${ref.id}'.`, ref.graphId, ref.id)
+    if (tombstones.has(ref.id)) err('tombstoned-id-reused', `Reference ID '${ref.id}' is tombstoned.`, ref.graphId, ref.id)
+    refMap.set(ref.id, ref)
+
+    const boardMap = allBoardMaps.get(ref.graphId)
+    const nodeMap = allNodeMaps.get(ref.graphId)
+    if (!boardMap || !nodeMap) {
+      err('dangling-reference-graph', `Reference '${ref.id}' targets missing graph '${ref.graphId}'.`, ref.graphId, ref.id)
+      continue
+    }
+    if (!boardMap.has(ref.hostBoardId)) {
+      err('dangling-reference-board', `Reference '${ref.id}' points to missing host board '${ref.hostBoardId}'.`, ref.graphId, ref.id)
+    }
+    const canonical = nodeMap.get(ref.canonicalNodeId)
+    if (!canonical) {
+      err('dangling-reference-node', `Reference '${ref.id}' points to missing canonical node '${ref.canonicalNodeId}'.`, ref.graphId, ref.id)
+    } else if (canonical.homeBoardId === ref.hostBoardId) {
+      err('reference-on-home-board', `Reference '${ref.id}' places '${canonical.id}' onto its own home board.`, ref.graphId, ref.id)
+    }
+    if (!Number.isFinite(ref.x) || !Number.isFinite(ref.y)) {
+      err('invalid-reference-coordinates', `Reference '${ref.id}' has non-finite coordinates.`, ref.graphId, ref.id)
+    }
+  }
+
+  for (const [edgeId, anchor] of Object.entries(doc.presentation.edgeAnchors)) {
+    let foundEdge: GraphEdge | undefined
+    let owningGraphId: string | undefined
+    for (const [gid, em] of allEdgeMaps.entries()) {
+      const e = em.get(edgeId)
+      if (e) {
+        foundEdge = e
+        owningGraphId = gid
+        break
       }
-      const canonical = nodeMap.get(ref.canonicalNodeId)
-      if (!canonical) {
-        err('dangling-reference-node', `Reference '${ref.id}' points to missing canonical node '${ref.canonicalNodeId}'.`, graph.id, ref.id)
-      } else if (canonical.homeLayerId === ref.hostLayerId) {
-        err('reference-on-home-layer', `Reference '${ref.id}' places '${canonical.id}' onto its own home layer.`, graph.id, ref.id)
+    }
+    if (!foundEdge) {
+      err('dangling-edge-anchor', `Edge anchor references missing edge '${edgeId}'.`, undefined, edgeId)
+      continue
+    }
+    const isUndirected = edgeTypes.get(foundEdge.edgeTypeId)?.directionality === 'undirected'
+    if (anchor.sourceReferenceId) {
+      const sr = refMap.get(anchor.sourceReferenceId)
+      if (!sr) err('dangling-anchor-reference', `Edge anchor '${edgeId}' references missing source ref '${anchor.sourceReferenceId}'.`, owningGraphId, edgeId)
+      else if (sr.canonicalNodeId !== foundEdge.sourceNodeId && !(isUndirected && sr.canonicalNodeId === foundEdge.targetNodeId)) {
+        err('mismatched-anchor-reference', `Edge anchor source ref '${anchor.sourceReferenceId}' does not match edge source.`, owningGraphId, edgeId)
       }
+    }
+    if (anchor.targetReferenceId) {
+      const tr = refMap.get(anchor.targetReferenceId)
+      if (!tr) err('dangling-anchor-reference', `Edge anchor '${edgeId}' references missing target ref '${anchor.targetReferenceId}'.`, owningGraphId, edgeId)
+      else if (tr.canonicalNodeId !== foundEdge.targetNodeId && !(isUndirected && tr.canonicalNodeId === foundEdge.sourceNodeId)) {
+        err('mismatched-anchor-reference', `Edge anchor target ref '${anchor.targetReferenceId}' does not match edge target.`, owningGraphId, edgeId)
+      }
+    }
+  }
+
+  for (const [lid, lp] of Object.entries(doc.presentation.layers)) {
+    if (!Number.isFinite(lp.stackZ)) {
+      err('invalid-layer-presentation', `Layer presentation '${lid}' has non-finite stackZ.`, undefined, lid)
+    }
+  }
+  for (const [bid, bp] of Object.entries(doc.presentation.boards)) {
+    if (
+      !Number.isFinite(bp.originX) ||
+      !Number.isFinite(bp.originY) ||
+      !Number.isFinite(bp.width) ||
+      !Number.isFinite(bp.height) ||
+      bp.width <= 0 ||
+      bp.height <= 0 ||
+      !Number.isFinite(bp.opacity) ||
+      bp.opacity < 0 ||
+      bp.opacity > 1
+    ) {
+      err('invalid-board-presentation', `Board presentation '${bid}' has invalid origin, dimensions, or opacity.`, undefined, bid)
+    }
+  }
+  for (const [nid, np] of Object.entries(doc.presentation.nodes)) {
+    if (!Number.isFinite(np.x) || !Number.isFinite(np.y)) {
+      err('invalid-node-presentation', `Node presentation '${nid}' has non-finite coordinates.`, undefined, nid)
+    }
+  }
+
+  const savedViewIds = new Set<string>()
+  for (const sv of doc.presentation.savedViews) {
+    if (savedViewIds.has(sv.id)) err('duplicate-saved-view-id', `Duplicate saved view ID '${sv.id}'.`, sv.graphId, sv.id)
+    savedViewIds.add(sv.id)
+    if (tombstones.has(sv.id)) err('tombstoned-id-reused', `Saved view ID '${sv.id}' is tombstoned.`, sv.graphId, sv.id)
+    if (!allGraphs.has(sv.graphId)) {
+      err('dangling-saved-view-graph', `Saved view '${sv.id}' references missing graph '${sv.graphId}'.`, sv.graphId, sv.id)
     }
   }
 
@@ -298,7 +497,7 @@ export function validateGraphDocument(
 function validateEntityMetadata(
   metadata: Record<string, JsonValue> | undefined,
   targetKind: string,
-  attachedProps: readonly string[],
+  attachedProps: readonly string[] | null,
   propDefs: Map<string, GraphPropertyDefinition>,
   nodeMap: Map<string, GraphNode>,
   graphId: string,
@@ -306,13 +505,16 @@ function validateEntityMetadata(
   err: (code: string, msg: string, g?: string, e?: string, p?: string) => void,
   warn: (code: string, msg: string, g?: string, e?: string, p?: string) => void,
 ) {
-  for (const pid of attachedProps) {
-    const def = propDefs.get(pid)
-    if (!def || !def.required) continue
-    const hasVal = metadata && metadata[pid] !== undefined && metadata[pid] !== null
+  const reqDefs =
+    attachedProps !== null
+      ? attachedProps.map((pid) => propDefs.get(pid)).filter((d): d is GraphPropertyDefinition => Boolean(d && d.required))
+      : [...propDefs.values()].filter((d) => d.targetKind === targetKind && d.required)
+
+  for (const def of reqDefs) {
+    const hasVal = metadata && metadata[def.id] !== undefined && metadata[def.id] !== null
     const hasDef = def.defaultValue !== undefined && def.defaultValue !== null
     if (!hasVal && !hasDef) {
-      err('missing-required-property', `Entity '${entityId}' is missing required property '${def.name}'.`, graphId, entityId, pid)
+      err('missing-required-property', `Entity '${entityId}' is missing required property '${def.name}'.`, graphId, entityId, def.id)
     }
   }
   if (!metadata) return
@@ -437,31 +639,32 @@ function findDirectedCycles(
 }
 
 /**
- * Assisted 2D topological tier layout for a single layer plane. Computes longest-path depth from
- * local progression roots and distributes siblings cleanly without overlapping, keeping nodes coplanar.
+ * Assisted 2D topological tier layout for a single board. Keeps nodes board-local and grows the
+ * board's width/height if needed without moving any sibling boards.
  */
-export function applyAssistedLayerLayout(
+export function applyAssistedBoardLayout(
   doc: GraphProjectDocument,
   graphId: string,
-  layerId: string,
+  boardId: string,
 ): GraphProjectDocument {
   const graph = doc.graphs.find((g) => g.id === graphId)
   if (!graph) return doc
+  if (isBoardEffectivelyLocked(doc, graph, boardId)) return doc
 
-  const layerNodes = graph.nodes.filter((n) => n.homeLayerId === layerId)
-  if (layerNodes.length === 0) return doc
-  const layerNodeIds = new Set(layerNodes.map((n) => n.id))
+  const boardNodes = graph.nodes.filter((n) => n.homeBoardId === boardId)
+  if (boardNodes.length === 0) return doc
+  const boardNodeIds = new Set(boardNodes.map((n) => n.id))
 
   const progTypes = new Set(doc.schema.edgeTypes.filter((et) => et.participatesInProgression).map((et) => et.id))
   const incoming = new Map<string, string[]>()
   const outgoing = new Map<string, string[]>()
-  for (const id of layerNodeIds) {
+  for (const id of boardNodeIds) {
     incoming.set(id, [])
     outgoing.set(id, [])
   }
 
   for (const e of graph.edges) {
-    if (layerNodeIds.has(e.sourceNodeId) && layerNodeIds.has(e.targetNodeId)) {
+    if (boardNodeIds.has(e.sourceNodeId) && boardNodeIds.has(e.targetNodeId)) {
       if (progTypes.size === 0 || progTypes.has(e.edgeTypeId)) {
         outgoing.get(e.sourceNodeId)!.push(e.targetNodeId)
         incoming.get(e.targetNodeId)!.push(e.sourceNodeId)
@@ -469,11 +672,10 @@ export function applyAssistedLayerLayout(
     }
   }
 
-  // Kahn topological depth assignment (gracefully handles any cyclic draft nodes)
   const inDegree = new Map<string, number>()
   const depth = new Map<string, number>()
   const queue: string[] = []
-  for (const n of layerNodes) {
+  for (const n of boardNodes) {
     const deg = incoming.get(n.id)!.length
     inDegree.set(n.id, deg)
     depth.set(n.id, 0)
@@ -493,7 +695,7 @@ export function applyAssistedLayerLayout(
   }
 
   const columns = new Map<number, GraphNode[]>()
-  for (const n of layerNodes) {
+  for (const n of boardNodes) {
     const col = depth.get(n.id) ?? 0
     let list = columns.get(col)
     if (!list) {
@@ -508,7 +710,7 @@ export function applyAssistedLayerLayout(
   const rowSpacing = 3.2
   const updatedNodes: Record<string, GraphNodePresentation> = { ...doc.presentation.nodes }
 
-  let maxCols = Math.max(1, sortedCols.length)
+  const maxCols = Math.max(1, sortedCols.length)
   let maxRows = 1
   for (let cIdx = 0; cIdx < sortedCols.length; cIdx++) {
     const colNodes = columns.get(sortedCols[cIdx])!.sort((a, b) => a.name.localeCompare(b.name))
@@ -525,125 +727,188 @@ export function applyAssistedLayerLayout(
     }
   }
 
-  const layerPres = doc.presentation.layers[layerId] ?? getDefaultLayerPresentation(0)
-  const updatedLayerPres: GraphLayerPresentation = {
-    ...layerPres,
-    width: Math.max(layerPres.width, maxCols * colSpacing + 6),
-    height: Math.max(layerPres.height, maxRows * rowSpacing + 5),
+  const boardPres = doc.presentation.boards[boardId] ?? getDefaultBoardPresentation(0)
+  const updatedBoardPres: GraphBoardPresentation = {
+    ...boardPres,
+    width: Math.max(boardPres.width, maxCols * colSpacing + 6),
+    height: Math.max(boardPres.height, maxRows * rowSpacing + 5),
   }
 
   return {
     ...doc,
     presentation: {
       ...doc.presentation,
-      layers: { ...doc.presentation.layers, [layerId]: updatedLayerPres },
+      boards: { ...doc.presentation.boards, [boardId]: updatedBoardPres },
       nodes: updatedNodes,
     },
   }
 }
 
 /**
- * Generates deterministic representative multilayer scale fixtures (100, 1,000, 10,000 nodes)
- * with disclosed edge counts, cross-layer relationships, and shortcut references for empirical benchmarking.
+ * Generates deterministic representative multi-board layer-cake scale fixtures (100, 1,000, 10,000 nodes)
+ * across multiple layers with multiple non-overlapping coplanar boards per layer, intra-board,
+ * same-layer sibling-board, and cross-elevation edges plus shortcut references.
  */
-export function generateScaleFixture(nodeCount: number, layerCount = 5): GraphProjectDocument {
+export function generateScaleFixture(nodeCount: number, layerCount = 3, boardsPerLayer = 3): GraphProjectDocument {
   const safeNodes = Math.max(1, Math.floor(nodeCount))
-  const safeLayers = Math.max(1, Math.min(20, Math.floor(layerCount)))
+  const safeLayers = Math.max(1, Math.min(10, Math.floor(layerCount)))
+  const safeBoardsPerLayer = Math.max(1, Math.min(6, Math.floor(boardsPerLayer)))
+  const totalBoards = safeLayers * safeBoardsPerLayer
   const graphId = `scale-${safeNodes}`
+
   const layers: GraphLayer[] = []
+  const boards: GraphBoard[] = []
   const layerPres: Record<string, GraphLayerPresentation> = {}
+  const boardPres: Record<string, GraphBoardPresentation> = {}
   const nodes: GraphNode[] = []
   const nodePres: Record<string, GraphNodePresentation> = {}
   const edges: GraphEdge[] = []
   const references: GraphNodeReference[] = []
 
-  const perLayer = Math.ceil(safeNodes / safeLayers)
-  const colsPerLayer = Math.max(4, Math.ceil(Math.sqrt(perLayer * 1.4)))
-  const rowsPerLayer = Math.ceil(perLayer / colsPerLayer)
-  const spacing = safeNodes >= 1000 ? 2.4 : 3.2
-  const planeW = colsPerLayer * spacing + 6
-  const planeH = rowsPerLayer * spacing + 6
+  const perBoard = Math.ceil(safeNodes / totalBoards)
+  const colsPerBoard = Math.max(3, Math.ceil(Math.sqrt(perBoard * 1.35)))
+  const rowsPerBoard = Math.ceil(perBoard / colsPerBoard)
+  const spacing = safeNodes >= 1000 ? 2.4 : 3.0
+  const boardW = Math.round((colsPerBoard * spacing + 5) * 100) / 100
+  const boardH = Math.round((rowsPerBoard * spacing + 5) * 100) / 100
+  const gap = 5
+
+  const boardNodeLists: string[][] = []
+  let created = 0
 
   for (let l = 0; l < safeLayers; l++) {
     const lid = `layer-${l + 1}`
-    layers.push({ id: lid, name: `Topic Layer ${l + 1}`, description: `Benchmark plane ${l + 1}`, tags: ['benchmark'] })
-    const base = getDefaultLayerPresentation(l)
-    layerPres[lid] = { ...base, stackZ: l * 8, width: planeW, height: planeH }
-  }
+    const lpBase = getDefaultLayerPresentation(l)
+    layers.push({ id: lid, name: `Elevation Layer ${l + 1}`, description: `Benchmark elevation ${l + 1}`, tags: ['benchmark'] })
+    layerPres[lid] = { ...lpBase, stackIndex: l, stackZ: l * 10 }
 
-  const layerNodeLists: string[][] = Array.from({ length: safeLayers }, () => [])
-  let created = 0
-  for (let l = 0; l < safeLayers && created < safeNodes; l++) {
-    const lid = layers[l].id
-    for (let i = 0; i < perLayer && created < safeNodes; i++) {
-      const nid = `n-${l + 1}-${i + 1}`
-      const col = i % colsPerLayer
-      const row = Math.floor(i / colsPerLayer)
-      nodes.push({
-        id: nid,
-        homeLayerId: lid,
-        nodeTypeId: i % 5 === 0 ? 'breakthrough' : i % 2 === 0 ? 'capability' : 'concept',
-        name: `Node L${l + 1}.${i + 1}`,
-        summary: `Benchmark node ${created + 1}`,
-        description: '',
-        tags: [],
-        sources: [],
-        notes: '',
+    const gridCols = Math.ceil(Math.sqrt(safeBoardsPerLayer))
+    const gridRows = Math.ceil(safeBoardsPerLayer / gridCols)
+    for (let b = 0; b < safeBoardsPerLayer; b++) {
+      const bid = `board-${l + 1}-${b + 1}`
+      const gCol = b % gridCols
+      const gRow = Math.floor(b / gridCols)
+      const originX = Math.round((gCol - (gridCols - 1) / 2) * (boardW + gap) * 100) / 100
+      const originY = Math.round(((gridRows - 1) / 2 - gRow) * (boardH + gap) * 100) / 100
+
+      boards.push({
+        id: bid,
+        layerId: lid,
+        name: `Board L${l + 1}.${b + 1}`,
+        description: `Coplanar benchmark board ${b + 1} on Layer ${l + 1}`,
+        tags: ['benchmark'],
       })
-      nodePres[nid] = {
-        x: Math.round(((col - (colsPerLayer - 1) / 2) * spacing) * 100) / 100,
-        y: Math.round((((rowsPerLayer - 1) / 2 - row) * spacing) * 100) / 100,
+      boardPres[bid] = {
+        ...getDefaultBoardPresentation(l * safeBoardsPerLayer + b),
+        originX,
+        originY,
+        width: boardW,
+        height: boardH,
       }
-      layerNodeLists[l].push(nid)
 
-      // Branching & converging planar progression edges (guaranteed acyclic: lower index -> higher index)
-      if (col > 0) {
-        const prev = layerNodeLists[l][i - 1]
-        edges.push({ id: `e-loc-${edges.length + 1}`, sourceNodeId: prev, targetNodeId: nid, edgeTypeId: 'requires', description: '' })
+      const list: string[] = []
+      boardNodeLists.push(list)
+
+      for (let i = 0; i < perBoard && created < safeNodes; i++) {
+        const nid = `n-${l + 1}-${b + 1}-${i + 1}`
+        const col = i % colsPerBoard
+        const row = Math.floor(i / colsPerBoard)
+        nodes.push({
+          id: nid,
+          homeBoardId: bid,
+          nodeTypeId: i % 5 === 0 ? 'breakthrough' : i % 2 === 0 ? 'capability' : 'concept',
+          name: `Node L${l + 1}B${b + 1}.${i + 1}`,
+          summary: `Benchmark node ${created + 1}`,
+          description: '',
+          tags: [],
+          sources: [],
+          notes: '',
+        })
+        nodePres[nid] = {
+          x: Math.round(((col - (colsPerBoard - 1) / 2) * spacing) * 100) / 100,
+          y: Math.round((((rowsPerBoard - 1) / 2 - row) * spacing) * 100) / 100,
+        }
+        list.push(nid)
+
+        if (col > 0) {
+          edges.push({ id: `e-loc-${edges.length + 1}`, sourceNodeId: list[i - 1], targetNodeId: nid, edgeTypeId: 'requires', description: '' })
+        }
+        if (row > 0 && i % 3 === 0) {
+          edges.push({ id: `e-conv-${edges.length + 1}`, sourceNodeId: list[i - colsPerBoard], targetNodeId: nid, edgeTypeId: 'requires', description: '' })
+        }
+        created++
       }
-      if (row > 0 && i % 3 === 0) {
-        const above = layerNodeLists[l][i - colsPerLayer]
-        edges.push({ id: `e-conv-${edges.length + 1}`, sourceNodeId: above, targetNodeId: nid, edgeTypeId: 'requires', description: '' })
-      }
-      created++
     }
   }
 
-  // Cross-layer progression edges (lower layer -> higher layer so full graph stays strictly acyclic)
-  for (let l = 0; l < safeLayers - 1; l++) {
-    const srcList = layerNodeLists[l]
-    const dstList = layerNodeLists[l + 1]
-    const step = Math.max(1, Math.floor(srcList.length / Math.min(srcList.length, 40)))
-    for (let i = 0; i < srcList.length && i < dstList.length; i += step) {
-      edges.push({
-        id: `e-cross-${edges.length + 1}`,
-        sourceNodeId: srcList[i],
-        targetNodeId: dstList[i],
-        edgeTypeId: i % 2 === 0 ? 'enables' : 'informs',
-        description: '',
-      })
-      if (references.length < Math.min(200, Math.floor(safeNodes * 0.05))) {
-        const targetPos = nodePres[dstList[i]]
-        references.push({
-          id: `ref-${references.length + 1}`,
-          graphId,
-          canonicalNodeId: srcList[i],
-          hostLayerId: layers[l + 1].id,
-          x: Math.round((targetPos.x - 1.2) * 100) / 100,
-          y: Math.round((targetPos.y - 1.2) * 100) / 100,
+  // Same-layer sibling-board edges (strictly lower board index -> higher board index -> acyclic)
+  for (let l = 0; l < safeLayers; l++) {
+    for (let b = 0; b < safeBoardsPerLayer - 1; b++) {
+      const srcList = boardNodeLists[l * safeBoardsPerLayer + b]
+      const dstList = boardNodeLists[l * safeBoardsPerLayer + b + 1]
+      const dstBoardId = boards[l * safeBoardsPerLayer + b + 1].id
+      const step = Math.max(1, Math.floor(srcList.length / Math.min(Math.max(1, srcList.length), 12)))
+      for (let i = 0; i < srcList.length && i < dstList.length; i += step) {
+        edges.push({
+          id: `e-sib-${edges.length + 1}`,
+          sourceNodeId: srcList[i],
+          targetNodeId: dstList[i],
+          edgeTypeId: i % 2 === 0 ? 'requires' : 'informs',
+          description: '',
         })
+        if (references.length < Math.min(200, Math.max(4, Math.floor(safeNodes * 0.05)))) {
+          const targetPos = nodePres[dstList[i]]
+          references.push({
+            id: `ref-${references.length + 1}`,
+            graphId,
+            canonicalNodeId: srcList[i],
+            hostBoardId: dstBoardId,
+            x: Math.round((targetPos.x - 1.1) * 100) / 100,
+            y: Math.round((targetPos.y - 1.1) * 100) / 100,
+          })
+        }
+      }
+    }
+  }
+
+  // Cross-layer edges (lower layer -> higher layer -> strictly acyclic)
+  for (let l = 0; l < safeLayers - 1; l++) {
+    for (let b = 0; b < safeBoardsPerLayer; b++) {
+      const srcList = boardNodeLists[l * safeBoardsPerLayer + b]
+      const dstList = boardNodeLists[(l + 1) * safeBoardsPerLayer + b]
+      const dstBoardId = boards[(l + 1) * safeBoardsPerLayer + b].id
+      const step = Math.max(1, Math.floor(srcList.length / Math.min(Math.max(1, srcList.length), 15)))
+      for (let i = 0; i < srcList.length && i < dstList.length; i += step) {
+        edges.push({
+          id: `e-elev-${edges.length + 1}`,
+          sourceNodeId: srcList[i],
+          targetNodeId: dstList[i],
+          edgeTypeId: i % 2 === 0 ? 'enables' : 'requires',
+          description: '',
+        })
+        if (references.length < Math.min(200, Math.max(6, Math.floor(safeNodes * 0.05)))) {
+          const targetPos = nodePres[dstList[i]]
+          references.push({
+            id: `ref-${references.length + 1}`,
+            graphId,
+            canonicalNodeId: srcList[i],
+            hostBoardId: dstBoardId,
+            x: Math.round((targetPos.x - 1.2) * 100) / 100,
+            y: Math.round((targetPos.y + 1.1) * 100) / 100,
+          })
+        }
       }
     }
   }
 
   return {
     pack: {
-      formatVersion: 1,
+      formatVersion: CURRENT_GRAPH_FORMAT_VERSION,
       projectId: `benchmark-${safeNodes}`,
-      name: `Scale Fixture (${safeNodes.toLocaleString()} nodes)`,
-      description: `Deterministic ${safeNodes}-node, ${edges.length}-edge multilayer benchmark fixture.`,
+      name: `Multi-Board Scale Fixture (${safeNodes.toLocaleString()} nodes)`,
+      description: `Deterministic ${safeNodes}-node, ${totalBoards}-board (${safeLayers} layers × ${safeBoardsPerLayer} boards), ${edges.length}-edge benchmark fixture.`,
       namespace: 'quasar.benchmark',
-      packVersion: '1.0.0',
+      packVersion: '2.0.0',
       contentRevision: 1,
       dependencies: [],
       tombstonedIds: [],
@@ -674,7 +939,7 @@ export function generateScaleFixture(nodeCount: number, layerCount = 5): GraphPr
           name: 'Enables',
           description: '',
           directionality: 'directed',
-          scope: 'cross-layer-only',
+          scope: 'cross-board-only',
           participatesInProgression: true,
           allowCycles: false,
           behaviorBinding: { kind: 'informational' },
@@ -700,7 +965,7 @@ export function generateScaleFixture(nodeCount: number, layerCount = 5): GraphPr
       ],
       propertyDefinitions: [],
     },
-    graphs: [{ id: graphId, name: `Benchmark ${safeNodes}`, description: '', tags: ['benchmark'], layers, nodes, edges }],
-    presentation: { layers: layerPres, nodes: nodePres, references, edgeAnchors: {}, savedViews: [] },
+    graphs: [{ id: graphId, name: `Benchmark ${safeNodes}`, description: '', tags: ['benchmark'], layers, boards, nodes, edges }],
+    presentation: { layers: layerPres, boards: boardPres, nodes: nodePres, references, edgeAnchors: {}, savedViews: [] },
   }
 }

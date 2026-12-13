@@ -1,5 +1,37 @@
 # Quasar decision record
 
+## Approved — Graph Studio V2 multi-board coplanar layers and three-level categorization (2026-12-13)
+
+**Status: Approved by owner; implemented and verified on desktop/CI (pending physical iPhone 17 Pro Safari owner acceptance and separate live deployment authorization).**
+Authorized execution of [issue #161](https://github.com/Docbuchanan84/Quasar/issues/161)
+following the reviewed Option B architecture documented in
+[Graph Studio architecture](GRAPH_STUDIO_ARCHITECTURE.md) and verified in
+[Graph Studio verification](GRAPH_STUDIO_VERIFICATION.md):
+
+- **Explicit three-level hierarchy (`formatVersion: 2`):** Separate `GraphLayer`
+  (elevation container; `GraphLayerPresentation` is the sole owner of `StackIndex`
+  and `StackZ`), `GraphBoard` (coplanar rectangle with `LayerId` and planar
+  `OriginX`/`OriginY`/`Width`/`Height` in `GraphBoardPresentation`), and
+  `GraphNode` (`HomeBoardId`) / `GraphNodeReference` (`HostBoardId`).
+- **Deterministic lossless V1→V2 migration:** `GraphStudioCodec.Deserialize`
+  accepts `formatVersion: 1` and `2`, preserving legacy V1 rectangle IDs as
+  `GraphBoard.Id`, deriving collision-safe parent `GraphLayer.Id` (`elev-<id>`),
+  migrating V1 `TargetKind.Layer` properties to `Board`, and mapping V1 edge
+  scopes (`local-only` → `same-board-only`, `cross-layer-only` →
+  `cross-board-only`, `both` → `both`). Historical V1 SQLite revisions remain
+  immutable on disk and migrate in memory when read, diffed, or restored.
+- **Strict V2 write gate & presentation-independent progression:** Draft `POST`
+  saves enforce raw-JSON `pack.formatVersion == 2` (`400 unsupported-format-version`)
+  so stale V1 clients cannot strip V2 fields. `TechnologyCatalogGraphBridge.CompileTechnologyCatalog`
+  remains presentation-independent so reorganizing technologies across layers and
+  boards never alters Quasar research or prerequisite semantics.
+- **Board-identity edge scopes & uniform planar scaling:** Edge classification
+  (`intra-board`, `same-layer-cross-board`, `cross-layer`) and scope rules depend
+  strictly on board/layer identity rather than Z coordinates. Centralized
+  `graphCoordinates.ts` applies `spacingScale` uniformly to board origins and
+  local offsets while supporting both **2D Layer** and **2D Board** orthographic
+  isolation.
+
 ## Approved — Graph Studio V1 hosting, isolation, and phased roadmap (2026-12-12)
 
 **Status: Approved by owner; Milestones 1–5 implemented and verified on desktop/CI (pending physical iPhone 17 Pro Safari owner acceptance).**

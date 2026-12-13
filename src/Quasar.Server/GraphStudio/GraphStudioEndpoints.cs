@@ -13,7 +13,7 @@ public sealed record CreateGraphProjectRequest(
 
 public sealed record SaveGraphDraftRequest(
     string ExpectedRevisionToken,
-    GraphProjectDocument Document);
+    JsonElement Document);
 
 public sealed record CreateGraphRevisionRequest(
     string Label,
@@ -76,7 +76,10 @@ public static class GraphStudioEndpoints
         {
             try
             {
-                var saved = store.SaveDraft(projectId, request.Document, request.ExpectedRevisionToken);
+                if (request.Document.ValueKind != JsonValueKind.Object)
+                    return Results.BadRequest(new { error = "Draft document payload must be a JSON object." });
+
+                var saved = store.SaveDraftFromJson(projectId, request.Document.GetRawText(), request.ExpectedRevisionToken);
                 return Results.Ok(saved);
             }
             catch (KeyNotFoundException ex) { return Results.NotFound(new { error = ex.Message }); }
@@ -91,7 +94,16 @@ public static class GraphStudioEndpoints
                     updatedUtc = ex.UpdatedUtc,
                 });
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or NotSupportedException)
+            catch (NotSupportedException ex)
+            {
+                return Results.BadRequest(new
+                {
+                    error = ex.Message,
+                    code = "unsupported-format-version",
+                    requiredFormatVersion = GraphStudioFormat.CurrentFormatVersion,
+                });
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidDataException or JsonException)
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
@@ -115,6 +127,8 @@ public static class GraphStudioEndpoints
             {
                 "node" when !string.IsNullOrWhiteSpace(request.GraphId) =>
                     Results.Ok(GraphStudioValidator.AnalyzeNodeDeletion(project.Document, request.GraphId, request.TargetId)),
+                "board" when !string.IsNullOrWhiteSpace(request.GraphId) =>
+                    Results.Ok(GraphStudioValidator.AnalyzeBoardDeletion(project.Document, request.GraphId, request.TargetId)),
                 "layer" when !string.IsNullOrWhiteSpace(request.GraphId) =>
                     Results.Ok(GraphStudioValidator.AnalyzeLayerDeletion(project.Document, request.GraphId, request.TargetId)),
                 "node-type" or "edge-type" or "property" =>

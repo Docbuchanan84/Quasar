@@ -65,15 +65,16 @@ public sealed record TechnologyCatalogCompileResult(
     GraphValidationReport Validation);
 
 /// <summary>
-/// Lossless bridge between Quasar's existing 14-node TechnologyCatalog and Graph Studio V1
-/// documents, plus starter project and multi-layer sample builders.
+/// Lossless bridge between Quasar's existing 14-node TechnologyCatalog and Graph Studio V2
+/// documents, plus starter project, multi-layer sample, and multi-board layer-cake demo builders.
 /// </summary>
 public static class TechnologyCatalogGraphBridge
 {
     public const string CivilianTechProjectId = "quasar-civilian-tech";
     public const string CivilianTechNamespace = "quasar.core.tech";
     public const string CivilianTechGraphId = "civilian-industrialization";
-    public const string CivilianTechLayerId = "layer-civilian-industrialization";
+    public const string CivilianTechLayerId = "elev-layer-civilian-industrialization";
+    public const string CivilianTechBoardId = "layer-civilian-industrialization";
     public const string TechNodeTypeId = "tech-node";
     public const string RequiresEdgeTypeId = "requires";
 
@@ -84,8 +85,8 @@ public static class TechnologyCatalogGraphBridge
 
     /// <summary>
     /// Exports Quasar's existing 14-node, 4-tier TechnologyCatalog faithfully into a canonical
-    /// Graph Studio V1 document. Preserves all 14 TechIds, starter flags, research point costs,
-    /// summaries, unlock descriptors, and prerequisite links without inventing a fake layer taxonomy.
+    /// Graph Studio V2 document. Preserves all 14 TechIds, starter flags, research point costs,
+    /// summaries, unlock descriptors, prerequisite links, and original V1 board ID.
     /// </summary>
     public static GraphProjectDocument ExportExistingCatalog()
     {
@@ -147,7 +148,6 @@ public static class TechnologyCatalogGraphBridge
         var edgesBuilder = ImmutableArray.CreateBuilder<GraphEdge>();
         var nodePresBuilder = ImmutableDictionary.CreateBuilder<string, GraphNodePresentation>(StringComparer.Ordinal);
 
-        // Place nodes cleanly in planar columns by Tier (1..4) so the 2D/3D view reads left-to-right.
         var byTier = TechnologyCatalog.Nodes
             .GroupBy(n => n.Tier)
             .OrderBy(g => g.Key)
@@ -172,7 +172,7 @@ public static class TechnologyCatalogGraphBridge
 
                 nodesBuilder.Add(new GraphNode(
                     Id: tn.TechId,
-                    HomeLayerId: CivilianTechLayerId,
+                    HomeBoardId: CivilianTechBoardId,
                     NodeTypeId: TechNodeTypeId,
                     Name: tn.Name,
                     Summary: tn.Summary,
@@ -202,6 +202,13 @@ public static class TechnologyCatalogGraphBridge
             [
                 new GraphLayer(
                     Id: CivilianTechLayerId,
+                    Name: "Civilian Industrialization"),
+            ],
+            Boards:
+            [
+                new GraphBoard(
+                    Id: CivilianTechBoardId,
+                    LayerId: CivilianTechLayerId,
                     Name: "Civilian Industrialization",
                     Description: "Single authoritative layer holding all 14 Economy V1 technologies; tiers are preserved as data and planar column layout.",
                     Tags: ["economy-v1"]),
@@ -212,9 +219,12 @@ public static class TechnologyCatalogGraphBridge
         var presentation = new GraphPresentation(
             Layers: ImmutableDictionary<string, GraphLayerPresentation>.Empty.Add(
                 CivilianTechLayerId,
-                new GraphLayerPresentation(
-                    StackIndex: 0,
-                    StackZ: 0.0,
+                new GraphLayerPresentation(StackIndex: 0, StackZ: 0.0, Color: "#1e3a5f", Visible: true, Locked: false)),
+            Boards: ImmutableDictionary<string, GraphBoardPresentation>.Empty.Add(
+                CivilianTechBoardId,
+                new GraphBoardPresentation(
+                    OriginX: 0.0,
+                    OriginY: 0.0,
                     Width: 28.0,
                     Height: 20.0,
                     Color: "#1e3a5f",
@@ -232,6 +242,7 @@ public static class TechnologyCatalogGraphBridge
                     GraphId: CivilianTechGraphId,
                     Mode: "3d",
                     IsolatedLayerId: null,
+                    IsolatedBoardId: null,
                     CameraTargetX: 0,
                     CameraTargetY: 0,
                     CameraTargetZ: 0,
@@ -258,7 +269,7 @@ public static class TechnologyCatalogGraphBridge
 
     /// <summary>
     /// Validates and compiles a Graph Studio document into a runtime-compatible technology catalog.
-    /// Rejects documents with validation errors or unimplemented future behavior bindings.
+    /// Completely independent of layer/board categorization or visual coordinates.
     /// </summary>
     public static TechnologyCatalogCompileResult CompileTechnologyCatalog(GraphProjectDocument document)
     {
@@ -357,68 +368,23 @@ public static class TechnologyCatalogGraphBridge
     }
 
     /// <summary>
-    /// Builds a clearly marked multi-layer sample project demonstrating stacked topic planes,
-    /// branching and converging local trees, shortcut node references, typed cross-layer edges,
-    /// and all 8 custom property value types.
+    /// Builds the migrated 3-layer propulsion sample project preserving all original board/node/edge/ref IDs
+    /// and demonstrating stacked topic planes, shortcut references, cross-board edges, and all 8 property types.
     /// </summary>
     public static GraphProjectDocument CreateMultiLayerSample()
     {
         const string graphId = "sample-layer-cake";
-        const string layerMetallurgy = "layer-metallurgy";
-        const string layerPropulsion = "layer-propulsion";
-        const string layerAutomation = "layer-automation";
+        const string elevMetallurgy = "elev-layer-metallurgy";
+        const string elevPropulsion = "elev-layer-propulsion";
+        const string elevAutomation = "elev-layer-automation";
+        const string boardMetallurgy = "layer-metallurgy";
+        const string boardPropulsion = "layer-propulsion";
+        const string boardAutomation = "layer-automation";
 
-        var propDefs = ImmutableArray.Create(
-            new GraphPropertyDefinition("domain-code", "Domain Code", "Short alphanumeric code.", GraphEntityTargetKind.Node, GraphPropertyValueType.Text,
-                Constraints: new GraphPropertyConstraints(MinLength: 2, MaxLength: 16, Pattern: "^[A-Z0-9-]+$")),
-            new GraphPropertyDefinition("readiness-level", "TRL", "Technology Readiness Level (1-9).", GraphEntityTargetKind.Node, GraphPropertyValueType.Integer,
-                DefaultValue: GraphStudioCodec.ToJsonElement(3), Constraints: new GraphPropertyConstraints(Min: 1, Max: 9)),
-            new GraphPropertyDefinition("effort-points", "Effort", "Estimated development effort.", GraphEntityTargetKind.Node, GraphPropertyValueType.Decimal,
-                Unit: "RP", DefaultValue: GraphStudioCodec.ToJsonElement(100.0), Constraints: new GraphPropertyConstraints(Min: 0)),
-            new GraphPropertyDefinition("is-keystone", "Keystone", "Marks a pivotal cross-layer breakthrough.", GraphEntityTargetKind.Node, GraphPropertyValueType.Boolean,
-                DefaultValue: GraphStudioCodec.ToJsonElement(false)),
-            new GraphPropertyDefinition("maturity-band", "Maturity Band", "Qualitative maturity classification.", GraphEntityTargetKind.Node, GraphPropertyValueType.Enum,
-                DefaultValue: GraphStudioCodec.ToJsonElement("experimental"),
-                Constraints: new GraphPropertyConstraints(AllowedValues: ["theoretical", "experimental", "industrial", "mature"])),
-            new GraphPropertyDefinition("primary-mentor-node", "Anchor Concept", "Optional canonical node reference for editorial cross-linking.", GraphEntityTargetKind.Node, GraphPropertyValueType.Reference),
-            new GraphPropertyDefinition("operating-temp-k", "Operating Temp Window", "Min/max operating temperature in kelvin.", GraphEntityTargetKind.Node, GraphPropertyValueType.Range,
-                Unit: "K", Constraints: new GraphPropertyConstraints(Min: 0, Max: 100000)),
-            new GraphPropertyDefinition("key-artifacts", "Key Artifacts", "Notable outputs enabled by this node.", GraphEntityTargetKind.Node, GraphPropertyValueType.List,
-                Constraints: new GraphPropertyConstraints(ListItemType: GraphPropertyValueType.Text)));
-
-        var allNodePropIds = propDefs.Select(p => p.Id).ToImmutableArray();
-
-        var schema = new GraphSchema(
-            NodeTypes:
-            [
-                new GraphNodeType("concept", "Concept", "Foundational scientific or tactical idea.", new GraphNodeStyle("#60a5fa", "sphere", 0.9), allNodePropIds),
-                new GraphNodeType("capability", "Capability", "Practical engineered capability or doctrine.", new GraphNodeStyle("#34d399", "rounded-box", 1.05), allNodePropIds),
-                new GraphNodeType("breakthrough", "Breakthrough", "High-leverage milestone enabling new branches.", new GraphNodeStyle("#f59e0b", "octahedron", 1.2), allNodePropIds),
-            ],
-            EdgeTypes:
-            [
-                new GraphEdgeType("requires", "Requires", "Hard prerequisite progression edge.", GraphEdgeDirectionality.Directed, GraphEdgeScope.Both,
-                    ParticipatesInProgression: true, AllowCycles: false,
-                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.SupportedCSharp, GraphStudioFormat.BindingTechPrerequisite),
-                    DefaultStyle: new GraphEdgeStyle("#7dd3fc", "solid", 2.2, "arrow")),
-                new GraphEdgeType("enables", "Enables", "Cross-layer capability unlock hint.", GraphEdgeDirectionality.Directed, GraphEdgeScope.CrossLayerOnly,
-                    ParticipatesInProgression: true, AllowCycles: false,
-                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.Informational),
-                    DefaultStyle: new GraphEdgeStyle("#fbbf24", "dashed", 2.0, "arrow")),
-                new GraphEdgeType("informs", "Informs", "Informational cross-pollination (cycles permitted).", GraphEdgeDirectionality.Reciprocal, GraphEdgeScope.Both,
-                    ParticipatesInProgression: false, AllowCycles: true,
-                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.Informational),
-                    DefaultStyle: new GraphEdgeStyle("#a78bfa", "dotted", 1.6, "open")),
-                new GraphEdgeType("substitutes", "Substitutes", "Alternative approach with undirected equivalence.", GraphEdgeDirectionality.Undirected, GraphEdgeScope.Both,
-                    ParticipatesInProgression: false, AllowCycles: true,
-                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.Informational),
-                    DefaultStyle: new GraphEdgeStyle("#94a3b8", "dashed", 1.4, "none")),
-            ],
-            PropertyDefinitions: propDefs);
+        var schema = CreateSampleSchema();
 
         var nodes = ImmutableArray.Create(
-            // Layer 0: Metallurgy & Materials
-            new GraphNode("mat-vacuum-smelting", layerMetallurgy, "concept", "Vacuum Arc Smelting",
+            new GraphNode("mat-vacuum-smelting", boardMetallurgy, "concept", "Vacuum Arc Smelting",
                 "Refining high-purity refractory alloys in low-gravity vacuum furnaces.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty
                     .Add("domain-code", GraphStudioCodec.ToJsonElement("MAT-01"))
@@ -427,12 +393,12 @@ public static class TechnologyCatalogGraphBridge
                     .Add("maturity-band", GraphStudioCodec.ToJsonElement("industrial"))
                     .Add("operating-temp-k", GraphStudioCodec.ToJsonElement(new { min = 1200, max = 2600 }))
                     .Add("key-artifacts", GraphStudioCodec.ToJsonElement(new[] { "Refractory ingot", "Low-void billet" }))),
-            new GraphNode("mat-carbon-composites", layerMetallurgy, "capability", "Carbon-Carbon Radiators",
+            new GraphNode("mat-carbon-composites", boardMetallurgy, "capability", "Carbon-Carbon Radiators",
                 "High-emissivity structural radiators for megawatt-scale thermal rejection.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty
                     .Add("domain-code", GraphStudioCodec.ToJsonElement("MAT-02"))
                     .Add("readiness-level", GraphStudioCodec.ToJsonElement(5))),
-            new GraphNode("mat-superconducting-alloys", layerMetallurgy, "breakthrough", "High-Field Superconducting Coils",
+            new GraphNode("mat-superconducting-alloys", boardMetallurgy, "breakthrough", "High-Field Superconducting Coils",
                 "Radiation-tolerant superconducting tape supporting high-field magnetic nozzles.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty
                     .Add("domain-code", GraphStudioCodec.ToJsonElement("MAT-03"))
@@ -440,24 +406,22 @@ public static class TechnologyCatalogGraphBridge
                     .Add("primary-mentor-node", GraphStudioCodec.ToJsonElement("mat-vacuum-smelting"))
                     .Add("operating-temp-k", GraphStudioCodec.ToJsonElement(new { min = 20, max = 95 }))),
 
-            // Layer 1: Propulsion Systems
-            new GraphNode("prop-hall-thrusters", layerPropulsion, "capability", "High-Power Hall Thrusters",
+            new GraphNode("prop-hall-thrusters", boardPropulsion, "capability", "High-Power Hall Thrusters",
                 "Efficient electric propulsion for orbital tugs and slow freighters.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("PRP-01"))),
-            new GraphNode("prop-magnetic-nozzles", layerPropulsion, "capability", "Magnetic Confinement Nozzles",
+            new GraphNode("prop-magnetic-nozzles", boardPropulsion, "capability", "Magnetic Confinement Nozzles",
                 "Contactless plasma exhaust shaping for high-Isp fusion torches.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("PRP-02"))),
-            new GraphNode("prop-torch-drives", layerPropulsion, "breakthrough", "Interplanetary Fusion Torch",
+            new GraphNode("prop-torch-drives", boardPropulsion, "breakthrough", "Interplanetary Fusion Torch",
                 "Sustained multi-hundred-kN fusion propulsion uniting plasma nozzles and high-temp radiators.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty
                     .Add("domain-code", GraphStudioCodec.ToJsonElement("PRP-03"))
                     .Add("is-keystone", GraphStudioCodec.ToJsonElement(true))),
 
-            // Layer 2: Telemetry & Automation
-            new GraphNode("auto-sensor-fusion", layerAutomation, "concept", "Distributed Plasma Telemetry",
+            new GraphNode("auto-sensor-fusion", boardAutomation, "concept", "Distributed Plasma Telemetry",
                 "Real-time closed-loop magnetic field diagnostics across engine coils.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("AUT-01"))),
-            new GraphNode("auto-flight-guidance", layerAutomation, "capability", "Autonomous Burn Guidance",
+            new GraphNode("auto-flight-guidance", boardAutomation, "capability", "Autonomous Burn Guidance",
                 "Automated finite-burn thrust vectoring and propellant margin management.",
                 Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("AUT-02"))));
 
@@ -465,21 +429,15 @@ public static class TechnologyCatalogGraphBridge
         const string refNozzlesOnAutomation = "ref:prop-magnetic-nozzles@layer-automation";
 
         var edges = ImmutableArray.Create(
-            // Local metallurgy branching & converging
             new GraphEdge("edge-mat-1", "mat-vacuum-smelting", "mat-carbon-composites", "requires"),
             new GraphEdge("edge-mat-2", "mat-vacuum-smelting", "mat-superconducting-alloys", "requires"),
-            // Local propulsion
             new GraphEdge("edge-prop-1", "prop-hall-thrusters", "prop-magnetic-nozzles", "requires"),
             new GraphEdge("edge-prop-2", "prop-magnetic-nozzles", "prop-torch-drives", "requires"),
-            // Cross-layer: metallurgy -> propulsion (including anchored through shortcut reference!)
             new GraphEdge("edge-cross-1", "mat-superconducting-alloys", "prop-magnetic-nozzles", "requires", "Superconducting coils"),
             new GraphEdge("edge-cross-2", "mat-carbon-composites", "prop-torch-drives", "enables", "Thermal rejection"),
-            // Local automation
             new GraphEdge("edge-auto-1", "auto-sensor-fusion", "auto-flight-guidance", "requires"),
-            // Cross-layer informational reciprocal loop (explicitly allowed by 'informs')
             new GraphEdge("edge-cross-3", "prop-magnetic-nozzles", "auto-sensor-fusion", "informs", "Field telemetry"),
             new GraphEdge("edge-cross-4", "auto-sensor-fusion", "prop-magnetic-nozzles", "informs", "Stability feedback"),
-            // Undirected alternative example
             new GraphEdge("edge-alt-1", "prop-hall-thrusters", "mat-carbon-composites", "substitutes", "Low-power trade"));
 
         var graph = new GraphDefinition(
@@ -489,18 +447,28 @@ public static class TechnologyCatalogGraphBridge
             Tags: ["sample", "multilayer"],
             Layers:
             [
-                new GraphLayer(layerMetallurgy, "Metallurgy & Materials", "Refractory alloys, radiators, and superconductors.", ["materials"]),
-                new GraphLayer(layerPropulsion, "Propulsion Systems", "Electric thrusters, magnetic nozzles, and fusion torches.", ["propulsion"]),
-                new GraphLayer(layerAutomation, "Telemetry & Automation", "Closed-loop plasma diagnostics and autonomous flight guidance.", ["automation"]),
+                new GraphLayer(elevMetallurgy, "Metallurgy & Materials"),
+                new GraphLayer(elevPropulsion, "Propulsion Systems"),
+                new GraphLayer(elevAutomation, "Telemetry & Automation"),
+            ],
+            Boards:
+            [
+                new GraphBoard(boardMetallurgy, elevMetallurgy, "Metallurgy & Materials", "Refractory alloys, radiators, and superconductors.", ["materials"]),
+                new GraphBoard(boardPropulsion, elevPropulsion, "Propulsion Systems", "Electric thrusters, magnetic nozzles, and fusion torches.", ["propulsion"]),
+                new GraphBoard(boardAutomation, elevAutomation, "Telemetry & Automation", "Closed-loop plasma diagnostics and autonomous flight guidance.", ["automation"]),
             ],
             Nodes: nodes,
             Edges: edges);
 
         var presentation = new GraphPresentation(
             Layers: ImmutableDictionary<string, GraphLayerPresentation>.Empty
-                .Add(layerMetallurgy, new GraphLayerPresentation(0, 0.0, 22.0, 14.0, "#b45309", 0.28, true, false))
-                .Add(layerPropulsion, new GraphLayerPresentation(1, 6.0, 22.0, 14.0, "#0369a1", 0.28, true, false))
-                .Add(layerAutomation, new GraphLayerPresentation(2, 12.0, 22.0, 14.0, "#047857", 0.28, true, false)),
+                .Add(elevMetallurgy, new GraphLayerPresentation(0, 0.0, "#b45309", true, false))
+                .Add(elevPropulsion, new GraphLayerPresentation(1, 6.0, "#0369a1", true, false))
+                .Add(elevAutomation, new GraphLayerPresentation(2, 12.0, "#047857", true, false)),
+            Boards: ImmutableDictionary<string, GraphBoardPresentation>.Empty
+                .Add(boardMetallurgy, new GraphBoardPresentation(0.0, 0.0, 22.0, 14.0, "#b45309", 0.28, true, false))
+                .Add(boardPropulsion, new GraphBoardPresentation(0.0, 0.0, 22.0, 14.0, "#0369a1", 0.28, true, false))
+                .Add(boardAutomation, new GraphBoardPresentation(0.0, 0.0, 22.0, 14.0, "#047857", 0.28, true, false)),
             Nodes: ImmutableDictionary<string, GraphNodePresentation>.Empty
                 .Add("mat-vacuum-smelting", new GraphNodePresentation(-6.0, 0.0))
                 .Add("mat-carbon-composites", new GraphNodePresentation(2.0, 3.0))
@@ -512,16 +480,16 @@ public static class TechnologyCatalogGraphBridge
                 .Add("auto-flight-guidance", new GraphNodePresentation(5.0, 0.0)),
             References:
             [
-                new GraphNodeReference(refCoilsOnPropulsion, graphId, "mat-superconducting-alloys", layerPropulsion, -5.0, -3.5),
-                new GraphNodeReference(refNozzlesOnAutomation, graphId, "prop-magnetic-nozzles", layerAutomation, -7.0, 0.0),
+                new GraphNodeReference(refCoilsOnPropulsion, graphId, "mat-superconducting-alloys", boardPropulsion, -5.0, -3.5),
+                new GraphNodeReference(refNozzlesOnAutomation, graphId, "prop-magnetic-nozzles", boardAutomation, -7.0, 0.0),
             ],
             EdgeAnchors: ImmutableDictionary<string, GraphEdgeAnchor>.Empty
                 .Add("edge-cross-1", new GraphEdgeAnchor(SourceReferenceId: refCoilsOnPropulsion))
                 .Add("edge-cross-3", new GraphEdgeAnchor(SourceReferenceId: refNozzlesOnAutomation)),
             SavedViews:
             [
-                new GraphSavedView("view-stack", "Full 3D Stack", graphId, "3d", null, 0, 0, 6, Math.PI / 2, Math.PI / 3, 24),
-                new GraphSavedView("view-propulsion-2d", "Propulsion 2D", graphId, "2d", layerPropulsion, 0, 0, 6, Math.PI / 2, 0.01, 20),
+                new GraphSavedView("view-stack", "Full 3D Stack", graphId, "3d", null, null, 0, 0, 6, Math.PI / 2, Math.PI / 3, 24),
+                new GraphSavedView("view-propulsion-2d", "Propulsion 2D", graphId, "2d", null, boardPropulsion, 0, 0, 6, Math.PI / 2, 0.01, 20),
             ]);
 
         var doc = new GraphProjectDocument(
@@ -540,7 +508,181 @@ public static class TechnologyCatalogGraphBridge
         return GraphStudioCodec.Canonicalize(doc);
     }
 
-    /// <summary>Creates a blank Graph Studio project with either an empty schema or a small editable starter schema.</summary>
+    /// <summary>
+    /// Builds the Issue #161 multi-board layer-cake demo fixture:
+    /// - Layer 1 (Foundations, Z=0): 3 non-overlapping boards (one beside another and one behind it)
+    /// - Layer 2 (Operations, Z=8): 2 non-overlapping boards side-by-side
+    /// Demonstrates branching local paths, same-elevation cross-board prerequisites, cross-elevation
+    /// prerequisites, shortcut references with edge anchors, cross-board-only scope, and allowed
+    /// informational cycles.
+    /// </summary>
+    public static GraphProjectDocument CreateMultiBoardSample()
+    {
+        const string graphId = "multiboard-layer-cake";
+        const string layerFoundations = "layer-foundations";
+        const string layerOperations = "layer-operations";
+        const string boardMaterials = "board-materials";
+        const string boardFabrication = "board-fabrication";
+        const string boardCryogenics = "board-cryogenics";
+        const string boardPropulsion = "board-propulsion";
+        const string boardAutonomy = "board-autonomy";
+
+        var schema = CreateSampleSchema();
+
+        var nodes = ImmutableArray.Create(
+            // Layer 1, Board A: Materials & Metallurgy (branching local path)
+            new GraphNode("mb-vacuum-smelting", boardMaterials, "concept", "Vacuum Arc Smelting",
+                "High-purity refractory alloy smelting in low-gravity vacuum furnaces.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("MAT-01"))),
+            new GraphNode("mb-carbon-radiators", boardMaterials, "capability", "Carbon-Carbon Radiators",
+                "High-emissivity structural radiators for megawatt-scale thermal rejection.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("MAT-02"))),
+            new GraphNode("mb-superconductors", boardMaterials, "breakthrough", "High-Field Superconductors",
+                "Radiation-tolerant superconducting coils enabling magnetic confinement.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty
+                    .Add("domain-code", GraphStudioCodec.ToJsonElement("MAT-03"))
+                    .Add("is-keystone", GraphStudioCodec.ToJsonElement(true))),
+
+            // Layer 1, Board B (beside Board A): Orbital Fabrication
+            new GraphNode("mb-zero-g-milling", boardFabrication, "concept", "Zero-G Precision Milling",
+                "Automated subtractive and additive structural fabrication in orbit.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("FAB-01"))),
+            new GraphNode("mb-modular-hulls", boardFabrication, "capability", "Modular Truss Hulls",
+                "Thermal-integrated modular spacecraft frames assembled from orbital stock.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("FAB-02"))),
+
+            // Layer 1, Board C (behind Board A): Cryogenics & Power
+            new GraphNode("mb-cryo-coolers", boardCryogenics, "concept", "Closed-Cycle Cryocoolers",
+                "Continuous sub-50 K thermal loops for coil and propellant conditioning.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("CRY-01"))),
+            new GraphNode("mb-fusion-reactors", boardCryogenics, "breakthrough", "Compact Aneuteronic Cores",
+                "High power-density magnetic fusion cores for deep-space drives.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty
+                    .Add("domain-code", GraphStudioCodec.ToJsonElement("CRY-02"))
+                    .Add("is-keystone", GraphStudioCodec.ToJsonElement(true))),
+
+            // Layer 2, Board D: Torch Propulsion
+            new GraphNode("mb-hall-thrusters", boardPropulsion, "capability", "High-Power Hall Thrusters",
+                "High-Isp electric propulsion for cislunar logistics.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("PRP-01"))),
+            new GraphNode("mb-mag-nozzles", boardPropulsion, "capability", "Magnetic Confinement Nozzles",
+                "Contactless plasma exhaust shaping for fusion torch drives.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("PRP-02"))),
+            new GraphNode("mb-fusion-torch", boardPropulsion, "breakthrough", "Interplanetary Fusion Torch",
+                "Sustained multi-hundred-kN fusion propulsion integrating hull, core, and nozzle.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty
+                    .Add("domain-code", GraphStudioCodec.ToJsonElement("PRP-03"))
+                    .Add("is-keystone", GraphStudioCodec.ToJsonElement(true))),
+
+            // Layer 2, Board E (beside Board D): Telemetry & Flight Autonomy
+            new GraphNode("mb-plasma-telemetry", boardAutonomy, "concept", "Distributed Plasma Telemetry",
+                "Closed-loop magnetic field and thermal diagnostics across drive coils.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("AUT-01"))),
+            new GraphNode("mb-auto-guidance", boardAutonomy, "capability", "Autonomous Burn Guidance",
+                "Automated finite-burn thrust vectoring and propellant margin control.",
+                Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("AUT-02"))));
+
+        const string refSuperconductorsOnProp = "ref:mb-superconductors@board-propulsion";
+        const string refNozzlesOnAutonomy = "ref:mb-mag-nozzles@board-autonomy";
+
+        var edges = ImmutableArray.Create(
+            // Intra-board branching local path on board-materials
+            new GraphEdge("mb-edge-local-1", "mb-vacuum-smelting", "mb-carbon-radiators", "requires"),
+            new GraphEdge("mb-edge-local-2", "mb-vacuum-smelting", "mb-superconductors", "requires"),
+            // Intra-board local paths on other boards
+            new GraphEdge("mb-edge-local-3", "mb-zero-g-milling", "mb-modular-hulls", "requires"),
+            new GraphEdge("mb-edge-local-4", "mb-cryo-coolers", "mb-fusion-reactors", "requires"),
+            new GraphEdge("mb-edge-local-5", "mb-hall-thrusters", "mb-mag-nozzles", "requires"),
+            new GraphEdge("mb-edge-local-6", "mb-mag-nozzles", "mb-fusion-torch", "requires"),
+            new GraphEdge("mb-edge-local-7", "mb-plasma-telemetry", "mb-auto-guidance", "requires"),
+            // Same-elevation cross-board prerequisites & cross-board-only edge on Layer 1
+            new GraphEdge("mb-edge-sib-1", "mb-carbon-radiators", "mb-modular-hulls", "requires", "Radiator trusses"),
+            new GraphEdge("mb-edge-sib-2", "mb-superconductors", "mb-fusion-reactors", "requires", "Confinement coils"),
+            new GraphEdge("mb-edge-sib-3", "mb-vacuum-smelting", "mb-zero-g-milling", "enables", "Refractory feedstock"),
+            // Cross-elevation prerequisites (Layer 1 -> Layer 2), including shortcut-anchored edge
+            new GraphEdge("mb-edge-elev-1", "mb-superconductors", "mb-mag-nozzles", "requires", "Nozzle magnets"),
+            new GraphEdge("mb-edge-elev-2", "mb-fusion-reactors", "mb-fusion-torch", "requires", "Core power"),
+            new GraphEdge("mb-edge-elev-3", "mb-modular-hulls", "mb-fusion-torch", "requires", "Drive frame"),
+            // Same-elevation cross-board allowed informational reciprocal cycle on Layer 2
+            new GraphEdge("mb-edge-info-1", "mb-mag-nozzles", "mb-plasma-telemetry", "informs", "Coil diagnostics"),
+            new GraphEdge("mb-edge-info-2", "mb-plasma-telemetry", "mb-mag-nozzles", "informs", "Stability tuning"));
+
+        var graph = new GraphDefinition(
+            Id: graphId,
+            Name: "Multi-Board Layer Cake (Demo)",
+            Description: "Two elevation layers with five coplanar non-overlapping boards demonstrating local, sibling-board, and cross-elevation relationships.",
+            Tags: ["demo", "multiboard", "layer-cake"],
+            Layers:
+            [
+                new GraphLayer(layerFoundations, "Foundations & Industry", "Three coplanar foundational boards arranged side-by-side and front-to-back.", ["foundations"]),
+                new GraphLayer(layerOperations, "Propulsion & Autonomy", "Two coplanar operational systems boards elevated above Foundations.", ["operations"]),
+            ],
+            Boards:
+            [
+                new GraphBoard(boardMaterials, layerFoundations, "Materials & Metallurgy", "Refractory alloys, radiators, and superconductors.", ["materials"]),
+                new GraphBoard(boardFabrication, layerFoundations, "Orbital Fabrication", "Zero-G milling and modular spacecraft frames.", ["fabrication"]),
+                new GraphBoard(boardCryogenics, layerFoundations, "Cryogenics & Power", "Closed-cycle cryocoolers and compact fusion cores.", ["power"]),
+                new GraphBoard(boardPropulsion, layerOperations, "Torch Propulsion", "Electric thrusters, magnetic nozzles, and fusion torches.", ["propulsion"]),
+                new GraphBoard(boardAutonomy, layerOperations, "Telemetry & Autonomy", "Plasma telemetry and autonomous burn guidance.", ["autonomy"]),
+            ],
+            Nodes: nodes,
+            Edges: edges);
+
+        var presentation = new GraphPresentation(
+            Layers: ImmutableDictionary<string, GraphLayerPresentation>.Empty
+                .Add(layerFoundations, new GraphLayerPresentation(0, 0.0, "#b45309", true, false))
+                .Add(layerOperations, new GraphLayerPresentation(1, 8.0, "#0369a1", true, false)),
+            Boards: ImmutableDictionary<string, GraphBoardPresentation>.Empty
+                .Add(boardMaterials, new GraphBoardPresentation(-14.0, 0.0, 22.0, 14.0, "#b45309", 0.28, true, false))
+                .Add(boardFabrication, new GraphBoardPresentation(14.0, 0.0, 22.0, 14.0, "#0f766e", 0.28, true, false))
+                .Add(boardCryogenics, new GraphBoardPresentation(-14.0, 18.0, 22.0, 14.0, "#6d28d9", 0.28, true, false))
+                .Add(boardPropulsion, new GraphBoardPresentation(-14.0, 0.0, 22.0, 14.0, "#0369a1", 0.28, true, false))
+                .Add(boardAutonomy, new GraphBoardPresentation(14.0, 0.0, 22.0, 14.0, "#047857", 0.28, true, false)),
+            Nodes: ImmutableDictionary<string, GraphNodePresentation>.Empty
+                .Add("mb-vacuum-smelting", new GraphNodePresentation(-6.0, 0.0))
+                .Add("mb-carbon-radiators", new GraphNodePresentation(3.0, 3.0))
+                .Add("mb-superconductors", new GraphNodePresentation(3.0, -3.0))
+                .Add("mb-zero-g-milling", new GraphNodePresentation(-4.5, 0.0))
+                .Add("mb-modular-hulls", new GraphNodePresentation(4.5, 1.5))
+                .Add("mb-cryo-coolers", new GraphNodePresentation(-4.5, 0.0))
+                .Add("mb-fusion-reactors", new GraphNodePresentation(4.5, 0.0))
+                .Add("mb-hall-thrusters", new GraphNodePresentation(-6.5, 2.5))
+                .Add("mb-mag-nozzles", new GraphNodePresentation(0.5, 0.0))
+                .Add("mb-fusion-torch", new GraphNodePresentation(7.0, 0.5))
+                .Add("mb-plasma-telemetry", new GraphNodePresentation(-4.0, 0.0))
+                .Add("mb-auto-guidance", new GraphNodePresentation(5.0, 0.0)),
+            References:
+            [
+                new GraphNodeReference(refSuperconductorsOnProp, graphId, "mb-superconductors", boardPropulsion, -5.5, -3.5),
+                new GraphNodeReference(refNozzlesOnAutonomy, graphId, "mb-mag-nozzles", boardAutonomy, -7.5, -3.0),
+            ],
+            EdgeAnchors: ImmutableDictionary<string, GraphEdgeAnchor>.Empty
+                .Add("mb-edge-elev-1", new GraphEdgeAnchor(SourceReferenceId: refSuperconductorsOnProp))
+                .Add("mb-edge-info-1", new GraphEdgeAnchor(SourceReferenceId: refNozzlesOnAutonomy)),
+            SavedViews:
+            [
+                new GraphSavedView("view-mb-3d", "Overview 3D", graphId, "3d", null, null, 0, 5, 4, Math.PI / 2, Math.PI / 3, 46),
+                new GraphSavedView("view-mb-foundations-2d", "Foundations Layer 2D", graphId, "2d", layerFoundations, null, 0, 9, 0, Math.PI / 2, 0.002, 42),
+                new GraphSavedView("view-mb-propulsion-2d", "Torch Propulsion Board 2D", graphId, "2d", null, boardPropulsion, -14, 0, 8, Math.PI / 2, 0.002, 22),
+            ]);
+
+        var doc = new GraphProjectDocument(
+            Pack: new GraphPackHeader(
+                FormatVersion: GraphStudioFormat.CurrentFormatVersion,
+                ProjectId: "sample-multiboard-layer-cake",
+                Name: "Multi-Board Layer Cake Demo",
+                Description: "Two-layer, five-board demo showcasing coplanar sibling boards, three-level categorization, and cross-board/cross-layer links.",
+                Namespace: "quasar.samples.multiboard",
+                PackVersion: "1.0.0",
+                ContentRevision: 1),
+            Schema: schema,
+            Graphs: [graph],
+            Presentation: presentation);
+
+        return GraphStudioCodec.Canonicalize(doc);
+    }
+
+    /// <summary>Creates a blank Graph Studio V2 project with either an empty schema or a small editable starter schema.</summary>
     public static GraphProjectDocument CreateBlankProject(
         string projectId,
         string name,
@@ -584,12 +726,64 @@ public static class TechnologyCatalogGraphBridge
             Graphs: [new GraphDefinition(defaultGraphId, "Main Graph")],
             Presentation: new GraphPresentation(
                 Layers: ImmutableDictionary<string, GraphLayerPresentation>.Empty,
+                Boards: ImmutableDictionary<string, GraphBoardPresentation>.Empty,
                 Nodes: ImmutableDictionary<string, GraphNodePresentation>.Empty,
                 References: ImmutableArray<GraphNodeReference>.Empty,
                 EdgeAnchors: ImmutableDictionary<string, GraphEdgeAnchor>.Empty,
                 SavedViews: ImmutableArray<GraphSavedView>.Empty));
 
         return GraphStudioCodec.Canonicalize(doc);
+    }
+
+    private static GraphSchema CreateSampleSchema()
+    {
+        var propDefs = ImmutableArray.Create(
+            new GraphPropertyDefinition("domain-code", "Domain Code", "Short alphanumeric code.", GraphEntityTargetKind.Node, GraphPropertyValueType.Text,
+                Constraints: new GraphPropertyConstraints(MinLength: 2, MaxLength: 16, Pattern: "^[A-Z0-9-]+$")),
+            new GraphPropertyDefinition("readiness-level", "TRL", "Technology Readiness Level (1-9).", GraphEntityTargetKind.Node, GraphPropertyValueType.Integer,
+                DefaultValue: GraphStudioCodec.ToJsonElement(3), Constraints: new GraphPropertyConstraints(Min: 1, Max: 9)),
+            new GraphPropertyDefinition("effort-points", "Effort", "Estimated development effort.", GraphEntityTargetKind.Node, GraphPropertyValueType.Decimal,
+                Unit: "RP", DefaultValue: GraphStudioCodec.ToJsonElement(100.0), Constraints: new GraphPropertyConstraints(Min: 0)),
+            new GraphPropertyDefinition("is-keystone", "Keystone", "Marks a pivotal cross-layer breakthrough.", GraphEntityTargetKind.Node, GraphPropertyValueType.Boolean,
+                DefaultValue: GraphStudioCodec.ToJsonElement(false)),
+            new GraphPropertyDefinition("maturity-band", "Maturity Band", "Qualitative maturity classification.", GraphEntityTargetKind.Node, GraphPropertyValueType.Enum,
+                DefaultValue: GraphStudioCodec.ToJsonElement("experimental"),
+                Constraints: new GraphPropertyConstraints(AllowedValues: ["theoretical", "experimental", "industrial", "mature"])),
+            new GraphPropertyDefinition("primary-mentor-node", "Anchor Concept", "Optional canonical node reference for editorial cross-linking.", GraphEntityTargetKind.Node, GraphPropertyValueType.Reference),
+            new GraphPropertyDefinition("operating-temp-k", "Operating Temp Window", "Min/max operating temperature in kelvin.", GraphEntityTargetKind.Node, GraphPropertyValueType.Range,
+                Unit: "K", Constraints: new GraphPropertyConstraints(Min: 0, Max: 100000)),
+            new GraphPropertyDefinition("key-artifacts", "Key Artifacts", "Notable outputs enabled by this node.", GraphEntityTargetKind.Node, GraphPropertyValueType.List,
+                Constraints: new GraphPropertyConstraints(ListItemType: GraphPropertyValueType.Text)));
+
+        var allNodePropIds = propDefs.Select(p => p.Id).ToImmutableArray();
+
+        return new GraphSchema(
+            NodeTypes:
+            [
+                new GraphNodeType("concept", "Concept", "Foundational scientific or tactical idea.", new GraphNodeStyle("#60a5fa", "sphere", 0.9), allNodePropIds),
+                new GraphNodeType("capability", "Capability", "Practical engineered capability or doctrine.", new GraphNodeStyle("#34d399", "rounded-box", 1.05), allNodePropIds),
+                new GraphNodeType("breakthrough", "Breakthrough", "High-leverage milestone enabling new branches.", new GraphNodeStyle("#f59e0b", "octahedron", 1.2), allNodePropIds),
+            ],
+            EdgeTypes:
+            [
+                new GraphEdgeType("requires", "Requires", "Hard prerequisite progression edge.", GraphEdgeDirectionality.Directed, GraphEdgeScope.Both,
+                    ParticipatesInProgression: true, AllowCycles: false,
+                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.SupportedCSharp, GraphStudioFormat.BindingTechPrerequisite),
+                    DefaultStyle: new GraphEdgeStyle("#7dd3fc", "solid", 2.2, "arrow")),
+                new GraphEdgeType("enables", "Enables", "Cross-layer capability unlock hint.", GraphEdgeDirectionality.Directed, GraphEdgeScope.CrossBoardOnly,
+                    ParticipatesInProgression: true, AllowCycles: false,
+                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.Informational),
+                    DefaultStyle: new GraphEdgeStyle("#fbbf24", "dashed", 2.0, "arrow")),
+                new GraphEdgeType("informs", "Informs", "Informational cross-pollination (cycles permitted).", GraphEdgeDirectionality.Reciprocal, GraphEdgeScope.Both,
+                    ParticipatesInProgression: false, AllowCycles: true,
+                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.Informational),
+                    DefaultStyle: new GraphEdgeStyle("#a78bfa", "dotted", 1.6, "open")),
+                new GraphEdgeType("substitutes", "Substitutes", "Alternative approach with undirected equivalence.", GraphEdgeDirectionality.Undirected, GraphEdgeScope.Both,
+                    ParticipatesInProgression: false, AllowCycles: true,
+                    BehaviorBinding: new GraphBehaviorBinding(GraphBehaviorBindingKind.Informational),
+                    DefaultStyle: new GraphEdgeStyle("#94a3b8", "dashed", 1.4, "none")),
+            ],
+            PropertyDefinitions: propDefs);
     }
 
     private static bool TryResolveMetadataValue(

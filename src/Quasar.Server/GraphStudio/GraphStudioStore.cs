@@ -29,6 +29,7 @@ public sealed record GraphProjectSummary(
     string RevisionToken,
     DateTimeOffset UpdatedUtc,
     int LayerCount,
+    int BoardCount,
     int NodeCount,
     int EdgeCount,
     int ReferenceCount,
@@ -57,6 +58,11 @@ public sealed record GraphSemanticDiff(
     ImmutableArray<string> AddedLayers,
     ImmutableArray<string> RemovedLayers,
     ImmutableArray<string> ModifiedLayers,
+    ImmutableArray<string> AddedBoards,
+    ImmutableArray<string> RemovedBoards,
+    ImmutableArray<string> ModifiedBoards,
+    ImmutableArray<string> ReparentedBoards,
+    ImmutableArray<string> MovedNodes,
     ImmutableArray<string> AddedNodes,
     ImmutableArray<string> RemovedNodes,
     ImmutableArray<string> ModifiedNodes,
@@ -65,13 +71,17 @@ public sealed record GraphSemanticDiff(
     ImmutableArray<string> ModifiedEdges,
     ImmutableArray<string> AddedReferences,
     ImmutableArray<string> RemovedReferences,
-    ImmutableArray<string> SchemaChanges);
+    ImmutableArray<string> SchemaChanges,
+    ImmutableArray<string> LayoutChanges,
+    bool IsLayoutOnly);
 
 public sealed record GraphRevisionDiffResult(
     string FromRef,
     string ToRef,
     string FromSha256,
     string ToSha256,
+    int FromFormatVersion,
+    int ToFormatVersion,
     bool Identical,
     GraphSemanticDiff Semantic,
     string UnifiedJsonDiff);
@@ -94,9 +104,10 @@ public sealed record GraphPublishJobRecord(
     DateTimeOffset UpdatedUtc);
 
 /// <summary>
-/// Isolated SQLite authoring backend for Quasar Graph Studio V1.
+/// Isolated SQLite authoring backend for Quasar Graph Studio V2.
 /// Keeps drafts, named revisions, optimistic concurrency tokens, and publish jobs strictly
-/// separate from campaign saves (SqliteCampaignStore / LabSession / UniverseSession).
+/// separate from campaign saves. Reads V1 drafts and historical revisions losslessly without
+/// overwriting historical snapshot bytes or hashes.
 /// </summary>
 public sealed class GraphStudioStore
 {
@@ -134,6 +145,7 @@ public sealed class GraphStudioStore
                 return;
 
             InsertNewProjectLocked(conn, TechnologyCatalogGraphBridge.CreateMultiLayerSample(), "Initial multi-layer sample fixture");
+            InsertNewProjectLocked(conn, TechnologyCatalogGraphBridge.CreateMultiBoardSample(), "Initial multi-board layer-cake demo fixture");
             InsertNewProjectLocked(conn, TechnologyCatalogGraphBridge.ExportExistingCatalog(), "Initial import of Quasar 14-node TechnologyCatalog");
         }
     }
@@ -156,9 +168,10 @@ public sealed class GraphStudioStore
                 var draftJson = reader.GetString(6);
                 var doc = GraphStudioCodec.Deserialize(draftJson);
                 var report = GraphStudioValidator.Validate(doc, forActiveSimulationPublication: false);
-                var layerCount = doc.Graphs.Sum(g => g.Layers.Length);
-                var nodeCount = doc.Graphs.Sum(g => g.Nodes.Length);
-                var edgeCount = doc.Graphs.Sum(g => g.Edges.Length);
+                var layerCount = doc.Graphs.Sum(g => g.Layers.IsDefault ? 0 : g.Layers.Length);
+                var boardCount = doc.Graphs.Sum(g => g.Boards.IsDefault ? 0 : g.Boards.Length);
+                var nodeCount = doc.Graphs.Sum(g => g.Nodes.IsDefault ? 0 : g.Nodes.Length);
+                var edgeCount = doc.Graphs.Sum(g => g.Edges.IsDefault ? 0 : g.Edges.Length);
                 var refCount = doc.Presentation.References.IsDefault ? 0 : doc.Presentation.References.Length;
                 var errorCount = report.Issues.Count(i => i.Severity == GraphValidationSeverity.Error);
                 var warningCount = report.Issues.Count(i => i.Severity == GraphValidationSeverity.Warning);
@@ -171,6 +184,7 @@ public sealed class GraphStudioStore
                     reader.GetString(4),
                     DateTimeOffset.Parse(reader.GetString(5)),
                     layerCount,
+                    boardCount,
                     nodeCount,
                     edgeCount,
                     refCount,
@@ -250,15 +264,25 @@ public sealed class GraphStudioStore
                     doc = doc with { Pack = doc.Pack with { ProjectId = requestedProjectId.Trim() } };
                 initialNote = "Created multi-layer propulsion sample";
                 break;
+            case "sample-multiboard":
+                doc = TechnologyCatalogGraphBridge.CreateMultiBoardSample();
+                if (!string.IsNullOrWhiteSpace(name))
+                    doc = doc with { Pack = doc.Pack with { Name = name.Trim() } };
+                if (!string.IsNullOrWhiteSpace(requestedProjectId))
+                    doc = doc with { Pack = doc.Pack with { ProjectId = requestedProjectId.Trim() } };
+                initialNote = "Created multi-board layer-cake demo";
+                break;
             case "import-json":
                 if (string.IsNullOrWhiteSpace(importJson))
                     throw new ArgumentException("Import requires a non-empty Graph Studio JSON document.", nameof(importJson));
-                doc = GraphStudioCodec.Deserialize(importJson);
+                doc = GraphStudioCodec.Deserialize(importJson, out var sourceVersion);
                 if (!string.IsNullOrWhiteSpace(requestedProjectId))
                     doc = doc with { Pack = doc.Pack with { ProjectId = requestedProjectId.Trim() } };
                 if (!string.IsNullOrWhiteSpace(name))
                     doc = doc with { Pack = doc.Pack with { Name = name.Trim() } };
-                initialNote = "Imported from deterministic Graph Studio JSON";
+                initialNote = sourceVersion < GraphStudioFormat.CurrentFormatVersion
+                    ? $"Imported from Graph Studio v{sourceVersion} JSON (migrated to v{GraphStudioFormat.CurrentFormatVersion})"
+                    : "Imported from deterministic Graph Studio JSON";
                 break;
             default:
                 throw new ArgumentException($"Unknown project template '{template}'.", nameof(template));
@@ -267,7 +291,6 @@ public sealed class GraphStudioStore
         lock (gate)
         {
             using var conn = Open();
-            // Ensure projectId does not collide with an existing project unless explicitly unique.
             var finalId = EnsureUnusedProjectIdLocked(conn, doc.Pack.ProjectId);
             if (!string.Equals(finalId, doc.Pack.ProjectId, StringComparison.Ordinal))
                 doc = doc with { Pack = doc.Pack with { ProjectId = finalId } };
@@ -276,12 +299,27 @@ public sealed class GraphStudioStore
         }
     }
 
+    /// <summary>
+    /// Validates raw JSON strictly against CurrentFormatVersion before saving so older V1 clients
+    /// cannot silently strip V2 hierarchy/board fields during a draft save.
+    /// </summary>
+    public GraphProjectDetail SaveDraftFromJson(string projectId, string rawDocumentJson, string expectedRevisionToken)
+    {
+        var doc = GraphStudioCodec.DeserializeStrictCurrent(rawDocumentJson);
+        return SaveDraft(projectId, doc, expectedRevisionToken);
+    }
+
     public GraphProjectDetail SaveDraft(string projectId, GraphProjectDocument document, string expectedRevisionToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(projectId);
         ArgumentNullException.ThrowIfNull(document);
         if (string.IsNullOrWhiteSpace(expectedRevisionToken))
             throw new ArgumentException("Saving a draft requires expectedRevisionToken for optimistic concurrency.", nameof(expectedRevisionToken));
+        if (document.Pack.FormatVersion != GraphStudioFormat.CurrentFormatVersion)
+        {
+            throw new NotSupportedException(
+                $"This Graph Studio host requires formatVersion {GraphStudioFormat.CurrentFormatVersion}, but received formatVersion '{document.Pack.FormatVersion}'. Reload Graph Studio before saving.");
+        }
 
         lock (gate)
         {
@@ -326,7 +364,6 @@ public sealed class GraphStudioStore
             var now = DateTimeOffset.UtcNow;
             var nextRev = currentRev + 1;
 
-            // Keep same content revision if payload (excluding contentRevision) didn't change? Always advance token so clients stay monotonic.
             var newToken = MakeRevisionToken(nextRev);
             var storedDoc = GraphStudioCodec.Deserialize(canonicalJson);
 
@@ -495,12 +532,20 @@ public sealed class GraphStudioStore
             var targetJson = revReader.GetString(1);
             revReader.Close();
 
-            // Non-destructive restore: snapshot current draft before overwriting working copy.
+            // Non-destructive restore: preserve existing draft verbatim before restoring (historical rows stay untouched).
             InsertRevisionLocked(conn, tx, projectId, $"Auto-backup before restore ({targetLabel})", "Automatic safety checkpoint", currentJson, currentSha);
 
             var nextRev = currentRev + 1;
             var restoredDoc = GraphStudioCodec.Deserialize(targetJson);
-            restoredDoc = restoredDoc with { Pack = restoredDoc.Pack with { ProjectId = projectId, ContentRevision = nextRev } };
+            restoredDoc = restoredDoc with
+            {
+                Pack = restoredDoc.Pack with
+                {
+                    FormatVersion = GraphStudioFormat.CurrentFormatVersion,
+                    ProjectId = projectId,
+                    ContentRevision = nextRev,
+                },
+            };
             var canonicalJson = GraphStudioCodec.Serialize(restoredDoc);
             var newSha = ComputeSha256Hex(canonicalJson);
             var newToken = MakeRevisionToken(nextRev);
@@ -554,12 +599,16 @@ public sealed class GraphStudioStore
         string toJson,
         string toSha)
     {
-        var fromDoc = string.IsNullOrWhiteSpace(fromJson) ? null : GraphStudioCodec.Deserialize(fromJson);
-        var toDoc = GraphStudioCodec.Deserialize(toJson);
-        var semantic = ComputeSemanticDiff(fromDoc, toDoc);
-        var unified = BuildLineDiff(fromJson ?? "", toJson, fromRef, toRef);
+        GraphProjectDocument? fromDoc = null;
+        var fromVersion = 0;
+        if (!string.IsNullOrWhiteSpace(fromJson))
+            fromDoc = GraphStudioCodec.Deserialize(fromJson, out fromVersion);
+
+        var toDoc = GraphStudioCodec.Deserialize(toJson, out var toVersion);
         var identical = string.Equals(fromJson ?? "", toJson, StringComparison.Ordinal);
-        return new GraphRevisionDiffResult(fromRef, toRef, fromSha, toSha, identical, semantic, unified);
+        var semantic = ComputeSemanticDiff(fromDoc, toDoc, identical);
+        var unified = BuildLineDiff(fromJson ?? "", toJson, fromRef, toRef);
+        return new GraphRevisionDiffResult(fromRef, toRef, fromSha, toSha, fromVersion, toVersion, identical, semantic, unified);
     }
 
     public GraphPublishJobRecord? FindPublishJobByIdempotencyKey(string idempotencyKey)
@@ -867,24 +916,44 @@ public sealed class GraphStudioStore
             DateTimeOffset.Parse(reader.GetString(13)),
             DateTimeOffset.Parse(reader.GetString(14)));
 
-    private static GraphSemanticDiff ComputeSemanticDiff(GraphProjectDocument? fromDoc, GraphProjectDocument toDoc)
+    private static GraphSemanticDiff ComputeSemanticDiff(GraphProjectDocument? fromDoc, GraphProjectDocument toDoc, bool identical)
     {
-        var fromLayers = (fromDoc?.Graphs ?? ImmutableArray<GraphDefinition>.Empty).SelectMany(g => g.Layers).ToDictionary(l => l.Id, l => l, StringComparer.Ordinal);
-        var toLayers = toDoc.Graphs.SelectMany(g => g.Layers).ToDictionary(l => l.Id, l => l, StringComparer.Ordinal);
+        var fromGraphs = fromDoc?.Graphs ?? ImmutableArray<GraphDefinition>.Empty;
+
+        var fromLayers = fromGraphs.SelectMany(g => g.Layers.IsDefault ? [] : g.Layers).ToDictionary(l => l.Id, l => l, StringComparer.Ordinal);
+        var toLayers = toDoc.Graphs.SelectMany(g => g.Layers.IsDefault ? [] : g.Layers).ToDictionary(l => l.Id, l => l, StringComparer.Ordinal);
         DiffKeyed(fromLayers, toLayers, l => GraphStudioCodec.ToJsonElement(l), out var addL, out var remL, out var modL);
 
-        var fromNodes = (fromDoc?.Graphs ?? ImmutableArray<GraphDefinition>.Empty).SelectMany(g => g.Nodes).ToDictionary(n => n.Id, n => n, StringComparer.Ordinal);
-        var toNodes = toDoc.Graphs.SelectMany(g => g.Nodes).ToDictionary(n => n.Id, n => n, StringComparer.Ordinal);
+        var fromBoards = fromGraphs.SelectMany(g => g.Boards.IsDefault ? [] : g.Boards).ToDictionary(b => b.Id, b => b, StringComparer.Ordinal);
+        var toBoards = toDoc.Graphs.SelectMany(g => g.Boards.IsDefault ? [] : g.Boards).ToDictionary(b => b.Id, b => b, StringComparer.Ordinal);
+        DiffKeyed(fromBoards, toBoards, b => GraphStudioCodec.ToJsonElement(b), out var addB, out var remB, out var modB);
+
+        var reparentedBoards = ImmutableArray.CreateBuilder<string>();
+        foreach (var id in fromBoards.Keys.Intersect(toBoards.Keys).OrderBy(k => k, StringComparer.Ordinal))
+        {
+            if (!string.Equals(fromBoards[id].LayerId, toBoards[id].LayerId, StringComparison.Ordinal))
+                reparentedBoards.Add($"{id}: {fromBoards[id].LayerId} -> {toBoards[id].LayerId}");
+        }
+
+        var fromNodes = fromGraphs.SelectMany(g => g.Nodes.IsDefault ? [] : g.Nodes).ToDictionary(n => n.Id, n => n, StringComparer.Ordinal);
+        var toNodes = toDoc.Graphs.SelectMany(g => g.Nodes.IsDefault ? [] : g.Nodes).ToDictionary(n => n.Id, n => n, StringComparer.Ordinal);
         DiffKeyed(fromNodes, toNodes, n => GraphStudioCodec.ToJsonElement(n), out var addN, out var remN, out var modN);
 
-        var fromEdges = (fromDoc?.Graphs ?? ImmutableArray<GraphDefinition>.Empty).SelectMany(g => g.Edges).ToDictionary(e => e.Id, e => e, StringComparer.Ordinal);
-        var toEdges = toDoc.Graphs.SelectMany(g => g.Edges).ToDictionary(e => e.Id, e => e, StringComparer.Ordinal);
+        var movedNodes = ImmutableArray.CreateBuilder<string>();
+        foreach (var id in fromNodes.Keys.Intersect(toNodes.Keys).OrderBy(k => k, StringComparer.Ordinal))
+        {
+            if (!string.Equals(fromNodes[id].HomeBoardId, toNodes[id].HomeBoardId, StringComparison.Ordinal))
+                movedNodes.Add($"{id}: {fromNodes[id].HomeBoardId} -> {toNodes[id].HomeBoardId}");
+        }
+
+        var fromEdges = fromGraphs.SelectMany(g => g.Edges.IsDefault ? [] : g.Edges).ToDictionary(e => e.Id, e => e, StringComparer.Ordinal);
+        var toEdges = toDoc.Graphs.SelectMany(g => g.Edges.IsDefault ? [] : g.Edges).ToDictionary(e => e.Id, e => e, StringComparer.Ordinal);
         DiffKeyed(fromEdges, toEdges, e => GraphStudioCodec.ToJsonElement(e), out var addE, out var remE, out var modE);
 
-        var fromRefs = (fromDoc?.Presentation.References ?? ImmutableArray<GraphNodeReference>.Empty).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
-        var toRefs = (toDoc.Presentation.References.IsDefault ? ImmutableArray<GraphNodeReference>.Empty : toDoc.Presentation.References).Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
-        var addR = toRefs.Except(fromRefs).OrderBy(x => x, StringComparer.Ordinal).ToImmutableArray();
-        var remR = fromRefs.Except(toRefs).OrderBy(x => x, StringComparer.Ordinal).ToImmutableArray();
+        var fromRefsMap = (fromDoc?.Presentation.References ?? ImmutableArray<GraphNodeReference>.Empty).ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
+        var toRefsMap = (toDoc.Presentation.References.IsDefault ? ImmutableArray<GraphNodeReference>.Empty : toDoc.Presentation.References).ToDictionary(r => r.Id, r => r, StringComparer.Ordinal);
+        var addR = toRefsMap.Keys.Except(fromRefsMap.Keys).OrderBy(x => x, StringComparer.Ordinal).ToImmutableArray();
+        var remR = fromRefsMap.Keys.Except(toRefsMap.Keys).OrderBy(x => x, StringComparer.Ordinal).ToImmutableArray();
 
         var schemaChanges = ImmutableArray.CreateBuilder<string>();
         var fromNt = (fromDoc?.Schema.NodeTypes ?? ImmutableArray<GraphNodeType>.Empty).ToDictionary(x => x.Id, StringComparer.Ordinal);
@@ -911,7 +980,73 @@ public sealed class GraphStudioStore
             if (!GraphStudioCodec.JsonElementsEqual(GraphStudioCodec.ToJsonElement(fromPr[id]), GraphStudioCodec.ToJsonElement(toPr[id])))
                 schemaChanges.Add($"~ property:{id}");
 
-        return new GraphSemanticDiff(addL, remL, modL, addN, remN, modN, addE, remE, modE, addR, remR, schemaChanges.ToImmutable());
+        // Presentation/layout changes (distinguishable from semantic graph changes)
+        var layoutChanges = ImmutableArray.CreateBuilder<string>();
+        AppendPresentationDiff("layer-layout", fromDoc?.Presentation.Layers, toDoc.Presentation.Layers, layoutChanges);
+        AppendPresentationDiff("board-layout", fromDoc?.Presentation.Boards, toDoc.Presentation.Boards, layoutChanges);
+        AppendPresentationDiff("node-layout", fromDoc?.Presentation.Nodes, toDoc.Presentation.Nodes, layoutChanges);
+        AppendPresentationDiff("edge-anchor", fromDoc?.Presentation.EdgeAnchors, toDoc.Presentation.EdgeAnchors, layoutChanges);
+        foreach (var id in fromRefsMap.Keys.Intersect(toRefsMap.Keys).OrderBy(x => x, StringComparer.Ordinal))
+            if (!GraphStudioCodec.JsonElementsEqual(GraphStudioCodec.ToJsonElement(fromRefsMap[id]), GraphStudioCodec.ToJsonElement(toRefsMap[id])))
+                layoutChanges.Add($"~ reference-layout:{id}");
+
+        var fromViews = (fromDoc?.Presentation.SavedViews ?? ImmutableArray<GraphSavedView>.Empty).ToDictionary(v => v.Id, StringComparer.Ordinal);
+        var toViews = (toDoc.Presentation.SavedViews.IsDefault ? ImmutableArray<GraphSavedView>.Empty : toDoc.Presentation.SavedViews).ToDictionary(v => v.Id, StringComparer.Ordinal);
+        foreach (var id in toViews.Keys.Except(fromViews.Keys).OrderBy(x => x, StringComparer.Ordinal)) layoutChanges.Add($"+ saved-view:{id}");
+        foreach (var id in fromViews.Keys.Except(toViews.Keys).OrderBy(x => x, StringComparer.Ordinal)) layoutChanges.Add($"- saved-view:{id}");
+        foreach (var id in toViews.Keys.Intersect(fromViews.Keys).OrderBy(x => x, StringComparer.Ordinal))
+            if (!GraphStudioCodec.JsonElementsEqual(GraphStudioCodec.ToJsonElement(fromViews[id]), GraphStudioCodec.ToJsonElement(toViews[id])))
+                layoutChanges.Add($"~ saved-view:{id}");
+
+        var packMetadataChanged = fromDoc is not null
+            && (!string.Equals(fromDoc.Pack.Name, toDoc.Pack.Name, StringComparison.Ordinal)
+                || !string.Equals(fromDoc.Pack.Description, toDoc.Pack.Description, StringComparison.Ordinal)
+                || !string.Equals(fromDoc.Pack.Namespace, toDoc.Pack.Namespace, StringComparison.Ordinal)
+                || !string.Equals(fromDoc.Pack.PackVersion, toDoc.Pack.PackVersion, StringComparison.Ordinal));
+
+        var reparented = reparentedBoards.ToImmutable();
+        var moved = movedNodes.ToImmutable();
+        var schemaList = schemaChanges.ToImmutable();
+        var layoutList = layoutChanges.ToImmutable();
+
+        var hasSemanticChanges = packMetadataChanged
+            || !addL.IsEmpty || !remL.IsEmpty || !modL.IsEmpty
+            || !addB.IsEmpty || !remB.IsEmpty || !modB.IsEmpty
+            || !reparented.IsEmpty || !moved.IsEmpty
+            || !addN.IsEmpty || !remN.IsEmpty || !modN.IsEmpty
+            || !addE.IsEmpty || !remE.IsEmpty || !modE.IsEmpty
+            || !addR.IsEmpty || !remR.IsEmpty
+            || !schemaList.IsEmpty;
+
+        var isLayoutOnly = !identical && !hasSemanticChanges && !layoutList.IsEmpty;
+
+        return new GraphSemanticDiff(
+            addL, remL, modL,
+            addB, remB, modB,
+            reparented, moved,
+            addN, remN, modN,
+            addE, remE, modE,
+            addR, remR,
+            schemaList,
+            layoutList,
+            isLayoutOnly);
+    }
+
+    private static void AppendPresentationDiff<T>(
+        string kind,
+        ImmutableDictionary<string, T>? fromDict,
+        ImmutableDictionary<string, T>? toDict,
+        ImmutableArray<string>.Builder target)
+    {
+        var a = fromDict ?? ImmutableDictionary<string, T>.Empty;
+        var b = toDict ?? ImmutableDictionary<string, T>.Empty;
+        foreach (var id in b.Keys.Except(a.Keys).OrderBy(k => k, StringComparer.Ordinal))
+            target.Add($"+ {kind}:{id}");
+        foreach (var id in a.Keys.Except(b.Keys).OrderBy(k => k, StringComparer.Ordinal))
+            target.Add($"- {kind}:{id}");
+        foreach (var id in a.Keys.Intersect(b.Keys).OrderBy(k => k, StringComparer.Ordinal))
+            if (!GraphStudioCodec.JsonElementsEqual(GraphStudioCodec.ToJsonElement(a[id]), GraphStudioCodec.ToJsonElement(b[id])))
+                target.Add($"~ {kind}:{id}");
     }
 
     private static void DiffKeyed<T>(
@@ -954,7 +1089,6 @@ public sealed class GraphStudioStore
                 continue;
             }
 
-            // Look ahead slightly to resynchronize after small inserts/deletes
             var syncA = -1;
             var syncB = -1;
             for (var look = 1; look <= 12 && syncA < 0 && syncB < 0; look++)

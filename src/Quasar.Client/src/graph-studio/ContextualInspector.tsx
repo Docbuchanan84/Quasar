@@ -1,6 +1,19 @@
 import { useState } from 'react'
-import { getDefaultLayerPresentation, isCrossLayerEdge } from './graphModelUtils.ts'
+import {
+  computeNonOverlappingBoardOrigin,
+  detectCoplanarBoardOverlaps,
+  getDefaultBoardPresentation,
+  getDefaultLayerPresentation,
+  type RelativePlacementDirection,
+} from './graphCoordinates.ts'
+import {
+  classifyEdgeLocation,
+  formatEdgeLocationLabel,
+  isBoardEffectivelyLocked,
+} from './graphModelUtils.ts'
 import type {
+  GraphBoard,
+  GraphBoardPresentation,
   GraphDefinition,
   GraphEdge,
   GraphLayer,
@@ -27,14 +40,22 @@ export type ContextualInspectorProps = {
     sourceRefId?: string | null,
     targetRefId?: string | null,
   ) => void
-  onPlaceReference: (canonicalNodeId: string, hostLayerId: string) => void
+  onPlaceReference: (canonicalNodeId: string, hostBoardId: string) => void
+  onMoveNodeToBoard: (nodeId: string, targetBoardId: string) => void
+  onReparentBoard: (boardId: string, targetLayerId: string) => void
+  onAddBoardToLayer: (layerId: string, name: string) => void
+  onDuplicateBoard: (boardId: string) => void
+  onIsolateLayer2d: (layerId: string) => void
+  onIsolateBoard2d: (boardId: string) => void
+  onResolveLayerOverlaps: (layerId: string) => void
   onRequestDeleteNode: (nodeId: string) => void
+  onRequestDeleteBoard: (boardId: string) => void
   onRequestDeleteLayer: (layerId: string) => void
   onDeleteReference: (referenceId: string) => void
   onDeleteEdge: (edgeId: string) => void
-  onAssistedLayoutLayer: (layerId: string) => void
+  onAssistedLayoutBoard: (boardId: string) => void
   onFocusSelection: () => void
-  onBulkUpdateNodes: (nodeIds: string[], patch: { nodeTypeId?: string; homeLayerId?: string; addTag?: string }) => void
+  onBulkUpdateNodes: (nodeIds: string[], patch: { nodeTypeId?: string; homeBoardId?: string; addTag?: string }) => void
   onBulkDeleteNodes: (nodeIds: string[]) => void
 }
 
@@ -51,21 +72,55 @@ export default function ContextualInspector({
   onStartConnectFrom,
   onCreateEdgeExplicit,
   onPlaceReference,
+  onMoveNodeToBoard,
+  onReparentBoard,
+  onAddBoardToLayer,
+  onDuplicateBoard,
+  onIsolateLayer2d,
+  onIsolateBoard2d,
+  onResolveLayerOverlaps,
   onRequestDeleteNode,
+  onRequestDeleteBoard,
   onRequestDeleteLayer,
   onDeleteReference,
   onDeleteEdge,
-  onAssistedLayoutLayer,
+  onAssistedLayoutBoard,
   onFocusSelection,
   onBulkUpdateNodes,
   onBulkDeleteNodes,
 }: ContextualInspectorProps) {
-  const [refTargetLayer, setRefTargetLayer] = useState('')
+  const [refTargetBoard, setRefTargetBoard] = useState('')
   const [quickEdgeTarget, setQuickEdgeTarget] = useState('')
   const [quickEdgeType, setQuickEdgeType] = useState('')
   const [bulkNodeType, setBulkNodeType] = useState('')
-  const [bulkLayer, setBulkLayer] = useState('')
+  const [bulkBoard, setBulkBoard] = useState('')
   const [bulkTag, setBulkTag] = useState('')
+  const [anchorSiblingId, setAnchorSiblingId] = useState('')
+
+  const layerById = new Map(graph.layers.map((l) => [l.id, l]))
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+
+  const boardBreadcrumb = (boardId: string) => {
+    const b = boardById.get(boardId)
+    if (!b) return boardId
+    const l = layerById.get(b.layerId)
+    return l ? `${l.name} ▸ ${b.name}` : b.name
+  }
+
+  const renderGroupedBoardOptions = (excludeBoardId?: string) =>
+    graph.layers.map((layer) => {
+      const boards = graph.boards.filter((b) => b.layerId === layer.id && b.id !== excludeBoardId)
+      if (boards.length === 0) return null
+      return (
+        <optgroup key={layer.id} label={layer.name}>
+          {boards.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </optgroup>
+      )
+    })
 
   const renderMetadataEditor = (
     targetKind: GraphPropertyDefinition['targetKind'],
@@ -159,7 +214,7 @@ export default function ContextualInspector({
                     )
                     .map((n) => (
                       <option key={n.id} value={n.id}>
-                        {n.name} ({n.id})
+                        {n.name} ({boardBreadcrumb(n.homeBoardId)})
                       </option>
                     ))}
                 </select>
@@ -362,11 +417,13 @@ export default function ContextualInspector({
     )
   }
 
-  // Layer Inspector
+  // Elevation Layer Inspector
   if (selection.kind === 'layer') {
     const layer = graph.layers.find((l) => l.id === selection.layerId)
     if (!layer) return <p className="gs-muted">Layer not found.</p>
     const lp = document.presentation.layers[layer.id] ?? getDefaultLayerPresentation(0)
+    const childBoards = graph.boards.filter((b) => b.layerId === layer.id)
+    const overlaps = detectCoplanarBoardOverlaps(graph, document.presentation).filter((o) => o.layerId === layer.id)
 
     const updateLayer = (patch: Partial<GraphLayer>) =>
       onUpdateDocument((d) => ({
@@ -389,10 +446,15 @@ export default function ContextualInspector({
       <div className="gs-panel-stack">
         <section className="gs-section">
           <div className="gs-section-head">
-            <h3>Layer</h3>
-            <button type="button" className="gs-btn small" onClick={onFocusSelection}>
-              Focus
-            </button>
+            <h3>Elevation Layer</h3>
+            <div className="gs-row-actions">
+              <button type="button" className="gs-btn small" onClick={onFocusSelection}>
+                Fit
+              </button>
+              <button type="button" className="gs-btn small primary" onClick={() => onIsolateLayer2d(layer.id)}>
+                2D Layer
+              </button>
+            </div>
           </div>
           <label className="gs-field">
             <span className="gs-field-label">Stable Layer ID</span>
@@ -400,7 +462,7 @@ export default function ContextualInspector({
           </label>
           <label className="gs-field">
             <span className="gs-field-label">Name</span>
-            <input className="gs-input" value={layer.name} onChange={(e) => updateLayer({ name: e.target.value })} />
+            <input className="gs-input" value={layer.name} disabled={lp.locked} onChange={(e) => updateLayer({ name: e.target.value })} />
           </label>
           <label className="gs-field">
             <span className="gs-field-label">Description / Notes</span>
@@ -408,79 +470,373 @@ export default function ContextualInspector({
               className="gs-input"
               rows={2}
               value={layer.description}
+              disabled={lp.locked}
               onChange={(e) => updateLayer({ description: e.target.value })}
             />
           </label>
           <div className="gs-two-col">
             <label className="gs-field">
-              <span className="gs-field-label">Color</span>
-              <input className="gs-input" type="color" value={lp.color} onChange={(e) => updateLayerPres({ color: e.target.value })} />
+              <span className="gs-field-label">Accent Color</span>
+              <input className="gs-input" type="color" value={lp.color} disabled={lp.locked} onChange={(e) => updateLayerPres({ color: e.target.value })} />
             </label>
             <label className="gs-field">
-              <span className="gs-field-label">Opacity ({Math.round(lp.opacity * 100)}%)</span>
-              <input
-                type="range"
-                min={0.08}
-                max={0.85}
-                step={0.02}
-                value={lp.opacity}
-                onChange={(e) => updateLayerPres({ opacity: parseFloat(e.target.value) })}
-              />
-            </label>
-          </div>
-          <div className="gs-three-col">
-            <label className="gs-field">
-              <span className="gs-field-label">Stack Z</span>
+              <span className="gs-field-label">Elevation (Stack Z)</span>
               <input
                 className="gs-input"
                 type="number"
                 step={1}
+                disabled={lp.locked}
                 value={lp.stackZ}
                 onChange={(e) => updateLayerPres({ stackZ: parseFloat(e.target.value) || 0 })}
-              />
-            </label>
-            <label className="gs-field">
-              <span className="gs-field-label">Width</span>
-              <input
-                className="gs-input"
-                type="number"
-                min={6}
-                step={2}
-                value={lp.width}
-                onChange={(e) => updateLayerPres({ width: Math.max(6, parseFloat(e.target.value) || 20) })}
-              />
-            </label>
-            <label className="gs-field">
-              <span className="gs-field-label">Height</span>
-              <input
-                className="gs-input"
-                type="number"
-                min={6}
-                step={2}
-                value={lp.height}
-                onChange={(e) => updateLayerPres({ height: Math.max(6, parseFloat(e.target.value) || 14) })}
               />
             </label>
           </div>
           <div className="gs-row-actions">
             <label className="gs-check">
               <input type="checkbox" checked={lp.visible} onChange={(e) => updateLayerPres({ visible: e.target.checked })} />
-              Visible
+              Visible (applies to {childBoards.length} board{childBoards.length === 1 ? '' : 's'})
             </label>
             <label className="gs-check">
               <input type="checkbox" checked={lp.locked} onChange={(e) => updateLayerPres({ locked: e.target.checked })} />
               Locked
             </label>
           </div>
+
+          {overlaps.length > 0 && (
+            <div className="gs-status-banner warn">
+              {overlaps.length} coplanar board overlap{overlaps.length === 1 ? '' : 's'} detected on this layer.
+              <div style={{ marginTop: '0.35rem' }}>
+                <button type="button" className="gs-btn small" disabled={lp.locked} onClick={() => onResolveLayerOverlaps(layer.id)}>
+                  Resolve Overlaps (Pack Layer)
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="gs-row-actions">
-            <button type="button" className="gs-btn small" onClick={() => onAssistedLayoutLayer(layer.id)}>
-              Auto-Layout Plane
+            <button
+              type="button"
+              className="gs-btn small primary"
+              disabled={lp.locked}
+              onClick={() => onAddBoardToLayer(layer.id, `Board ${childBoards.length + 1}`)}
+            >
+              + Add Sibling Board
             </button>
-            <button type="button" className="gs-btn small danger" onClick={() => onRequestDeleteLayer(layer.id)}>
+            {childBoards.length > 1 && (
+              <button type="button" className="gs-btn small" disabled={lp.locked} onClick={() => onResolveLayerOverlaps(layer.id)}>
+                Pack Boards
+              </button>
+            )}
+            <button type="button" className="gs-btn small danger" disabled={lp.locked} onClick={() => onRequestDeleteLayer(layer.id)}>
               Safe Delete Layer
             </button>
           </div>
+
+          <div className="gs-subcard">
+            <strong>Boards on this Layer ({childBoards.length})</strong>
+            {childBoards.length === 0 && <p className="gs-muted">No boards yet.</p>}
+            {childBoards.map((b) => {
+              const bp = document.presentation.boards[b.id] ?? getDefaultBoardPresentation(0, lp.color)
+              return (
+                <div key={b.id} className="gs-view-row">
+                  <button
+                    type="button"
+                    className="gs-link-btn"
+                    onClick={() => onSelect({ kind: 'board', graphId: graph.id, boardId: b.id })}
+                  >
+                    {b.name} ({bp.originX}, {bp.originY}) · {bp.width}×{bp.height}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+
           {renderMetadataEditor('layer', null, layer.metadata, (meta) => updateLayer({ metadata: meta }))}
+        </section>
+      </div>
+    )
+  }
+
+  // Coplanar Board Inspector
+  if (selection.kind === 'board') {
+    const board = graph.boards.find((b) => b.id === selection.boardId)
+    if (!board) return <p className="gs-muted">Board not found.</p>
+    const parentLayer = layerById.get(board.layerId)
+    const lp = document.presentation.layers[board.layerId] ?? getDefaultLayerPresentation(0)
+    const bp = document.presentation.boards[board.id] ?? getDefaultBoardPresentation(0, lp.color)
+    const effectiveLocked = lp.locked || bp.locked
+    const siblings = graph.boards.filter((b) => b.layerId === board.layerId && b.id !== board.id)
+    const overlaps = detectCoplanarBoardOverlaps(graph, document.presentation).filter(
+      (o) => o.boardAId === board.id || o.boardBId === board.id,
+    )
+
+    const updateBoard = (patch: Partial<GraphBoard>) => {
+      if (effectiveLocked) return
+      onUpdateDocument((d) => ({
+        ...d,
+        graphs: d.graphs.map((g) =>
+          g.id === graph.id ? { ...g, boards: g.boards.map((b) => (b.id === board.id ? { ...b, ...patch } : b)) } : g,
+        ),
+      }))
+    }
+
+    const updateBoardPres = (patch: Partial<GraphBoardPresentation>, allowWhenLocked = false) => {
+      if (effectiveLocked && !allowWhenLocked) return
+      onUpdateDocument((d) => ({
+        ...d,
+        presentation: {
+          ...d.presentation,
+          boards: { ...d.presentation.boards, [board.id]: { ...bp, ...patch } },
+        },
+      }))
+    }
+
+    const placeRelative = (dir: RelativePlacementDirection) => {
+      if (effectiveLocked) return
+      const targetAnchor = anchorSiblingId && siblings.some((s) => s.id === anchorSiblingId) ? anchorSiblingId : siblings[0]?.id
+      const origin = computeNonOverlappingBoardOrigin(board.layerId, graph, document.presentation, bp.width, bp.height, {
+        excludeBoardId: board.id,
+        anchorBoardId: targetAnchor ?? null,
+        direction: dir,
+      })
+      updateBoardPres(origin)
+    }
+
+    return (
+      <div className="gs-panel-stack">
+        <section className="gs-section">
+          <div className="gs-section-head">
+            <h3>Board</h3>
+            <div className="gs-row-actions">
+              <button type="button" className="gs-btn small" onClick={onFocusSelection}>
+                Fit
+              </button>
+              <button type="button" className="gs-btn small primary" onClick={() => onIsolateBoard2d(board.id)}>
+                2D Board
+              </button>
+            </div>
+          </div>
+          <p className="gs-muted">
+            Layer: <strong>{parentLayer?.name ?? board.layerId}</strong> (Z = {lp.stackZ})
+          </p>
+          {lp.locked && <div className="gs-status-banner warn">Parent layer is locked. Unlock the layer to edit this board.</div>}
+          {overlaps.length > 0 && (
+            <div className="gs-status-banner warn">
+              Overlaps{' '}
+              {overlaps
+                .map((o) => {
+                  const otherId = o.boardAId === board.id ? o.boardBId : o.boardAId
+                  return boardById.get(otherId)?.name ?? otherId
+                })
+                .join(', ')}
+              .
+              <div style={{ marginTop: '0.35rem' }}>
+                <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => onResolveLayerOverlaps(board.layerId)}>
+                  Resolve Overlaps
+                </button>
+              </div>
+            </div>
+          )}
+
+          <label className="gs-field">
+            <span className="gs-field-label">Stable Board ID</span>
+            <input className="gs-input" value={board.id} disabled />
+          </label>
+          <label className="gs-field">
+            <span className="gs-field-label">Name</span>
+            <input className="gs-input" value={board.name} disabled={effectiveLocked} onChange={(e) => updateBoard({ name: e.target.value })} />
+          </label>
+          <label className="gs-field">
+            <span className="gs-field-label">Parent Layer (Reparent Board)</span>
+            <select
+              className="gs-input"
+              aria-label="Parent layer for board"
+              disabled={effectiveLocked}
+              value={board.layerId}
+              onChange={(e) => onReparentBoard(board.id, e.target.value)}
+            >
+              {graph.layers.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name} (Z={document.presentation.layers[l.id]?.stackZ ?? 0})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="gs-field">
+            <span className="gs-field-label">Description</span>
+            <textarea
+              className="gs-input"
+              rows={2}
+              value={board.description}
+              disabled={effectiveLocked}
+              onChange={(e) => updateBoard({ description: e.target.value })}
+            />
+          </label>
+
+          {/* Exact Planar Origin & Dimensions */}
+          <div className="gs-two-col">
+            <label className="gs-field">
+              <span className="gs-field-label">Origin X (Side-to-Side)</span>
+              <input
+                className="gs-input"
+                type="number"
+                step={2}
+                disabled={effectiveLocked}
+                value={bp.originX}
+                onChange={(e) => updateBoardPres({ originX: parseFloat(e.target.value) || 0 })}
+              />
+            </label>
+            <label className="gs-field">
+              <span className="gs-field-label">Origin Y (Front / Back)</span>
+              <input
+                className="gs-input"
+                type="number"
+                step={2}
+                disabled={effectiveLocked}
+                value={bp.originY}
+                onChange={(e) => updateBoardPres({ originY: parseFloat(e.target.value) || 0 })}
+              />
+            </label>
+          </div>
+
+          <div className="gs-two-col">
+            <label className="gs-field">
+              <span className="gs-field-label">Width (Nodes stay local)</span>
+              <input
+                className="gs-input"
+                type="number"
+                min={6}
+                step={2}
+                disabled={effectiveLocked}
+                value={bp.width}
+                onChange={(e) => updateBoardPres({ width: Math.max(6, parseFloat(e.target.value) || 20) })}
+              />
+            </label>
+            <label className="gs-field">
+              <span className="gs-field-label">Height (Nodes stay local)</span>
+              <input
+                className="gs-input"
+                type="number"
+                min={6}
+                step={2}
+                disabled={effectiveLocked}
+                value={bp.height}
+                onChange={(e) => updateBoardPres({ height: Math.max(6, parseFloat(e.target.value) || 14) })}
+              />
+            </label>
+          </div>
+
+          {/* Touch-Friendly Exact Placement Controls */}
+          <div className="gs-subcard">
+            <span className="gs-field-label">Touch-Friendly Nudge (±2 units)</span>
+            <div className="gs-nudge-grid">
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={effectiveLocked}
+                onClick={() => updateBoardPres({ originX: Math.round((bp.originX - 2) * 100) / 100 })}
+              >
+                ← Left
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={effectiveLocked}
+                onClick={() => updateBoardPres({ originY: Math.round((bp.originY + 2) * 100) / 100 })}
+              >
+                ↑ Back
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={effectiveLocked}
+                onClick={() => updateBoardPres({ originY: Math.round((bp.originY - 2) * 100) / 100 })}
+              >
+                ↓ Front
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={effectiveLocked}
+                onClick={() => updateBoardPres({ originX: Math.round((bp.originX + 2) * 100) / 100 })}
+              >
+                Right →
+              </button>
+            </div>
+            {siblings.length > 0 && (
+              <>
+                <span className="gs-field-label">Snap Non-Overlapping Relative to Sibling</span>
+                <select
+                  className="gs-input"
+                  aria-label="Reference sibling board"
+                  disabled={effectiveLocked}
+                  value={anchorSiblingId || siblings[0].id}
+                  onChange={(e) => setAnchorSiblingId(e.target.value)}
+                >
+                  {siblings.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="gs-btn-grid">
+                  <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => placeRelative('right')}>
+                    Place Right
+                  </button>
+                  <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => placeRelative('left')}>
+                    Place Left
+                  </button>
+                  <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => placeRelative('behind')}>
+                    Place Behind (+Y)
+                  </button>
+                  <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => placeRelative('front')}>
+                    Place In Front (−Y)
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="gs-two-col">
+            <label className="gs-field">
+              <span className="gs-field-label">Color</span>
+              <input className="gs-input" type="color" value={bp.color} disabled={effectiveLocked} onChange={(e) => updateBoardPres({ color: e.target.value })} />
+            </label>
+            <label className="gs-field">
+              <span className="gs-field-label">Opacity ({Math.round(bp.opacity * 100)}%)</span>
+              <input
+                type="range"
+                min={0.08}
+                max={0.85}
+                step={0.02}
+                disabled={effectiveLocked}
+                value={bp.opacity}
+                onChange={(e) => updateBoardPres({ opacity: parseFloat(e.target.value) })}
+              />
+            </label>
+          </div>
+          <div className="gs-row-actions">
+            <label className="gs-check">
+              <input type="checkbox" checked={bp.visible} onChange={(e) => updateBoardPres({ visible: e.target.checked }, true)} />
+              Visible
+            </label>
+            <label className="gs-check">
+              <input type="checkbox" checked={bp.locked} onChange={(e) => updateBoardPres({ locked: e.target.checked }, true)} />
+              Locked
+            </label>
+          </div>
+          <div className="gs-row-actions">
+            <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => onAssistedLayoutBoard(board.id)}>
+              Auto-Layout Board
+            </button>
+            <button type="button" className="gs-btn small" disabled={lp.locked} onClick={() => onDuplicateBoard(board.id)}>
+              Duplicate Board
+            </button>
+            <button type="button" className="gs-btn small danger" disabled={effectiveLocked} onClick={() => onRequestDeleteBoard(board.id)}>
+              Safe Delete Board
+            </button>
+          </div>
+          {renderMetadataEditor('board', null, board.metadata, (meta) => updateBoard({ metadata: meta }))}
         </section>
       </div>
     )
@@ -496,17 +852,21 @@ export default function ContextualInspector({
       (r) => r.graphId === graph.id && r.canonicalNodeId === node.id,
     )
     const incidentEdges = graph.edges.filter((e) => e.sourceNodeId === node.id || e.targetNodeId === node.id)
-    const otherLayers = graph.layers.filter((l) => l.id !== node.homeLayerId)
+    const otherBoards = graph.boards.filter((b) => b.id !== node.homeBoardId)
+    const locked = isBoardEffectivelyLocked(document, graph, node.homeBoardId)
 
-    const updateNode = (patch: Partial<GraphNode>) =>
+    const updateNode = (patch: Partial<GraphNode>) => {
+      if (locked) return
       onUpdateDocument((d) => ({
         ...d,
         graphs: d.graphs.map((g) =>
           g.id === graph.id ? { ...g, nodes: g.nodes.map((n) => (n.id === node.id ? { ...n, ...patch } : n)) } : g,
         ),
       }))
+    }
 
-    const updatePos = (patch: { x?: number; y?: number; color?: string | null; shape?: string | null; size?: number | null }) =>
+    const updatePos = (patch: { x?: number; y?: number; color?: string | null; shape?: string | null; size?: number | null }) => {
+      if (locked) return
       onUpdateDocument((d) => ({
         ...d,
         presentation: {
@@ -528,6 +888,7 @@ export default function ContextualInspector({
           },
         },
       }))
+    }
 
     return (
       <div className="gs-panel-stack">
@@ -538,11 +899,15 @@ export default function ContextualInspector({
               <button type="button" className="gs-btn small" onClick={onFocusSelection}>
                 Focus
               </button>
-              <button type="button" className="gs-btn small danger" onClick={() => onRequestDeleteNode(node.id)}>
+              <button type="button" className="gs-btn small danger" disabled={locked} onClick={() => onRequestDeleteNode(node.id)}>
                 Delete
               </button>
             </div>
           </div>
+          <p className="gs-muted">
+            Location: <strong>{boardBreadcrumb(node.homeBoardId)}</strong>
+          </p>
+          {locked && <div className="gs-status-banner warn">Board or parent layer is locked.</div>}
 
           <label className="gs-field">
             <span className="gs-field-label">Stable Canonical ID</span>
@@ -550,27 +915,26 @@ export default function ContextualInspector({
           </label>
           <label className="gs-field">
             <span className="gs-field-label">Name</span>
-            <input className="gs-input" value={node.name} onChange={(e) => updateNode({ name: e.target.value })} />
+            <input className="gs-input" value={node.name} disabled={locked} onChange={(e) => updateNode({ name: e.target.value })} />
           </label>
           <div className="gs-two-col">
             <label className="gs-field">
-              <span className="gs-field-label">Home Layer</span>
+              <span className="gs-field-label">Home Board</span>
               <select
                 className="gs-input"
-                value={node.homeLayerId}
-                onChange={(e) => updateNode({ homeLayerId: e.target.value })}
+                aria-label="Home board for node"
+                disabled={locked}
+                value={node.homeBoardId}
+                onChange={(e) => onMoveNodeToBoard(node.id, e.target.value)}
               >
-                {graph.layers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                {renderGroupedBoardOptions()}
               </select>
             </label>
             <label className="gs-field">
               <span className="gs-field-label">Node Type</span>
               <select
                 className="gs-input"
+                disabled={locked}
                 value={node.nodeTypeId}
                 onChange={(e) => updateNode({ nodeTypeId: e.target.value })}
               >
@@ -585,21 +949,23 @@ export default function ContextualInspector({
 
           <div className="gs-two-col">
             <label className="gs-field">
-              <span className="gs-field-label">Plane X</span>
+              <span className="gs-field-label">Board-Local X</span>
               <input
                 className="gs-input"
                 type="number"
                 step={0.5}
+                disabled={locked}
                 value={np.x}
                 onChange={(e) => updatePos({ x: parseFloat(e.target.value) || 0 })}
               />
             </label>
             <label className="gs-field">
-              <span className="gs-field-label">Plane Y</span>
+              <span className="gs-field-label">Board-Local Y</span>
               <input
                 className="gs-input"
                 type="number"
                 step={0.5}
+                disabled={locked}
                 value={np.y}
                 onChange={(e) => updatePos({ y: parseFloat(e.target.value) || 0 })}
               />
@@ -608,10 +974,11 @@ export default function ContextualInspector({
 
           <div className="gs-three-col">
             <label className="gs-field">
-              <span className="gs-field-label">Color Override</span>
+              <span className="gs-field-label">Color</span>
               <input
                 className="gs-input"
                 type="color"
+                disabled={locked}
                 value={np.styleOverride?.color ?? nodeType?.defaultStyle.color ?? '#38bdf8'}
                 onChange={(e) => updatePos({ color: e.target.value })}
               />
@@ -620,6 +987,7 @@ export default function ContextualInspector({
               <span className="gs-field-label">Shape</span>
               <select
                 className="gs-input"
+                disabled={locked}
                 value={np.styleOverride?.shape ?? ''}
                 onChange={(e) => updatePos({ shape: e.target.value || null })}
               >
@@ -639,6 +1007,7 @@ export default function ContextualInspector({
                 min={0.4}
                 max={3}
                 step={0.1}
+                disabled={locked}
                 value={np.styleOverride?.size ?? nodeType?.defaultStyle.size ?? 1.0}
                 onChange={(e) => updatePos({ size: Math.max(0.4, parseFloat(e.target.value) || 1) })}
               />
@@ -647,13 +1016,14 @@ export default function ContextualInspector({
 
           <label className="gs-field">
             <span className="gs-field-label">Summary</span>
-            <input className="gs-input" value={node.summary} onChange={(e) => updateNode({ summary: e.target.value })} />
+            <input className="gs-input" disabled={locked} value={node.summary} onChange={(e) => updateNode({ summary: e.target.value })} />
           </label>
           <label className="gs-field">
             <span className="gs-field-label">Description &amp; Rationale</span>
             <textarea
               className="gs-input"
               rows={2}
+              disabled={locked}
               value={node.description}
               onChange={(e) => updateNode({ description: e.target.value })}
             />
@@ -662,6 +1032,7 @@ export default function ContextualInspector({
             <span className="gs-field-label">Tags (comma-separated)</span>
             <input
               className="gs-input"
+              disabled={locked}
               value={node.tags.join(', ')}
               onChange={(e) =>
                 updateNode({ tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })
@@ -673,13 +1044,13 @@ export default function ContextualInspector({
             <textarea
               className="gs-input"
               rows={2}
+              disabled={locked}
               value={node.notes}
               onChange={(e) => updateNode({ notes: e.target.value })}
             />
           </label>
         </section>
 
-        {/* Custom Typed Metadata */}
         <section className="gs-section">
           <h3>Typed Metadata</h3>
           {renderMetadataEditor('node', nodeType?.propertyIds ?? [], node.metadata, (meta) => updateNode({ metadata: meta }))}
@@ -695,7 +1066,7 @@ export default function ContextualInspector({
           </div>
           {document.schema.edgeTypes.length > 0 && graph.nodes.length > 1 && (
             <div className="gs-subcard">
-              <span className="gs-field-label">Explicitly connect from this node → target</span>
+              <span className="gs-field-label">Explicitly connect from this node → target (any board/layer)</span>
               <select
                 className="gs-input"
                 aria-label="Target node for new edge"
@@ -707,7 +1078,7 @@ export default function ContextualInspector({
                   .filter((n) => n.id !== node.id)
                   .map((n) => (
                     <option key={n.id} value={n.id}>
-                      {n.name} ({graph.layers.find((l) => l.id === n.homeLayerId)?.name ?? n.homeLayerId})
+                      {n.name} ({boardBreadcrumb(n.homeBoardId)})
                     </option>
                   ))}
               </select>
@@ -746,6 +1117,7 @@ export default function ContextualInspector({
             const other = graph.nodes.find((n) => n.id === otherId)
             const dir = edge.sourceNodeId === node.id ? '→' : '←'
             const et = document.schema.edgeTypes.find((t) => t.id === edge.edgeTypeId)
+            const loc = classifyEdgeLocation(graph, edge)
             return (
               <div key={edge.id} className="gs-view-row">
                 <button
@@ -753,36 +1125,31 @@ export default function ContextualInspector({
                   className="gs-link-btn"
                   onClick={() => onSelect({ kind: 'edge', graphId: graph.id, edgeId: edge.id })}
                 >
-                  {dir} [{et?.name ?? edge.edgeTypeId}] {other?.name ?? otherId}
-                  {isCrossLayerEdge(graph, edge) ? ' · Cross' : ''}
+                  {dir} [{et?.name ?? edge.edgeTypeId}] {other?.name ?? otherId} · {formatEdgeLocationLabel(loc)}
                 </button>
               </div>
             )
           })}
         </section>
 
-        {/* Shortcut References on Other Layers */}
+        {/* Shortcut References on Other Boards */}
         <section className="gs-section">
           <h3>Shortcut References ({refsForNode.length})</h3>
-          {otherLayers.length > 0 && (
+          {otherBoards.length > 0 && (
             <div className="gs-inline-add">
               <select
                 className="gs-input"
-                aria-label="Host layer for shortcut reference"
-                value={refTargetLayer || otherLayers[0]?.id || ''}
-                onChange={(e) => setRefTargetLayer(e.target.value)}
+                aria-label="Host board for shortcut reference"
+                value={refTargetBoard || otherBoards[0]?.id || ''}
+                onChange={(e) => setRefTargetBoard(e.target.value)}
               >
-                {otherLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
+                {renderGroupedBoardOptions(node.homeBoardId)}
               </select>
               <button
                 type="button"
                 className="gs-btn small"
                 onClick={() => {
-                  const target = refTargetLayer || otherLayers[0]?.id
+                  const target = refTargetBoard || otherBoards[0]?.id
                   if (target) onPlaceReference(node.id, target)
                 }}
               >
@@ -797,7 +1164,7 @@ export default function ContextualInspector({
                 className="gs-link-btn"
                 onClick={() => onSelect({ kind: 'reference', graphId: graph.id, referenceId: r.id })}
               >
-                ↗ On {graph.layers.find((l) => l.id === r.hostLayerId)?.name ?? r.hostLayerId} ({r.x}, {r.y})
+                ↗ On {boardBreadcrumb(r.hostBoardId)} ({r.x}, {r.y})
               </button>
               <button type="button" className="gs-mini-btn danger" onClick={() => onDeleteReference(r.id)}>
                 ×
@@ -814,8 +1181,10 @@ export default function ContextualInspector({
     const refObj = document.presentation.references.find((r) => r.id === selection.referenceId)
     if (!refObj) return <p className="gs-muted">Reference not found.</p>
     const canonical = graph.nodes.find((n) => n.id === refObj.canonicalNodeId)
+    const hostLocked = isBoardEffectivelyLocked(document, graph, refObj.hostBoardId)
 
-    const updateRef = (patch: Partial<GraphNodeReference>) =>
+    const updateRef = (patch: Partial<GraphNodeReference>) => {
+      if (hostLocked) return
       onUpdateDocument((d) => ({
         ...d,
         presentation: {
@@ -823,19 +1192,21 @@ export default function ContextualInspector({
           references: d.presentation.references.map((r) => (r.id === refObj.id ? { ...r, ...patch } : r)),
         },
       }))
+    }
 
     return (
       <div className="gs-panel-stack">
         <section className="gs-section">
           <div className="gs-section-head">
             <h3>Shortcut Reference</h3>
-            <button type="button" className="gs-btn small danger" onClick={() => onDeleteReference(refObj.id)}>
+            <button type="button" className="gs-btn small danger" disabled={hostLocked} onClick={() => onDeleteReference(refObj.id)}>
               Remove Ref
             </button>
           </div>
           <p className="gs-muted">
-            Shortcut to canonical node <strong>{canonical?.name ?? refObj.canonicalNodeId}</strong> (ID:{' '}
-            <code>{refObj.canonicalNodeId}</code>). Edges attached here resolve to the same canonical node.
+            Shortcut to <strong>{canonical?.name ?? refObj.canonicalNodeId}</strong>
+            {canonical ? ` (Home: ${boardBreadcrumb(canonical.homeBoardId)})` : ''} hosted on{' '}
+            <strong>{boardBreadcrumb(refObj.hostBoardId)}</strong>.
           </p>
           <div className="gs-row-actions">
             <button
@@ -856,21 +1227,23 @@ export default function ContextualInspector({
 
           <div className="gs-two-col">
             <label className="gs-field">
-              <span className="gs-field-label">Plane X</span>
+              <span className="gs-field-label">Board-Local X</span>
               <input
                 className="gs-input"
                 type="number"
                 step={0.5}
+                disabled={hostLocked}
                 value={refObj.x}
                 onChange={(e) => updateRef({ x: parseFloat(e.target.value) || 0 })}
               />
             </label>
             <label className="gs-field">
-              <span className="gs-field-label">Plane Y</span>
+              <span className="gs-field-label">Board-Local Y</span>
               <input
                 className="gs-input"
                 type="number"
                 step={0.5}
+                disabled={hostLocked}
                 value={refObj.y}
                 onChange={(e) => updateRef({ y: parseFloat(e.target.value) || 0 })}
               />
@@ -883,6 +1256,7 @@ export default function ContextualInspector({
               <input
                 className="gs-input"
                 type="color"
+                disabled={hostLocked}
                 value={refObj.styleOverride?.color ?? '#facc15'}
                 onChange={(e) => updateRef({ styleOverride: { ...refObj.styleOverride, color: e.target.value } })}
               />
@@ -895,6 +1269,7 @@ export default function ContextualInspector({
                 min={0.4}
                 max={3}
                 step={0.1}
+                disabled={hostLocked}
                 value={refObj.styleOverride?.size ?? 1.0}
                 onChange={(e) =>
                   updateRef({ styleOverride: { ...refObj.styleOverride, size: Math.max(0.4, parseFloat(e.target.value) || 1) } })
@@ -916,7 +1291,7 @@ export default function ContextualInspector({
                   .filter((n) => n.id !== refObj.canonicalNodeId)
                   .map((n) => (
                     <option key={n.id} value={n.id}>
-                      {n.name}
+                      {n.name} ({boardBreadcrumb(n.homeBoardId)})
                     </option>
                   ))}
               </select>
@@ -960,6 +1335,7 @@ export default function ContextualInspector({
     if (!edge) return <p className="gs-muted">Edge not found.</p>
     const edgeType = document.schema.edgeTypes.find((et) => et.id === edge.edgeTypeId)
     const anchor = document.presentation.edgeAnchors[edge.id]
+    const edgeLoc = classifyEdgeLocation(graph, edge)
 
     const updateEdge = (patch: Partial<GraphEdge>) =>
       onUpdateDocument((d) => ({
@@ -988,7 +1364,7 @@ export default function ContextualInspector({
       <div className="gs-panel-stack">
         <section className="gs-section">
           <div className="gs-section-head">
-            <h3>Relationship ({isCrossLayerEdge(graph, edge) ? 'Cross-Layer' : 'Local'})</h3>
+            <h3>Relationship ({formatEdgeLocationLabel(edgeLoc)})</h3>
             <button type="button" className="gs-btn small danger" onClick={() => onDeleteEdge(edge.id)}>
               Delete
             </button>
@@ -1124,14 +1500,10 @@ export default function ContextualInspector({
             </select>
           </label>
           <label className="gs-field">
-            <span className="gs-field-label">Move Home Layer</span>
-            <select className="gs-input" value={bulkLayer} onChange={(e) => setBulkLayer(e.target.value)}>
+            <span className="gs-field-label">Move Home Board</span>
+            <select className="gs-input" value={bulkBoard} onChange={(e) => setBulkBoard(e.target.value)}>
               <option value="">(unchanged)</option>
-              {graph.layers.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
+              {renderGroupedBoardOptions()}
             </select>
           </label>
           <label className="gs-field">
@@ -1145,11 +1517,11 @@ export default function ContextualInspector({
               onClick={() => {
                 onBulkUpdateNodes(selection.nodeIds, {
                   nodeTypeId: bulkNodeType || undefined,
-                  homeLayerId: bulkLayer || undefined,
+                  homeBoardId: bulkBoard || undefined,
                   addTag: bulkTag.trim() || undefined,
                 })
                 setBulkNodeType('')
-                setBulkLayer('')
+                setBulkBoard('')
                 setBulkTag('')
               }}
             >

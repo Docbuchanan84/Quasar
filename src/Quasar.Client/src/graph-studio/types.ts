@@ -1,4 +1,6 @@
-export type GraphEntityTargetKind = 'project' | 'graph' | 'layer' | 'node' | 'edge' | 'reference'
+export const CURRENT_GRAPH_FORMAT_VERSION = 2
+
+export type GraphEntityTargetKind = 'project' | 'graph' | 'layer' | 'board' | 'node' | 'edge' | 'reference'
 
 export type GraphPropertyValueType =
   | 'text'
@@ -11,7 +13,8 @@ export type GraphPropertyValueType =
   | 'list'
 
 export type GraphEdgeDirectionality = 'directed' | 'undirected' | 'reciprocal'
-export type GraphEdgeScope = 'local-only' | 'cross-layer-only' | 'both'
+export type GraphEdgeScope = 'same-board-only' | 'cross-board-only' | 'both'
+export type GraphEdgeLocationKind = 'intra-board' | 'same-layer-cross-board' | 'cross-layer'
 export type GraphBehaviorBindingKind = 'informational' | 'supported-csharp' | 'future-unimplemented'
 export type GraphValidationSeverity = 'error' | 'warning'
 
@@ -134,9 +137,18 @@ export type GraphLayer = {
   metadata?: Record<string, JsonValue> | null
 }
 
+export type GraphBoard = {
+  id: string
+  layerId: string
+  name: string
+  description: string
+  tags: string[]
+  metadata?: Record<string, JsonValue> | null
+}
+
 export type GraphNode = {
   id: string
-  homeLayerId: string
+  homeBoardId: string
   nodeTypeId: string
   name: string
   summary: string
@@ -164,6 +176,7 @@ export type GraphDefinition = {
   tags: string[]
   metadata?: Record<string, JsonValue> | null
   layers: GraphLayer[]
+  boards: GraphBoard[]
   nodes: GraphNode[]
   edges: GraphEdge[]
 }
@@ -171,6 +184,14 @@ export type GraphDefinition = {
 export type GraphLayerPresentation = {
   stackIndex: number
   stackZ: number
+  color: string
+  visible: boolean
+  locked: boolean
+}
+
+export type GraphBoardPresentation = {
+  originX: number
+  originY: number
   width: number
   height: number
   color: string
@@ -189,7 +210,7 @@ export type GraphNodeReference = {
   id: string
   graphId: string
   canonicalNodeId: string
-  hostLayerId: string
+  hostBoardId: string
   x: number
   y: number
   styleOverride?: GraphNodeStyleOverride | null
@@ -208,6 +229,7 @@ export type GraphSavedView = {
   graphId: string
   mode: '3d' | '2d'
   isolatedLayerId?: string | null
+  isolatedBoardId?: string | null
   cameraTargetX: number
   cameraTargetY: number
   cameraTargetZ: number
@@ -215,11 +237,13 @@ export type GraphSavedView = {
   cameraBeta: number
   cameraRadius: number
   hiddenLayerIds: string[]
+  hiddenBoardIds: string[]
   hiddenEdgeTypeIds: string[]
 }
 
 export type GraphPresentation = {
   layers: Record<string, GraphLayerPresentation>
+  boards: Record<string, GraphBoardPresentation>
   nodes: Record<string, GraphNodePresentation>
   references: GraphNodeReference[]
   edgeAnchors: Record<string, GraphEdgeAnchor>
@@ -254,10 +278,12 @@ export type GraphValidationReport = {
 export type GraphDeletionImpact = {
   targetKind: string
   targetId: string
+  affectedBoardIds: string[]
   affectedNodeIds: string[]
   affectedEdgeIds: string[]
   affectedReferenceIds: string[]
   affectedMetadataOwners: string[]
+  affectedSavedViewIds: string[]
   hasImpact: boolean
 }
 
@@ -277,6 +303,7 @@ export type GraphProjectSummary = {
   revisionToken: string
   updatedUtc: string
   layerCount: number
+  boardCount: number
   nodeCount: number
   edgeCount: number
   referenceCount: number
@@ -308,6 +335,11 @@ export type GraphSemanticDiff = {
   addedLayers: string[]
   removedLayers: string[]
   modifiedLayers: string[]
+  addedBoards: string[]
+  removedBoards: string[]
+  modifiedBoards: string[]
+  reparentedBoards: string[]
+  movedNodes: string[]
   addedNodes: string[]
   removedNodes: string[]
   modifiedNodes: string[]
@@ -317,6 +349,8 @@ export type GraphSemanticDiff = {
   addedReferences: string[]
   removedReferences: string[]
   schemaChanges: string[]
+  layoutChanges: string[]
+  isLayoutOnly: boolean
 }
 
 export type GraphRevisionDiffResult = {
@@ -324,6 +358,8 @@ export type GraphRevisionDiffResult = {
   toRef: string
   fromSha256: string
   toSha256: string
+  fromFormatVersion: number
+  toFormatVersion: number
   identical: boolean
   semantic: GraphSemanticDiff
   unifiedJsonDiff: string
@@ -366,9 +402,18 @@ export type StudioSelection =
   | { kind: 'project' }
   | { kind: 'graph'; graphId: string }
   | { kind: 'layer'; graphId: string; layerId: string }
+  | { kind: 'board'; graphId: string; boardId: string }
   | { kind: 'node'; graphId: string; nodeId: string }
   | { kind: 'reference'; graphId: string; referenceId: string }
   | { kind: 'edge'; graphId: string; edgeId: string }
   | { kind: 'multi-nodes'; graphId: string; nodeIds: string[] }
 
 export type StudioToolMode = 'select' | 'move' | 'add-node' | 'connect-edge'
+
+export type EdgeVisibilityFilter =
+  | 'all'
+  | 'intra-board'
+  | 'same-layer-cross-board'
+  | 'cross-layer'
+  | 'cross-board'
+  | 'selected'

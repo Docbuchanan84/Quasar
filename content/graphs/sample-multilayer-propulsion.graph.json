@@ -1,6 +1,35 @@
 {
   "graphs": [
     {
+      "boards": [
+        {
+          "description": "Closed-loop plasma diagnostics and autonomous flight guidance.",
+          "id": "layer-automation",
+          "layerId": "elev-layer-automation",
+          "name": "Telemetry & Automation",
+          "tags": [
+            "automation"
+          ]
+        },
+        {
+          "description": "Refractory alloys, radiators, and superconductors.",
+          "id": "layer-metallurgy",
+          "layerId": "elev-layer-metallurgy",
+          "name": "Metallurgy & Materials",
+          "tags": [
+            "materials"
+          ]
+        },
+        {
+          "description": "Electric thrusters, magnetic nozzles, and fusion torches.",
+          "id": "layer-propulsion",
+          "layerId": "elev-layer-propulsion",
+          "name": "Propulsion Systems",
+          "tags": [
+            "propulsion"
+          ]
+        }
+      ],
       "description": "Illustrative multi-layer sample showing stacked topic planes, shortcut references, and typed cross-layer edges.",
       "edges": [
         {
@@ -82,35 +111,29 @@
       "id": "sample-layer-cake",
       "layers": [
         {
-          "description": "Closed-loop plasma diagnostics and autonomous flight guidance.",
-          "id": "layer-automation",
+          "description": "",
+          "id": "elev-layer-automation",
           "name": "Telemetry & Automation",
-          "tags": [
-            "automation"
-          ]
+          "tags": []
         },
         {
-          "description": "Refractory alloys, radiators, and superconductors.",
-          "id": "layer-metallurgy",
+          "description": "",
+          "id": "elev-layer-metallurgy",
           "name": "Metallurgy & Materials",
-          "tags": [
-            "materials"
-          ]
+          "tags": []
         },
         {
-          "description": "Electric thrusters, magnetic nozzles, and fusion torches.",
-          "id": "layer-propulsion",
+          "description": "",
+          "id": "elev-layer-propulsion",
           "name": "Propulsion Systems",
-          "tags": [
-            "propulsion"
-          ]
+          "tags": []
         }
       ],
       "name": "Propulsion, Materials & Automation (Sample)",
       "nodes": [
         {
           "description": "",
-          "homeLayerId": "layer-automation",
+          "homeBoardId": "layer-automation",
           "id": "auto-flight-guidance",
           "metadata": {
             "domain-code": "AUT-02"
@@ -124,7 +147,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-automation",
+          "homeBoardId": "layer-automation",
           "id": "auto-sensor-fusion",
           "metadata": {
             "domain-code": "AUT-01"
@@ -138,7 +161,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-metallurgy",
+          "homeBoardId": "layer-metallurgy",
           "id": "mat-carbon-composites",
           "metadata": {
             "domain-code": "MAT-02",
@@ -153,7 +176,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-metallurgy",
+          "homeBoardId": "layer-metallurgy",
           "id": "mat-superconducting-alloys",
           "metadata": {
             "domain-code": "MAT-03",
@@ -173,7 +196,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-metallurgy",
+          "homeBoardId": "layer-metallurgy",
           "id": "mat-vacuum-smelting",
           "metadata": {
             "domain-code": "MAT-01",
@@ -198,7 +221,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-propulsion",
+          "homeBoardId": "layer-propulsion",
           "id": "prop-hall-thrusters",
           "metadata": {
             "domain-code": "PRP-01"
@@ -212,7 +235,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-propulsion",
+          "homeBoardId": "layer-propulsion",
           "id": "prop-magnetic-nozzles",
           "metadata": {
             "domain-code": "PRP-02"
@@ -226,7 +249,7 @@
         },
         {
           "description": "",
-          "homeLayerId": "layer-propulsion",
+          "homeBoardId": "layer-propulsion",
           "id": "prop-torch-drives",
           "metadata": {
             "domain-code": "PRP-03",
@@ -250,7 +273,7 @@
     "contentRevision": 1,
     "dependencies": [],
     "description": "Clearly marked sample project demonstrating stacked topic layers, shortcut references, and typed cross-layer relationships.",
-    "formatVersion": 1,
+    "formatVersion": 2,
     "name": "Multi-Layer Propulsion Sample",
     "namespace": "quasar.samples.multilayer",
     "packVersion": "1.0.0",
@@ -258,6 +281,38 @@
     "tombstonedIds": []
   },
   "presentation": {
+    "boards": {
+      "layer-automation": {
+        "color": "#047857",
+        "height": 14,
+        "locked": false,
+        "opacity": 0.28,
+        "originX": 0,
+        "originY": 0,
+        "visible": true,
+        "width": 22
+      },
+      "layer-metallurgy": {
+        "color": "#b45309",
+        "height": 14,
+        "locked": false,
+        "opacity": 0.28,
+        "originX": 0,
+        "originY": 0,
+        "visible": true,
+        "width": 22
+      },
+      "layer-propulsion": {
+        "color": "#0369a1",
+        "height": 14,
+        "locked": false,
+        "opacity": 0.28,
+        "originX": 0,
+        "originY": 0,
+        "visible": true,
+        "width": 22
+      }
+    },
     "edgeAnchors": {
       "edge-cross-1": {
         "sourceReferenceId": "ref:mat-superconducting-alloys@layer-propulsion"
@@ -267,35 +322,26 @@
       }
     },
     "layers": {
-      "layer-automation": {
+      "elev-layer-automation": {
         "color": "#047857",
-        "height": 14,
         "locked": false,
-        "opacity": 0.28,
         "stackIndex": 2,
         "stackZ": 12,
-        "visible": true,
-        "width": 22
+        "visible": true
       },
-      "layer-metallurgy": {
+      "elev-layer-metallurgy": {
         "color": "#b45309",
-        "height": 14,
         "locked": false,
-        "opacity": 0.28,
         "stackIndex": 0,
         "stackZ": 0,
-        "visible": true,
-        "width": 22
+        "visible": true
       },
-      "layer-propulsion": {
+      "elev-layer-propulsion": {
         "color": "#0369a1",
-        "height": 14,
         "locked": false,
-        "opacity": 0.28,
         "stackIndex": 1,
         "stackZ": 6,
-        "visible": true,
-        "width": 22
+        "visible": true
       }
     },
     "nodes": {
@@ -336,7 +382,7 @@
       {
         "canonicalNodeId": "mat-superconducting-alloys",
         "graphId": "sample-layer-cake",
-        "hostLayerId": "layer-propulsion",
+        "hostBoardId": "layer-propulsion",
         "id": "ref:mat-superconducting-alloys@layer-propulsion",
         "x": -5,
         "y": -3.5
@@ -344,7 +390,7 @@
       {
         "canonicalNodeId": "prop-magnetic-nozzles",
         "graphId": "sample-layer-cake",
-        "hostLayerId": "layer-automation",
+        "hostBoardId": "layer-automation",
         "id": "ref:prop-magnetic-nozzles@layer-automation",
         "x": -7,
         "y": 0
@@ -359,10 +405,11 @@
         "cameraTargetY": 0,
         "cameraTargetZ": 6,
         "graphId": "sample-layer-cake",
+        "hiddenBoardIds": [],
         "hiddenEdgeTypeIds": [],
         "hiddenLayerIds": [],
         "id": "view-propulsion-2d",
-        "isolatedLayerId": "layer-propulsion",
+        "isolatedBoardId": "layer-propulsion",
         "mode": "2d",
         "name": "Propulsion 2D"
       },
@@ -374,6 +421,7 @@
         "cameraTargetY": 0,
         "cameraTargetZ": 6,
         "graphId": "sample-layer-cake",
+        "hiddenBoardIds": [],
         "hiddenEdgeTypeIds": [],
         "hiddenLayerIds": [],
         "id": "view-stack",
@@ -403,7 +451,7 @@
         "name": "Enables",
         "participatesInProgression": true,
         "propertyIds": [],
-        "scope": "cross-layer-only"
+        "scope": "cross-board-only"
       },
       {
         "allowCycles": true,
