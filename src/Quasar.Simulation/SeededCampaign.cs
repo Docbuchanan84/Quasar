@@ -941,10 +941,20 @@ public sealed partial class SeededCampaign
         PlanetaryGeography.PlanetaryWorld world,
         string action = "stop")
     {
-        var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
-        var updated = PlanetaryOperationsEngine.IssueStopHoldLoiterCancel(existing, world, simulation.AtTicks, action);
-        CommitPlanetaryEntityUpdate(updated, world);
-        return updated;
+        lock (gate)
+        {
+            var existing = RequirePlanetaryEntity(systemId, bodyId, entityId);
+            var updated = PlanetaryOperationsEngine.IssueStopHoldLoiterCancel(existing, world, simulation.AtTicks, action);
+            CommitPlanetaryEntityUpdate(updated, world);
+
+            if (string.Equals(action?.Trim(), "cancel", StringComparison.OrdinalIgnoreCase)
+                && FindActiveHaulLocked(entityId) is { } haul)
+            {
+                CancelTransportOrder(haul.OrderId);
+            }
+
+            return updated;
+        }
     }
 
     public ScopedPlanetaryEntityRecord RepositionPlanetaryEntity(

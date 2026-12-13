@@ -1,5 +1,13 @@
 # Development log
 
+## 2026-12-13 — Cancel carrier orders
+
+- **Cancel Orders** on a planetary carrier now cancels its active haul along
+  with movement. It releases reserved inventory, keeps cargo already aboard,
+  and makes the carrier available for another dispatch.
+- The Luna logistics regression covers canceling and reversing a haul through
+  the player-facing commands, plus cargo conservation when canceling in transit.
+
 ## 2026-12-13 — Research lab picker
 
 - **Engineering → Tech Graph** lists operational research labs by facility name and

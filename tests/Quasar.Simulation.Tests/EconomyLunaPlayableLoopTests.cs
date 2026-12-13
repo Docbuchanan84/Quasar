@@ -64,24 +64,49 @@ public sealed class EconomyLunaPlayableLoopTests
             Assert.Equal(HttpStatusCode.OK, adv1.StatusCode);
             revision = (await adv1.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("status").GetProperty("revision").GetInt64();
 
-            // 3. Assign Rover-1 Hauler to loop titanium-ilmenite from Tranquillitatis Mine -> Lunar Base Alpha!
-            var haulRes = await client.PostAsJsonAsync("/api/universe/economy/logistics/haul", new
+            async Task<string> DispatchRover(string originFacilityId, string destinationFacilityId)
+            {
+                var response = await client.PostAsJsonAsync("/api/universe/economy/logistics/haul", new
+                {
+                    instanceId,
+                    revision,
+                    systemId = "authored/sol",
+                    bodyId = "moon-moon",
+                    carrierEntityId = roverId,
+                    originFacilityId,
+                    destinationFacilityId,
+                    commodityId = "titanium-ilmenite",
+                    targetMassKg = 4_000.0,
+                    repeat = true,
+                    mode = "civilization",
+                    observerId = "civ-sol",
+                });
+                Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+                var result = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+                revision = result.GetProperty("revision").GetInt64();
+                return result.GetProperty("order").GetProperty("orderId").GetString()!;
+            }
+
+            // 3. Cancel a backwards haul using Unit Movement's Cancel Orders, then dispatch the corrected route.
+            var wrongHaulId = await DispatchRover(hubId, mineId);
+            var cancellation = await client.PostAsJsonAsync("/api/universe/system/planetary/order", new
             {
                 instanceId,
                 revision,
                 systemId = "authored/sol",
                 bodyId = "moon-moon",
-                carrierEntityId = roverId,
-                originFacilityId = mineId,
-                destinationFacilityId = hubId,
-                commodityId = "titanium-ilmenite",
-                targetMassKg = 4_000.0,
-                repeat = true,
-                mode = "civilization",
-                observerId = "civ-sol",
+                entityId = roverId,
+                operation = "cancel",
             });
-            Assert.Equal(HttpStatusCode.Created, haulRes.StatusCode);
-            revision = (await haulRes.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("revision").GetInt64();
+            Assert.Equal(HttpStatusCode.OK, cancellation.StatusCode);
+            var cancelledUnit = await cancellation.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+            revision = cancelledUnit.GetProperty("revision").GetInt64();
+            var logisticsAfterCancel = await client.GetFromJsonAsync<JsonElement>(
+                "/api/universe/economy/logistics?systemId=authored/sol&bodyId=moon-moon", JsonOptions);
+            var cancelledHaul = Assert.Single(logisticsAfterCancel.GetProperty("transportOrders").EnumerateArray());
+            Assert.Equal(wrongHaulId, cancelledHaul.GetProperty("orderId").GetString());
+            Assert.Equal("Cancelled", cancelledHaul.GetProperty("state").GetString());
+            var correctedHaulId = await DispatchRover(mineId, hubId);
 
             // 4. Queue refining (ilmenite -> titanium + steel + oxygen) & fabrication (structural-frames) + expand storage on Lunar Base Alpha!
             var ord1 = await client.PostAsJsonAsync("/api/universe/economy/facilities/order/set", new
@@ -138,7 +163,8 @@ public sealed class EconomyLunaPlayableLoopTests
 
             var postLog = await client.GetFromJsonAsync<JsonElement>(
                 "/api/universe/economy/logistics?systemId=authored/sol&bodyId=moon-moon&mode=civilization&observerId=civ-sol", JsonOptions);
-            var orderState = postLog.GetProperty("transportOrders")[0];
+            var orderState = postLog.GetProperty("transportOrders").EnumerateArray()
+                .Single(order => order.GetProperty("orderId").GetString() == correctedHaulId);
             Assert.True(orderState.GetProperty("tripsCompleted").GetInt32() >= 2,
                 $"Expected >=2 completed haul trips; got {orderState.GetProperty("tripsCompleted").GetInt32()} ({orderState.GetProperty("state").GetString()}: {orderState.GetProperty("statusMessage").GetString()}).");
             Assert.True(orderState.GetProperty("totalDeliveredKg").GetDouble() >= 6_000.0);
@@ -193,11 +219,18 @@ public sealed class EconomyLunaPlayableLoopTests
             Assert.Equal(TransportOrderState.Loading, order2.State);
             Assert.Equal(2_000.0, order2.ReservedMassKg, 2);
 
+            campaign.StopPlanetaryEntity(sol.Id, "moon-moon", rover2.Id, lunaWorld, "cancel");
+            var mineAfterCancel = campaign.TryGetFacilityState(mineId)!.ProjectedFacility;
+            Assert.Equal(4_000.0, mineAfterCancel.Inventory.ReservedKg(EconomyMaterials.IronOxideOre), 2);
+            order2 = campaign.AssignTerrestrialHaulOrder("civ-sol", sol, "moon-moon", rover2.Id, mineId, hubId, EconomyMaterials.IronOxideOre, 4_000, repeat: false);
+            Assert.Equal(2_000.0, order2.ReservedMassKg, 2);
+
             // Advance 15 minutes so both finish loading and are InTransit, then cancel Rover-2 mid-transit -> 2,000 kg retained in hold!
             campaign.AdvanceTo(15 * TimeSpan.TicksPerMinute);
-            var cancelled2 = campaign.CancelTransportOrder(order2.OrderId);
+            var rover2AfterCancel = campaign.StopPlanetaryEntity(sol.Id, "moon-moon", rover2.Id, lunaWorld, "cancel");
+            var cancelled2 = campaign.GetBodyTransportOrders(sol.Id, "moon-moon").Single(order => order.OrderId == order2.OrderId);
             Assert.Equal(TransportOrderState.Cancelled, cancelled2.State);
-            var rover2AfterCancel = campaign.GetPlanetaryEntities(sol.Id, "moon-moon").Single(e => e.Id == rover2.Id);
+            Assert.Null(rover2AfterCancel.ActiveRoute);
             Assert.Equal(2_000.0, rover2AfterCancel.CargoHold!.StoredKg(EconomyMaterials.IronOxideOre), 2);
 
             // Persist mid-transit Rover-1 to SQLite, reload, finish trip -> exact 4,000 kg delivered to Hub!
