@@ -13,7 +13,7 @@ public sealed class PlanetarySurveyPacks
     private const int ByteBudget = 64 * 1024 * 1024;
     private readonly Dictionary<string, SurveyManifest> manifests = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Lazy<PlanetarySurveyRivers?>> rivers = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, LinkedListNode<CachedBlock>> blocks = new(StringComparer.Ordinal);
+    private readonly Dictionary<BlockKey, LinkedListNode<CachedBlock>> blocks = new();
     private readonly LinkedList<CachedBlock> recent = new();
     private readonly object gate = new();
     private readonly string root;
@@ -69,10 +69,7 @@ public sealed class PlanetarySurveyPacks
     {
         x = (x % manifest.Width + manifest.Width) % manifest.Width;
         y = Math.Clamp(y, 0, manifest.Height - 1);
-        var blockName = FormattableString.Invariant($"{x / manifest.TileSize}-{y / manifest.TileSize}.bin.gz");
-        if (!manifest.TileHashes.TryGetValue(blockName, out var hash)) return default;
-
-        var key = manifest.Id + "/" + blockName;
+        var key = new BlockKey(manifest.Id, x / manifest.TileSize, y / manifest.TileSize);
         var byteCount = checked(manifest.TileSize * manifest.TileSize * manifest.Stride);
         Lazy<byte[]?> data;
         lock (gate)
@@ -85,13 +82,15 @@ public sealed class PlanetarySurveyPacks
             }
             else
             {
+                var blockName = FormattableString.Invariant($"{key.X}-{key.Y}.bin.gz");
+                if (!manifest.TileHashes.TryGetValue(blockName, out var hash)) return default;
                 while (cachedBytes + byteCount > ByteBudget && recent.Last is { } oldest)
                 {
                     blocks.Remove(oldest.Value.Key);
                     recent.RemoveLast();
                     cachedBytes -= oldest.Value.ByteCount;
                 }
-                data = new(() => ReadBlock(Path.Combine(root, manifest.Id, blockName), byteCount, hash));
+                data = new(() => ReadBlock(Path.Combine(root, manifest.Id, blockName), manifest, byteCount, hash));
                 blocks.Add(key, recent.AddFirst(new CachedBlock(key, byteCount, data)));
                 cachedBytes += byteCount;
             }
@@ -156,13 +155,29 @@ public sealed class PlanetarySurveyPacks
         return value == int.MinValue ? null : value / 10000d;
     }
 
-    private static byte[]? ReadBlock(string path, int size, string hash)
+    private static byte[]? ReadBlock(string legacyPath, SurveyManifest manifest, int size, string hash)
     {
+        var compactPath = Path.ChangeExtension(legacyPath, "delta.gz");
+        var compact = File.Exists(compactPath);
         try
         {
-            using var reader = new GZipStream(File.OpenRead(path), CompressionMode.Decompress);
+            using var reader = new GZipStream(File.OpenRead(compact ? compactPath : legacyPath), CompressionMode.Decompress);
             var bytes = new byte[size];
-            reader.ReadExactly(bytes);
+            if (compact)
+            {
+                var packed = ArrayPool<byte>.Shared.Rent(size);
+                try
+                {
+                    reader.ReadExactly(packed.AsSpan(0, size));
+                    DecodeBlock(packed, bytes, manifest);
+                }
+                finally { ArrayPool<byte>.Shared.Return(packed); }
+            }
+            else
+            {
+                reader.ReadExactly(bytes);
+            }
+
             return reader.ReadByte() == -1 && Convert.ToHexStringLower(SHA256.HashData(bytes)) == hash ? bytes : null;
         }
         catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException)
@@ -171,7 +186,48 @@ public sealed class PlanetarySurveyPacks
         }
     }
 
-    private sealed record CachedBlock(string Key, int ByteCount, Lazy<byte[]?> Data);
+    internal static void DecodeBlock(byte[] packed, byte[] bytes, SurveyManifest manifest)
+    {
+        var stride = manifest.Stride;
+        var width = manifest.TileSize;
+        var count = width * width;
+        DecodeHeight(0, -1);
+        DecodeHeight(4, 0);
+        if (manifest.HasBedrock) DecodeHeight(9, 4);
+        for (var i = 0; i < count; i++)
+        {
+            bytes[i * stride + 8] = packed[8 * count + i];
+            if (manifest.HasHydrology)
+                bytes[i * stride + stride - 1] = packed[(stride - 1) * count + i];
+        }
+
+        void DecodeHeight(int field, int reference)
+        {
+            Span<int> above = stackalloc int[width];
+            above.Clear();
+            for (var y = 0; y < width; y++)
+            {
+                var left = 0;
+                var aboveLeft = 0;
+                for (var x = 0; x < width; x++)
+                {
+                    var i = y * width + x;
+                    var delta = packed[field * count + i] | packed[(field + 1) * count + i] << 8
+                        | packed[(field + 2) * count + i] << 16 | packed[(field + 3) * count + i] << 24;
+                    var residual = unchecked(delta + left + above[x] - aboveLeft);
+                    aboveLeft = above[x];
+                    above[x] = left = residual;
+                    var offset = i * stride;
+                    var height = reference < 0 ? residual
+                        : unchecked(residual + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset + reference, 4)));
+                    BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + field, 4), height);
+                }
+            }
+        }
+    }
+
+    private readonly record struct BlockKey(string PackId, int X, int Y);
+    private sealed record CachedBlock(BlockKey Key, int ByteCount, Lazy<byte[]?> Data);
 
     internal sealed record SurveyManifest(string Id, string BodyId, string Source, string Datum, int Width, int Height,
         int TileSize, double EffectiveResolutionKm, string ContentHash, Dictionary<string, string> TileHashes,

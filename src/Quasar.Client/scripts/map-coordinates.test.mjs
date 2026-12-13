@@ -19,11 +19,13 @@ import {
 import {
   automaticContourStep,
   coastlineSegments,
+  contourPolylines,
   contourSegments,
   contourStepNearest,
   contourValues,
   extractTerrainVectors,
   minimumContourStep,
+  sampleContourSpline,
   tileBounds,
   visibleTerrainPlan,
 } from '../src/planets/terrainTiles.ts'
@@ -538,6 +540,18 @@ test('vector terrain extraction produces sub-cell coastlines, multi-order rivers
   assert.equal(contourSegments(contourValues(openOceanTile, false), 3, 200).length, 0)
   assert.ok(contourSegments(contourValues(openOceanTile, true), 3, 200).length > 0)
 
+  // A sub-zero averaged oceanic atoll cell surrounded by ocean must not emit a floating 0 m contour ring in open water.
+  const subZeroAtollTile = {
+    level: 0,
+    x: 1,
+    y: 0,
+    side: 3,
+    heightsMetres: [-4000, -3500, -4000, -3500, -150, -3500, -4000, -3500, -4000],
+    hydrologyClasses: ['ocean', 'ocean', 'ocean', 'ocean', 'dry', 'ocean', 'ocean', 'ocean', 'ocean'],
+    liquidSurfacesMetres: [0, 0, 0, 0, null, 0, 0, 0, 0],
+  }
+  assert.equal(contourSegments(contourValues(subZeroAtollTile, false), 3, 200).length, 0)
+
   const coast = coastlineSegments(tile)
   assert.ok(coast.length >= 4 && coast.length % 4 === 0, 'Expected packed coastline segments [x1,y1,x2,y2,...]')
   for (const coord of coast) {
@@ -558,9 +572,70 @@ test('vector terrain extraction produces sub-cell coastlines, multi-order rivers
   assert.equal(vectors.rivers[1].order, 1)
   assert.equal(vectors.rivers[1].widthKm, 0.45)
   assert.equal(vectors.rivers[0].points.length, 6)
-  assert.ok(vectors.majorContours.length > 0, 'Expected major 500 m / 1000 m contour segments')
-  assert.ok(vectors.minorContours.length > 0, 'Expected minor 100 m contour segments')
+  assert.ok(vectors.majorContours.length > 0, 'Expected major 500 m / 1000 m contour polylines')
+  assert.ok(vectors.minorContours.length > 0, 'Expected minor 100 m contour polylines')
+  assert.ok(vectors.majorContours.every((p) => p.points.length >= 4 && p.major === true))
+  assert.ok(vectors.minorContours.every((p) => p.points.length >= 4 && p.major === false))
   assert.ok(vectors.labels.length >= 1, 'Expected at least one screen-space contour label anchor')
+})
+
+test('contour polylines chain smoothly into curves without jagged corners while pinning tile seams', () => {
+  // Smooth Gaussian peak centered in a 17x17 tile should produce closed loops whose splines have gentle turning angles.
+  const side = 17
+  const peakValues = new Array(side * side)
+  for (let r = 0; r < side; r++) {
+    for (let c = 0; c < side; c++) {
+      const dx = (c - 8) / 4.2
+      const dy = (r - 8) / 4.2
+      peakValues[r * side + c] = 1200 * Math.exp(-(dx * dx + dy * dy))
+    }
+  }
+  const polylines = contourPolylines(peakValues, side, 200)
+  const closedLoops = polylines.filter((p) => p.closed)
+  assert.ok(closedLoops.length >= 4, `Expected closed contour loops around peak, got ${closedLoops.length}`)
+  for (const loop of closedLoops) {
+    const curve = sampleContourSpline(loop.points, true, 0.0008)
+    const count = curve.length >> 1
+    assert.ok(count >= (loop.points.length >> 1) * 2, 'Expected spline sampling to subdivide curved contour loops')
+    let maxTurnDegrees = 0
+    for (let i = 1; i < count - 1; i++) {
+      const vx1 = curve[i * 2] - curve[(i - 1) * 2]
+      const vy1 = curve[i * 2 + 1] - curve[(i - 1) * 2 + 1]
+      const vx2 = curve[(i + 1) * 2] - curve[i * 2]
+      const vy2 = curve[(i + 1) * 2 + 1] - curve[i * 2 + 1]
+      const len1 = Math.hypot(vx1, vy1)
+      const len2 = Math.hypot(vx2, vy2)
+      if (len1 < 1e-6 || len2 < 1e-6) continue
+      const cos = Math.max(-1, Math.min(1, (vx1 * vx2 + vy1 * vy2) / (len1 * len2)))
+      const deg = (Math.acos(cos) * 180) / Math.PI
+      if (deg > maxTurnDegrees) maxTurnDegrees = deg
+    }
+    assert.ok(maxTurnDegrees < 25, `Expected smooth curved loop without jagged angles, max turn was ${maxTurnDegrees.toFixed(1)}°`)
+  }
+
+  // Adjacent tiles sharing a vertical boundary must preserve identical pinned boundary endpoints.
+  const leftTile = new Array(9)
+  const rightTile = new Array(9)
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      leftTile[r * 3 + c] = c * 100 + r * 150
+      rightTile[r * 3 + c] = (c + 2) * 100 + r * 150
+    }
+  }
+  const leftLines = contourPolylines(leftTile, 3, 250).filter((p) => p.metres === 250)
+  const rightLines = contourPolylines(rightTile, 3, 250).filter((p) => p.metres === 250)
+  assert.equal(leftLines.length, 1)
+  assert.equal(rightLines.length, 1)
+  const boundaryY = (poly, targetX) => {
+    const pts = poly.points
+    if (Math.abs(pts[0] - targetX) < 1e-5) return pts[1]
+    if (Math.abs(pts[pts.length - 2] - targetX) < 1e-5) return pts[pts.length - 1]
+    return null
+  }
+  const yLeft = boundaryY(leftLines[0], 1)
+  const yRight = boundaryY(rightLines[0], 0)
+  assert.ok(yLeft !== null && yRight !== null, 'Expected contour to meet shared tile edge')
+  assert.ok(Math.abs(yLeft - yRight) < 1e-6, `Tile seam mismatch: ${yLeft} vs ${yRight}`)
 })
 
 test('terrestrial route geometry handles antimeridian crossings, geodesics, and CMO unit tags', () => {

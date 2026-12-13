@@ -273,6 +273,51 @@ function drawDraftPreview2d(
 const MAX_CONTOUR_LABELS = 18
 const MAX_TOTAL_LABELS = 36
 
+function traceContourSpline2d(
+  vg: Graphics,
+  pts: Float32Array,
+  closed: boolean,
+  tx: number,
+  ty: number,
+  tw: number,
+  th: number,
+): boolean {
+  const count = pts.length >> 1
+  if (count < 2) return false
+  if (count === 2) {
+    vg.moveTo(tx + pts[0] * tw, ty + pts[1] * th)
+    vg.lineTo(tx + pts[2] * tw, ty + pts[3] * th)
+    return true
+  }
+  if (closed) {
+    const lastIdx = (count - 1) * 2
+    vg.moveTo(tx + (pts[lastIdx] + pts[0]) * 0.5 * tw, ty + (pts[lastIdx + 1] + pts[1]) * 0.5 * th)
+    for (let i = 0; i < count; i++) {
+      const next = (i + 1) % count
+      const cx = tx + pts[i * 2] * tw
+      const cy = ty + pts[i * 2 + 1] * th
+      const mx = tx + (pts[i * 2] + pts[next * 2]) * 0.5 * tw
+      const my = ty + (pts[i * 2 + 1] + pts[next * 2 + 1]) * 0.5 * th
+      vg.quadraticCurveTo(cx, cy, mx, my)
+    }
+    vg.closePath()
+    return true
+  }
+  vg.moveTo(tx + pts[0] * tw, ty + pts[1] * th)
+  for (let i = 1; i < count - 1; i++) {
+    const cx = tx + pts[i * 2] * tw
+    const cy = ty + pts[i * 2 + 1] * th
+    if (i === count - 2) {
+      vg.quadraticCurveTo(cx, cy, tx + pts[(i + 1) * 2] * tw, ty + pts[(i + 1) * 2 + 1] * th)
+    } else {
+      const mx = tx + (pts[i * 2] + pts[(i + 1) * 2]) * 0.5 * tw
+      const my = ty + (pts[i * 2 + 1] + pts[(i + 1) * 2 + 1]) * 0.5 * th
+      vg.quadraticCurveTo(cx, cy, mx, my)
+    }
+  }
+  return true
+}
+
 function drawTileVectors(
   vg: Graphics,
   visuals: TerrainVisual[],
@@ -289,7 +334,7 @@ function drawTileVectors(
   const pxPerKmEq = size / (2 * Math.PI * Math.max(1, equatorialRadiusKm))
 
   // Batch passes across all visible tiles for minimum PixiJS GPU draw calls:
-  // 1. Minor contours
+  // 1. Minor contours (screen-space quadratic B-splines tessellated smoothly at every zoom level)
   let drewMinor = false
   let minorBathymetry = false
   for (let v = 0; v < visuals.length; v++) {
@@ -302,20 +347,16 @@ function drawTileVectors(
     const th = ((b.north - b.south) / 180) * halfSize
     if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
     minorBathymetry = vectors.bathymetry
-    const segs = vectors.minorContours
-    for (let i = 0; i < segs.length; i += 4) {
-      const x1 = tx + segs[i] * tw
-      const y1 = ty + segs[i + 1] * th
-      const x2 = tx + segs[i + 2] * tw
-      const y2 = ty + segs[i + 3] * th
-      if ((x1 < -margin && x2 < -margin) || (x1 > width + margin && x2 > width + margin)
-        || (y1 < -margin && y2 < -margin) || (y1 > height + margin && y2 > height + margin)) continue
-      vg.moveTo(x1, y1).lineTo(x2, y2)
-      drewMinor = true
+    const polys = vectors.minorContours
+    for (let i = 0; i < polys.length; i++) {
+      const poly = polys[i]
+      if (traceContourSpline2d(vg, poly.points, poly.closed, tx, ty, tw, th)) {
+        drewMinor = true
+      }
     }
   }
   if (drewMinor) {
-    vg.stroke({ color: minorBathymetry ? 0x5c95c4 : 0xbbaa86, alpha: 0.5, width: 0.75 })
+    vg.stroke({ color: minorBathymetry ? 0x5c95c4 : 0xbbaa86, alpha: 0.5, width: 0.75, cap: 'round', join: 'round' })
   }
 
   // 2. Major contours + collect screen-space DOM label candidates
@@ -331,16 +372,12 @@ function drawTileVectors(
     const th = ((b.north - b.south) / 180) * halfSize
     if (tx + tw < -margin || tx > width + margin || ty + th < -margin || ty > height + margin) continue
     majorBathymetry = vectors.bathymetry
-    const segs = vectors.majorContours
-    for (let i = 0; i < segs.length; i += 4) {
-      const x1 = tx + segs[i] * tw
-      const y1 = ty + segs[i + 1] * th
-      const x2 = tx + segs[i + 2] * tw
-      const y2 = ty + segs[i + 3] * th
-      if ((x1 < -margin && x2 < -margin) || (x1 > width + margin && x2 > width + margin)
-        || (y1 < -margin && y2 < -margin) || (y1 > height + margin && y2 > height + margin)) continue
-      vg.moveTo(x1, y1).lineTo(x2, y2)
-      drewMajor = true
+    const polys = vectors.majorContours
+    for (let i = 0; i < polys.length; i++) {
+      const poly = polys[i]
+      if (traceContourSpline2d(vg, poly.points, poly.closed, tx, ty, tw, th)) {
+        drewMajor = true
+      }
     }
     if (tw >= 72) {
       for (let l = 0; l < vectors.labels.length; l++) {
@@ -355,7 +392,7 @@ function drawTileVectors(
     }
   }
   if (drewMajor) {
-    vg.stroke({ color: majorBathymetry ? 0x96d8f5 : 0xede3c4, alpha: 0.84, width: 1.35 })
+    vg.stroke({ color: majorBathymetry ? 0x96d8f5 : 0xede3c4, alpha: 0.84, width: 1.35, cap: 'round', join: 'round' })
   }
 
   // 3. Ever-scaling vector coastlines & lake shorelines (subtle contrast halo + crisp shoreline hairline)

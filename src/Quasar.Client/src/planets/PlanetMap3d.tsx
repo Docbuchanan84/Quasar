@@ -17,9 +17,9 @@ import { PlanetMapControls, type MapAction } from './PlanetMapControls'
 import { globeCoordinate, globePoint, globeRayHit, wrapLongitude } from './planetProjection'
 import { fixtureKinds, type Coordinate, type PlanetaryEntity, type PlanetaryRoutePlan, type PlanetaryWaypoint, type PlanetMapProps } from './planetary'
 import { destinationCoordinate, sampleGreatCircleArc } from './terrestrialMapGeometry'
-import { tileBounds, type TerrainView, type TerrainVisual } from './terrainTiles'
+import { sampleContourSpline, tileBounds, type TerrainView, type TerrainVisual } from './terrainTiles'
 
-const MAX_3D_MINOR_SEGMENTS = 6000
+const MAX_3D_MINOR_VERTICES = 28000
 
 function projectTileVectorPoint(
   u: number,
@@ -67,20 +67,28 @@ function makeTerrainVectorLines(scene: Scene, visuals: TerrainVisual[], polarRat
     }
     if (vectors.showContours) {
       bathymetry = vectors.bathymetry
-      const majors = vectors.majorContours
-      for (let i = 0; i < majors.length; i += 4) {
-        majorLines.push([
-          projectTileVectorPoint(majors[i], majors[i + 1], bounds, polarRatio, 0.0028),
-          projectTileVectorPoint(majors[i + 2], majors[i + 3], bounds, polarRatio, 0.0028),
-        ])
+      for (const contour of vectors.majorContours) {
+        const sampled = sampleContourSpline(contour.points, contour.closed, 0.001)
+        if (sampled.length < 4) continue
+        const poly: Vector3[] = []
+        for (let p = 0; p < sampled.length; p += 2) {
+          poly.push(projectTileVectorPoint(sampled[p], sampled[p + 1], bounds, polarRatio, 0.0028))
+        }
+        majorLines.push(poly)
       }
-      if (minorLines.length < MAX_3D_MINOR_SEGMENTS) {
-        const minors = vectors.minorContours
-        for (let i = 0; i < minors.length && minorLines.length < MAX_3D_MINOR_SEGMENTS; i += 4) {
-          minorLines.push([
-            projectTileVectorPoint(minors[i], minors[i + 1], bounds, polarRatio, 0.0025),
-            projectTileVectorPoint(minors[i + 2], minors[i + 3], bounds, polarRatio, 0.0025),
-          ])
+      let minorVertices = 0
+      for (let k = 0; k < minorLines.length; k++) minorVertices += minorLines[k].length
+      if (minorVertices < MAX_3D_MINOR_VERTICES) {
+        for (const contour of vectors.minorContours) {
+          if (minorVertices >= MAX_3D_MINOR_VERTICES) break
+          const sampled = sampleContourSpline(contour.points, contour.closed, 0.0016)
+          if (sampled.length < 4) continue
+          const poly: Vector3[] = []
+          for (let p = 0; p < sampled.length; p += 2) {
+            poly.push(projectTileVectorPoint(sampled[p], sampled[p + 1], bounds, polarRatio, 0.0025))
+          }
+          minorLines.push(poly)
+          minorVertices += poly.length
         }
       }
     }

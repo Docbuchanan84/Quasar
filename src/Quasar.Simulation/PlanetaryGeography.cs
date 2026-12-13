@@ -161,7 +161,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             location = PlanetaryCoordinates.Normalize(location);
             if (Recipe.CustomSurface is { } custom) return custom.SampleSurface(Body, Seed, location, displaySpacingKm);
             if (IsGeneratedOnly) return GeneratedTerrain(location, Seed, Shape!.EquatorialRadiusKm, displaySpacingKm);
-            if (manifest is not null) return SurveyTerrain(location, manifest, displaySpacingKm);
+            if (manifest is not null) return SurveyTerrain(location, manifest);
             return new(null, null, Shape?.Kind is ReferenceSurfaceKind.AtmosphericPressureLevel or ReferenceSurfaceKind.Photosphere
                 ? GeographyEvidence.NotApplicable : GeographyEvidence.Unavailable);
         }
@@ -242,8 +242,7 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             : IsGeneratedOnly ? 0.4 : manifest is { } source
                 ? Math.Clamp(source.EffectiveResolutionKm / 4, 0.15, 2) : 1;
 
-        private GeographySurface SurveyTerrain(GeodeticPosition location, PlanetarySurveyPacks.SurveyManifest source,
-            double? displaySpacingKm)
+        private GeographySurface SurveyTerrain(GeodeticPosition location, PlanetarySurveyPacks.SurveyManifest source)
         {
             var column = (location.LongitudeRadians / Math.Tau + 0.5) * source.Width - 0.5;
             var row = (0.5 - location.LatitudeRadians / Math.PI) * source.Height - 0.5;
@@ -263,47 +262,126 @@ public sealed class PlanetaryGeography : IPlanetaryEnvironmentQueries
             var regular = Interpolate(column, row);
             if (capWeight < 1)
                 regular = Blend(Interpolate(source.Width / 2d - 0.5, row), regular, capWeight);
-            if (regular.EllipsoidHeightKm is null || regular.HydroClass is 3 or 4 or 5 or 8)
-                return regular;
-
-            // The residual vanishes at surveyed sample centres and agrees across cell edges.
-            // Wet/dry transition samples and survey gaps do not acquire new features.
-            var x = (int)Math.Floor(column);
-            var y = (int)Math.Floor(row);
-            var u = column - x;
-            var v = row - y;
-            var classification = regular.HydroClass;
-            if (source.HasHydrology && (packs!.Read(source, x, y).HydroClass != classification
-                || packs.Read(source, x + 1, y).HydroClass != classification
-                || packs.Read(source, x, y + 1).HydroClass != classification
-                || packs.Read(source, x + 1, y + 1).HydroClass != classification))
-                return regular;
-
-            var envelope = Math.Sin(Math.PI * u) * Math.Sin(Math.PI * v) * capWeight;
-            var resolution = Math.Min(source.EffectiveResolutionKm, 10);
-            var span = Math.Clamp(resolution * 0.09, 0.02, 0.36);
-            if (classification == 2)
-                span = Math.Min(span, Math.Max(0, -(regular.NamedElevationKm ?? 0)) * 0.5);
-            var direction = Direction(location);
-            var detail = envelope * span * Detail(direction, Shape!.EquatorialRadiusKm, resolution, Seed, displaySpacingKm);
-            return Math.Abs(detail) > 0.00005
-                ? regular with
-                {
-                    NamedElevationKm = regular.NamedElevationKm + detail,
-                    EllipsoidHeightKm = regular.EllipsoidHeightKm + detail,
-                    BedrockHeightKm = regular.BedrockHeightKm + detail,
-                    Evidence = GeographyEvidence.Modelled
-                }
-                : regular;
+            return regular;
 
             GeographySurface Interpolate(double columnIndex, double rowIndex)
             {
                 var left = (int)Math.Floor(columnIndex);
                 var top = (int)Math.Floor(rowIndex);
-                var first = Blend(packs!.Read(source, left, top), packs.Read(source, left + 1, top), columnIndex - left);
-                var second = Blend(packs.Read(source, left, top + 1), packs.Read(source, left + 1, top + 1), columnIndex - left);
-                return Blend(first, second, rowIndex - top);
+                var u = columnIndex - left;
+                var v = rowIndex - top;
+                var exactU = u <= 1e-9;
+                var exactV = v <= 1e-9;
+
+                if (exactU && exactV)
+                    return packs!.Read(source, left, top);
+
+                var s11 = packs!.Read(source, left, top);
+                var s21 = exactU ? s11 : packs.Read(source, left + 1, top);
+                var s12 = exactV ? s11 : packs.Read(source, left, top + 1);
+                var s22 = exactU ? s12 : exactV ? s21 : packs.Read(source, left + 1, top + 1);
+
+                var hydro = v < 0.5
+                    ? (u < 0.5 ? s11.HydroClass : s21.HydroClass)
+                    : (u < 0.5 ? s12.HydroClass : s22.HydroClass);
+
+                if (!s11.EllipsoidHeightKm.HasValue || !s21.EllipsoidHeightKm.HasValue
+                    || !s12.EllipsoidHeightKm.HasValue || !s22.EllipsoidHeightKm.HasValue
+                    || !s11.NamedElevationKm.HasValue || !s21.NamedElevationKm.HasValue
+                    || !s12.NamedElevationKm.HasValue || !s22.NamedElevationKm.HasValue)
+                    return new(null, null, GeographyEvidence.Unavailable, null, hydro);
+
+                var evidence = s11.Evidence == GeographyEvidence.SurveyDerived
+                    && s21.Evidence == GeographyEvidence.SurveyDerived
+                    && s12.Evidence == GeographyEvidence.SurveyDerived
+                    && s22.Evidence == GeographyEvidence.SurveyDerived
+                    ? GeographyEvidence.SurveyDerived : GeographyEvidence.Interpolated;
+
+                // Separable monotone bicubic (Fritsch-Carlson PCHIP) keeps exact values at real DEM posts,
+                // prevents ringing or overshoot near cliffs/coasts, and maintains C1 smoothness across DEM cell edges
+                // so contours stay curved at deep zoom without synthetic noise.
+                Span<GeographySurface> grid = stackalloc GeographySurface[16];
+                for (var dy = 0; dy < 4; dy++)
+                {
+                    var sampleY = top + dy - 1;
+                    for (var dx = 0; dx < 4; dx++)
+                    {
+                        var sampleX = left + dx - 1;
+                        grid[dy * 4 + dx] = (dx, dy) switch
+                        {
+                            (1, 1) => s11,
+                            (2, 1) => s21,
+                            (1, 2) => s12,
+                            (2, 2) => s22,
+                            _ => packs.Read(source, sampleX, sampleY),
+                        };
+                    }
+                }
+
+                var named = BicubicMonotone(grid, u, v, static s => s.NamedElevationKm);
+                var ellipsoid = BicubicMonotone(grid, u, v, static s => s.EllipsoidHeightKm);
+                double? bedrock = null;
+                if (source.HasBedrock && s11.BedrockHeightKm.HasValue && s21.BedrockHeightKm.HasValue
+                    && s12.BedrockHeightKm.HasValue && s22.BedrockHeightKm.HasValue)
+                    bedrock = BicubicMonotone(grid, u, v, static s => s.BedrockHeightKm);
+
+                return new(named, ellipsoid, evidence, bedrock, hydro);
             }
+        }
+
+        private static double BicubicMonotone(ReadOnlySpan<GeographySurface> grid, double u, double v,
+            Func<GeographySurface, double?> selector)
+        {
+            Span<double> rowValues = stackalloc double[4];
+            for (var dy = 0; dy < 4; dy++)
+            {
+                var rowStart = dy * 4;
+                var p1 = selector(grid[rowStart + 1]);
+                var p2 = selector(grid[rowStart + 2]);
+                if (u <= 1e-9)
+                {
+                    rowValues[dy] = p1 ?? selector(grid[(dy == 0 ? 1 : 2) * 4 + 1])!.Value;
+                    continue;
+                }
+                if (u >= 1 - 1e-9)
+                {
+                    rowValues[dy] = p2 ?? selector(grid[(dy == 0 ? 1 : 2) * 4 + 2])!.Value;
+                    continue;
+                }
+                if (!p1.HasValue || !p2.HasValue)
+                {
+                    // Outer row missing near a survey void: clamp toward the inner cell row.
+                    var fallbackRow = dy == 0 ? 1 : 2;
+                    p1 = selector(grid[fallbackRow * 4 + 1])!.Value;
+                    p2 = selector(grid[fallbackRow * 4 + 2])!.Value;
+                    var fp0 = selector(grid[fallbackRow * 4]) ?? p1.Value;
+                    var fp3 = selector(grid[fallbackRow * 4 + 3]) ?? p2.Value;
+                    rowValues[dy] = MonotoneCubic(fp0, p1.Value, p2.Value, fp3, u);
+                    continue;
+                }
+                var p0 = selector(grid[rowStart]) ?? p1.Value;
+                var p3 = selector(grid[rowStart + 3]) ?? p2.Value;
+                rowValues[dy] = MonotoneCubic(p0, p1.Value, p2.Value, p3, u);
+            }
+            return MonotoneCubic(rowValues[0], rowValues[1], rowValues[2], rowValues[3], v);
+        }
+
+        private static double MonotoneCubic(double p0, double p1, double p2, double p3, double t)
+        {
+            if (t <= 1e-9) return p1;
+            if (t >= 1 - 1e-9) return p2;
+            var d0 = p1 - p0;
+            var d1 = p2 - p1;
+            var d2 = p3 - p2;
+            var m1 = d0 * d1 > 0 ? 2 * d0 * d1 / (d0 + d1) : 0;
+            var m2 = d1 * d2 > 0 ? 2 * d1 * d2 / (d1 + d2) : 0;
+            var t2 = t * t;
+            var oneMinusT = 1 - t;
+            var oneMinusT2 = oneMinusT * oneMinusT;
+            return (1 + 2 * t) * oneMinusT2 * p1
+                + t * oneMinusT2 * m1
+                + t2 * (3 - 2 * t) * p2
+                + t2 * (t - 1) * m2;
         }
 
         private static GeographySurface Blend(GeographySurface left, GeographySurface right, double ratio)
