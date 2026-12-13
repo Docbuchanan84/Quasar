@@ -894,6 +894,7 @@ export type EngineeringStateView = {
   readonly technologyGraph: readonly TechnologyNodeView[]
   readonly unlockedTechIds: readonly string[]
   readonly researchOrders: readonly ResearchOrderView[]
+  readonly researchLabs: readonly { readonly facilityId: string; readonly name: string; readonly busy: boolean }[]
   readonly componentDesigns: readonly ComponentDesignView[]
   readonly assemblyDesigns: readonly AssemblyDesignView[]
   readonly manufacturedHardware: readonly ManufacturedHardwareView[]

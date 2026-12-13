@@ -25,6 +25,7 @@ public sealed record EngineeringStateView(
     ImmutableArray<TechnologyNode> TechnologyGraph,
     ImmutableArray<string> UnlockedTechIds,
     ImmutableArray<ResearchOrderView> ResearchOrders,
+    ImmutableArray<ResearchLab> ResearchLabs,
     ImmutableArray<ComponentDesignRecord> ComponentDesigns,
     ImmutableArray<AssemblyDesignRecord> AssemblyDesigns,
     ImmutableArray<ManufacturedHardwareItem> ManufacturedHardware);
@@ -43,23 +44,15 @@ public sealed partial class UniverseSession
 {
     public EngineeringStateView GetEngineeringState(UniverseObserver observer)
     {
-        SeededCampaign current;
-        string currentInstance;
-        long currentRev;
-        long atTicks;
         lock (gate)
         {
-            current = campaign ?? throw new CampaignUnavailableException("No seeded campaign is loaded.", recoveryFailed: false);
-            currentInstance = instanceId;
-            currentRev = revision;
-            atTicks = current.AtTicks;
+            var current = campaign ?? throw new CampaignUnavailableException("No seeded campaign is loaded.", recoveryFailed: false);
+            var isOmniscient = observer.Mode == UniverseViewMode.Omniscient;
+            var owner = isOmniscient ? "civ-sol" : observer.ObserverId;
+            var (unlocked, research, designs, assemblies, hardware) = current.GetEngineeringState(owner, isOmniscient);
+            return new(instanceId, revision, current.AtTicks, TechnologyCatalog.Nodes, unlocked,
+                [.. research.Select(ToResearchOrderView)], current.GetResearchLabs(owner), designs, assemblies, hardware);
         }
-
-        var isOmniscient = observer.Mode == UniverseViewMode.Omniscient;
-        var owner = isOmniscient ? "civ-sol" : observer.ObserverId;
-        var (unlocked, research, designs, assemblies, hardware) = current.GetEngineeringState(owner, isOmniscient);
-        return new(currentInstance, currentRev, atTicks, TechnologyCatalog.Nodes, unlocked,
-            [.. research.Select(ToResearchOrderView)], designs, assemblies, hardware);
     }
 
     public ComponentDesignRecord PreviewComponentDesign(

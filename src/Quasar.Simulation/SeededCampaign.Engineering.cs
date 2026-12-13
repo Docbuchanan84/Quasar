@@ -176,6 +176,25 @@ public sealed partial class SeededCampaign
         return order with { CompletedPoints = Math.Round(nextPts, 2) };
     }
 
+    /// <summary>Lists the civilization's operational research labs and whether each has an active project.</summary>
+    public ImmutableArray<ResearchLab> GetResearchLabs(string ownerId)
+    {
+        lock (gate)
+        {
+            var busyLabs = researchOrders.Values
+                .Where(order => !order.Completed)
+                .Select(order => order.LabFacilityId)
+                .ToHashSet(StringComparer.Ordinal);
+
+            return [.. economicFacilities.Values
+                .Where(facility => string.Equals(facility.OwnerId, ownerId, StringComparison.Ordinal)
+                    && FacilityHasOperationalCapability(facility, ProductionCatalog.CapResearchLab))
+                .OrderBy(facility => facility.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(facility => facility.FacilityId, StringComparer.Ordinal)
+                .Select(facility => new ResearchLab(facility.FacilityId, facility.Name, busyLabs.Contains(facility.FacilityId)))];
+        }
+    }
+
     /// <summary>Starts analytical research on a technology node using an operational facility with a Research Lab.</summary>
     public ResearchProjectOrder StartTechnologyResearch(string observerId, string labFacilityId, string techId)
     {

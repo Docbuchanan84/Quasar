@@ -280,7 +280,7 @@ public static class ProductionCatalog
             ServicesCapacity: 60),
         new(
             "research-lab",
-            "Engineering Research Laboratory",
+            "Research Lab",
             "Applies Engineer cohorts and instrumentation power to unlock technologies in the civilian industrialization graph.",
             [CapResearchLab],
             AllEnvs,

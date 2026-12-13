@@ -192,6 +192,12 @@ export default function CivilianEngineeringPanel({
   }
 
   const unlockedSet = new Set(eng?.unlockedTechIds ?? [])
+  const researchLabs = eng?.researchLabs ?? []
+  const selectedLab = labFacilityId
+    ? researchLabs.find((lab) => lab.facilityId === labFacilityId)
+    : researchLabs.find((lab) => !lab.busy) ?? researchLabs[0]
+  const activeResearch = eng?.researchOrders.filter((order) => !order.completed) ?? []
+  const techNames = new Map(eng?.technologyGraph.map((node) => [node.techId, node.name]))
 
   return (
     <div style={{ display: 'grid', gap: '0.65rem' }} data-testid="civilian-engineering-panel">
@@ -534,20 +540,47 @@ export default function CivilianEngineeringPanel({
                 Unlocked: {eng.unlockedTechIds.length} / {eng.technologyGraph.length}
               </h3>
             </div>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}>
-              <span>Research Lab ID</span>
-              <input className="shell-input" placeholder="surface-..." value={labFacilityId} onChange={(e) => setLabFacilityId(e.target.value)} />
+            <label style={{ display: 'grid', gap: '0.25rem', fontSize: '0.78rem', minWidth: 0 }}>
+              <span>Research Lab</span>
+              <select
+                className="shell-select"
+                style={{ minHeight: 44 }}
+                value={selectedLab?.facilityId ?? ''}
+                disabled={researchLabs.length === 0}
+                onChange={(e) => setLabFacilityId(e.target.value)}
+              >
+                <option value="" disabled>{researchLabs.length ? 'Choose a lab' : 'No operational labs'}</option>
+                {researchLabs.map((lab) => (
+                  <option key={lab.facilityId} value={lab.facilityId}>
+                    {lab.name}{lab.busy ? ' (Busy)' : ''}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
+          {researchLabs.length === 0 && (
+            <span className="muted">Build or enable a Research Lab at a facility to start research.</span>
+          )}
+          {selectedLab?.busy && (
+            <span className="muted">This lab is already researching a technology.</span>
+          )}
+          {running && (
+            <span className="muted">Pause the game to start research.</span>
+          )}
 
-          {eng.researchOrders.filter((r) => !r.completed).length > 0 && (
+          {activeResearch.length > 0 && (
             <div style={{ display: 'grid', gap: '0.25rem' }}>
-              <span className="inspector-eyebrow">Active Research Labs</span>
-              {eng.researchOrders.filter((r) => !r.completed).map((r) => (
-                <div key={r.orderId} style={{ fontSize: '0.78rem', padding: '0.35rem 0.5rem', borderRadius: 4, background: 'rgba(18, 49, 68, 0.7)' }}>
-                  <strong>{r.techId}</strong> · {r.completedPoints.toFixed(1)} / {r.requiredPoints} RP ({r.ratePointsPerHour} RP/hr) — {r.statusMessage}
-                </div>
-              ))}
+              <span className="inspector-eyebrow">Active Research</span>
+              {activeResearch.map((order) => {
+                const lab = researchLabs.find((site) => site.facilityId === order.labFacilityId)
+                return (
+                  <div key={order.orderId} style={{ fontSize: '0.78rem', padding: '0.35rem 0.5rem', borderRadius: 4, background: 'rgba(18, 49, 68, 0.7)' }}>
+                    <strong>{techNames.get(order.techId) ?? order.techId}</strong>
+                    {lab && ` · ${lab.name}`} · {order.completedPoints.toFixed(1)} / {order.requiredPoints} RP
+                    {' '}({order.ratePointsPerHour} RP/hr) · {((order.requiredPoints - order.completedPoints) / order.ratePointsPerHour).toFixed(1)} h left
+                  </div>
+                )
+              })}
             </div>
           )}
 
@@ -557,7 +590,10 @@ export default function CivilianEngineeringPanel({
               <div style={{ display: 'grid', gap: '0.4rem', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
                 {eng.technologyGraph.filter((n) => n.tier === tier).map((node) => {
                   const isUnlocked = unlockedSet.has(node.techId)
-                  const prereqsMet = node.prerequisiteTechIds.every((p) => unlockedSet.has(p))
+                  const missingPrereqs = node.prerequisiteTechIds.filter((id) => !unlockedSet.has(id))
+                  const prereqsMet = missingPrereqs.length === 0
+                  const inProgress = activeResearch.some((order) =>
+                    order.techId === node.techId && order.observerId === (mode === 'omniscient' ? 'civ-sol' : observerId))
                   return (
                     <div
                       key={node.techId}
@@ -577,25 +613,29 @@ export default function CivilianEngineeringPanel({
                       </div>
                       <span className="muted">{node.summary}</span>
                       <span className="muted" style={{ fontSize: '0.73rem' }}>Unlocks: {node.unlocks.join(' · ')}</span>
-                      {!isUnlocked && (
+                      {!isUnlocked && !prereqsMet && (
+                        <span className="muted">Requires {missingPrereqs.map((id) => techNames.get(id) ?? id).join(', ')}</span>
+                      )}
+                      {!isUnlocked && prereqsMet && (
                         <button
                           type="button"
                           className="shell-btn"
-                          disabled={busy || running || !prereqsMet || !labFacilityId}
-                          onClick={() =>
+                          disabled={busy || running || !selectedLab || selectedLab.busy || inProgress}
+                          onClick={() => {
+                            if (!selectedLab) return
+                            setLabFacilityId(selectedLab.facilityId)
                             void runEng(
-                              () =>
-                                shellApi.startTechnologyResearch(mode, observerId, {
-                                  instanceId,
-                                  revision,
-                                  labFacilityId: labFacilityId.trim(),
-                                  techId: node.techId,
-                                }),
+                              () => shellApi.startTechnologyResearch(mode, observerId, {
+                                instanceId,
+                                revision,
+                                labFacilityId: selectedLab.facilityId,
+                                techId: node.techId,
+                              }),
                               `Started researching '${node.name}'.`,
                             )
-                          }
+                          }}
                         >
-                          {prereqsMet ? 'Start Research' : `Requires: ${node.prerequisiteTechIds.join(', ')}`}
+                          {inProgress ? 'Research in progress' : 'Start Research'}
                         </button>
                       )}
                     </div>

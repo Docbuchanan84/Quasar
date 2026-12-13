@@ -1,5 +1,17 @@
 # Development log
 
+## 2026-12-13 — Research lab picker
+
+- **Engineering → Tech Graph** lists operational research labs by facility name and
+  selects an idle lab when the panel opens. Busy labs and technologies already in
+  progress show their status, and missing prerequisites use technology names.
+- The facility module is now labeled **Research Lab**. Lab availability comes
+  from the current campaign, including loaded saves. An active project continues
+  to occupy its lab until completion.
+- The simulation regression checks lab availability through research completion
+  and save restoration. The Chromium economy regression starts research from
+  the picker and checks the busy lab at desktop and phone widths.
+
 ## 2026-12-13 — Real-data inner-planet contours and smooth curved contour rendering
 
 - **Restored real-data survey contours on inner planets (`PlanetarySurveyPacks.cs`, `PlanetaryGeography.cs`):**
