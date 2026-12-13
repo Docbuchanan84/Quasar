@@ -59,11 +59,18 @@ export type TerrainVectorLabel = { x: number; y: number; text: string }
 
 export type TerrainRiverVector = { points: Float32Array; order: number; widthKm: number }
 
+export type TerrainContourPolyline = {
+  points: Float32Array
+  metres: number
+  major: boolean
+  closed: boolean
+}
+
 export type TerrainVectorData = {
   coastlines: Float32Array
   rivers: TerrainRiverVector[]
-  minorContours: Float32Array
-  majorContours: Float32Array
+  minorContours: TerrainContourPolyline[]
+  majorContours: TerrainContourPolyline[]
   labels: TerrainVectorLabel[]
   showCoastlines: boolean
   showRivers: boolean
@@ -142,22 +149,26 @@ export function contourValues(tile: TerrainTile, bathymetry: boolean) {
           masked[i] = heightsMetres[i]
           continue
         }
-        // Keep a water vertex only if it borders land (clamped to the water surface so land contours
-        // reach the shoreline cleanly while open oceans and lakes stay contour-free unless Liquid depth is checked).
-        let touchesLand = false
-        for (let dr = -1; dr <= 1 && !touchesLand; dr++) {
+        // Keep a water vertex only if it borders land strictly above the water surface so land contours
+        // reach the shoreline cleanly while open oceans, lakes, and sub-zero averaged atolls stay contour-free
+        // unless Liquid depth (bathymetry) is checked.
+        const waterLevel = liquidSurfacesMetres?.[i] ?? 0
+        let touchesElevatedLand = false
+        for (let dr = -1; dr <= 1 && !touchesElevatedLand; dr++) {
           const nr = row + dr
           if (nr < 0 || nr >= side) continue
           for (let dc = -1; dc <= 1; dc++) {
             const nc = col + dc
             if (nc < 0 || nc >= side || (dr === 0 && dc === 0)) continue
-            if (!isWaterBodyClass(hydro[nr * side + nc]?.toLowerCase() ?? '')) {
-              touchesLand = true
+            const ni = nr * side + nc
+            const nh = heightsMetres[ni]
+            if (!isWaterBodyClass(hydro[ni]?.toLowerCase() ?? '') && nh != null && nh > waterLevel) {
+              touchesElevatedLand = true
               break
             }
           }
         }
-        masked[i] = touchesLand ? (liquidSurfacesMetres?.[i] ?? 0) : null
+        masked[i] = touchesElevatedLand ? waterLevel : null
       }
     }
     return masked
@@ -281,6 +292,295 @@ export function contourSegments(values: (number | null)[], side: number, interva
     }
   }
   return result
+}
+
+const CONTOUR_KEY_SCALE = 1_000_000
+const CONTOUR_KEY_STRIDE = 2_000_001
+
+function contourPointKey(x: number, y: number): number {
+  return Math.round(x * CONTOUR_KEY_SCALE) * CONTOUR_KEY_STRIDE + Math.round(y * CONTOUR_KEY_SCALE)
+}
+
+function cleanAndRelaxPolyline(coords: number[], closed: boolean, divisions: number): Float32Array {
+  let count = coords.length >> 1
+  if (count < 2) return Float32Array.from(coords)
+
+  // Merge degenerate marching-squares corner-clip micro-segments while strictly pinning open endpoints
+  // so contours remain exact across tile boundaries and never form double-knot cusps.
+  const minDist = divisions > 0 ? 0.12 / divisions : 0.004
+  const minDistSq = minDist * minDist
+  const cleaned: number[] = []
+  if (closed) {
+    cleaned.push(coords[0], coords[1])
+    for (let i = 1; i < count; i++) {
+      const px = cleaned[cleaned.length - 2]
+      const py = cleaned[cleaned.length - 1]
+      const nx = coords[i * 2]
+      const ny = coords[i * 2 + 1]
+      const dx = nx - px
+      const dy = ny - py
+      if (dx * dx + dy * dy < minDistSq) {
+        cleaned[cleaned.length - 2] = (px + nx) * 0.5
+        cleaned[cleaned.length - 1] = (py + ny) * 0.5
+      } else {
+        cleaned.push(nx, ny)
+      }
+    }
+    if (cleaned.length >= 6) {
+      const dx = cleaned[cleaned.length - 2] - cleaned[0]
+      const dy = cleaned[cleaned.length - 1] - cleaned[1]
+      if (dx * dx + dy * dy < minDistSq) {
+        cleaned[0] = (cleaned[0] + cleaned[cleaned.length - 2]) * 0.5
+        cleaned[1] = (cleaned[1] + cleaned[cleaned.length - 1]) * 0.5
+        cleaned.length -= 2
+      }
+    }
+  } else {
+    cleaned.push(coords[0], coords[1])
+    for (let i = 1; i < count - 1; i++) {
+      const px = cleaned[cleaned.length - 2]
+      const py = cleaned[cleaned.length - 1]
+      const nx = coords[i * 2]
+      const ny = coords[i * 2 + 1]
+      const dx = nx - px
+      const dy = ny - py
+      if (dx * dx + dy * dy < minDistSq) {
+        // Keep the pinned start vertex immutable; average only interior pairs.
+        if (cleaned.length > 2) {
+          cleaned[cleaned.length - 2] = (px + nx) * 0.5
+          cleaned[cleaned.length - 1] = (py + ny) * 0.5
+        }
+      } else {
+        cleaned.push(nx, ny)
+      }
+    }
+    const endX = coords[(count - 1) * 2]
+    const endY = coords[(count - 1) * 2 + 1]
+    if (cleaned.length > 2) {
+      const dx = endX - cleaned[cleaned.length - 2]
+      const dy = endY - cleaned[cleaned.length - 1]
+      if (dx * dx + dy * dy < minDistSq) {
+        cleaned.length -= 2
+      }
+    }
+    cleaned.push(endX, endY)
+  }
+
+  count = cleaned.length >> 1
+  if (count < 3) return Float32Array.from(cleaned)
+
+  // Gentle convex-hull relaxation removes marching-squares rectilinear stair-stepping
+  // while preserving tiny peak loop size and keeping pinned tile-edge endpoints exact.
+  const relaxPass = (src: Float32Array, dst: Float32Array, w: number) => {
+    const c = 1 - 2 * w
+    if (closed) {
+      for (let i = 0; i < count; i++) {
+        const prev = ((i - 1 + count) % count) * 2
+        const curr = i * 2
+        const next = ((i + 1) % count) * 2
+        dst[curr] = w * src[prev] + c * src[curr] + w * src[next]
+        dst[curr + 1] = w * src[prev + 1] + c * src[curr + 1] + w * src[next + 1]
+      }
+      return
+    }
+    dst[0] = src[0]
+    dst[1] = src[1]
+    for (let i = 1; i < count - 1; i++) {
+      const prev = (i - 1) * 2
+      const curr = i * 2
+      const next = (i + 1) * 2
+      dst[curr] = w * src[prev] + c * src[curr] + w * src[next]
+      dst[curr + 1] = w * src[prev + 1] + c * src[curr + 1] + w * src[next + 1]
+    }
+    dst[(count - 1) * 2] = src[(count - 1) * 2]
+    dst[(count - 1) * 2 + 1] = src[(count - 1) * 2 + 1]
+  }
+
+  const bufA = Float32Array.from(cleaned)
+  if (closed && count < 4) return bufA
+  const bufB = new Float32Array(cleaned.length)
+  if (closed && count < 6) {
+    relaxPass(bufA, bufB, 0.12)
+    return bufB
+  }
+  relaxPass(bufA, bufB, 0.22)
+  if (count >= 5) {
+    relaxPass(bufB, bufA, 0.18)
+    return bufA
+  }
+  return bufB
+}
+
+/**
+ * Chains per-cell marching-squares contour segments into continuous, tile-seam-exact polylines
+ * ready for smooth quadratic B-spline rendering at any zoom level.
+ */
+export function contourPolylines(values: (number | null)[], side: number, interval: number): TerrainContourPolyline[] {
+  const segments = contourSegments(values, side, interval)
+  if (segments.length === 0) return []
+  const divisions = Math.max(1, side - 1)
+
+  const byLevel = new Map<number, { major: boolean; segs: ContourSegment[] }>()
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]
+    let group = byLevel.get(seg.metres)
+    if (!group) {
+      group = { major: seg.major, segs: [] }
+      byLevel.set(seg.metres, group)
+    }
+    group.segs.push(seg)
+  }
+
+  const polylines: TerrainContourPolyline[] = []
+  for (const [metres, { major, segs }] of byLevel) {
+    const count = segs.length
+    const startKeys = new Array<number>(count)
+    const endKeys = new Array<number>(count)
+    const adjacency = new Map<number, number[]>()
+    for (let i = 0; i < count; i++) {
+      const seg = segs[i]
+      const sk = contourPointKey(seg.x1, seg.y1)
+      const ek = contourPointKey(seg.x2, seg.y2)
+      startKeys[i] = sk
+      endKeys[i] = ek
+      let list = adjacency.get(sk)
+      if (!list) { list = []; adjacency.set(sk, list) }
+      list.push(i)
+      list = adjacency.get(ek)
+      if (!list) { list = []; adjacency.set(ek, list) }
+      list.push(i)
+    }
+
+    const used = new Uint8Array(count)
+    const traceFrom = (startSeg: number, startAtEnd: boolean) => {
+      used[startSeg] = 1
+      const seg0 = segs[startSeg]
+      const coords: number[] = startAtEnd
+        ? [seg0.x2, seg0.y2, seg0.x1, seg0.y1]
+        : [seg0.x1, seg0.y1, seg0.x2, seg0.y2]
+      const firstKey = startAtEnd ? endKeys[startSeg] : startKeys[startSeg]
+      let currKey = startAtEnd ? startKeys[startSeg] : endKeys[startSeg]
+
+      while (true) {
+        const neighbors = adjacency.get(currKey)
+        if (!neighbors) break
+        let nextSeg = -1
+        for (let n = 0; n < neighbors.length; n++) {
+          const candidate = neighbors[n]
+          if (!used[candidate]) {
+            nextSeg = candidate
+            break
+          }
+        }
+        if (nextSeg === -1) break
+        used[nextSeg] = 1
+        const seg = segs[nextSeg]
+        if (startKeys[nextSeg] === currKey) {
+          coords.push(seg.x2, seg.y2)
+          currKey = endKeys[nextSeg]
+        } else {
+          coords.push(seg.x1, seg.y1)
+          currKey = startKeys[nextSeg]
+        }
+        if (currKey === firstKey) break
+      }
+
+      let closed = false
+      if (currKey === firstKey && coords.length >= 8) {
+        coords.length -= 2
+        closed = true
+      }
+      const points = cleanAndRelaxPolyline(coords, closed, divisions)
+      if (points.length >= 4) {
+        polylines.push({ points, metres, major, closed })
+      }
+    }
+
+    // Pass 1: trace open chains starting from boundary or non-degree-2 endpoints.
+    for (const [key, list] of adjacency) {
+      if (list.length === 2) continue
+      for (let i = 0; i < list.length; i++) {
+        const segIdx = list[i]
+        if (used[segIdx]) continue
+        traceFrom(segIdx, endKeys[segIdx] === key)
+      }
+    }
+
+    // Pass 2: trace remaining closed loops.
+    for (let i = 0; i < count; i++) {
+      if (used[i]) continue
+      traceFrom(i, false)
+    }
+  }
+
+  return polylines
+}
+
+/**
+ * Evaluates a contour polyline's uniform quadratic B-spline into smoothly curved sample points
+ * [x0, y0, x1, y1, ...] in tile-normalized coordinates (used by 3D globe line rendering and tests).
+ * Adaptive per-span subdivision keeps flat sections compact while eliminating angular corners at any zoom.
+ */
+export function sampleContourSpline(
+  points: Float32Array,
+  closed: boolean,
+  maxDeviation = 0.0012,
+): Float32Array {
+  const count = points.length >> 1
+  if (count < 3) return points
+
+  const sampled: number[] = []
+  const appendQuadratic = (
+    sx: number, sy: number,
+    cx: number, cy: number,
+    ex: number, ey: number,
+    includeStart: boolean,
+  ) => {
+    if (includeStart) sampled.push(sx, sy)
+    // Exact midpoint deviation of a quadratic Bezier from its chord: 0.5 * dist(control, chordMidpoint).
+    const devX = cx - (sx + ex) * 0.5
+    const devY = cy - (sy + ey) * 0.5
+    const dev = 0.5 * Math.hypot(devX, devY)
+    const steps = dev <= maxDeviation ? 1 : Math.min(6, Math.max(2, Math.ceil(Math.sqrt(dev / maxDeviation))))
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps
+      const u = 1 - t
+      const x = u * u * sx + 2 * u * t * cx + t * t * ex
+      const y = u * u * sy + 2 * u * t * cy + t * t * ey
+      sampled.push(x, y)
+    }
+  }
+
+  if (closed) {
+    const lastIdx = (count - 1) * 2
+    let sx = (points[lastIdx] + points[0]) * 0.5
+    let sy = (points[lastIdx + 1] + points[1]) * 0.5
+    for (let i = 0; i < count; i++) {
+      const next = (i + 1) % count
+      const cx = points[i * 2]
+      const cy = points[i * 2 + 1]
+      const ex = (cx + points[next * 2]) * 0.5
+      const ey = (cy + points[next * 2 + 1]) * 0.5
+      appendQuadratic(sx, sy, cx, cy, ex, ey, i === 0)
+      sx = ex
+      sy = ey
+    }
+    return Float32Array.from(sampled)
+  }
+
+  let sx = points[0]
+  let sy = points[1]
+  for (let i = 1; i < count - 1; i++) {
+    const cx = points[i * 2]
+    const cy = points[i * 2 + 1]
+    const isLast = i === count - 2
+    const ex = isLast ? points[(i + 1) * 2] : (cx + points[(i + 1) * 2]) * 0.5
+    const ey = isLast ? points[(i + 1) * 2 + 1] : (cy + points[(i + 1) * 2 + 1]) * 0.5
+    appendQuadratic(sx, sy, cx, cy, ex, ey, i === 1)
+    sx = ex
+    sy = ey
+  }
+  return Float32Array.from(sampled)
 }
 
 const ramp = [
@@ -550,44 +850,42 @@ export function extractTerrainVectors(
     }
   }
 
-  let minorContours = new Float32Array(0)
-  let majorContours = new Float32Array(0)
+  const minorContours: TerrainContourPolyline[] = []
+  const majorContours: TerrainContourPolyline[] = []
   const labels: TerrainVectorLabel[] = []
 
   if (style.contours) {
-    const segments = contourSegments(contourValues(tile, style.bathymetry), tile.side, style.intervalMetres)
-    let minorCount = 0
-    let majorCount = 0
-    for (const seg of segments) {
-      if (seg.major) majorCount++
-      else minorCount++
-    }
-    minorContours = new Float32Array(minorCount * 4)
-    majorContours = new Float32Array(majorCount * 4)
-    let mi = 0
-    let ma = 0
-    const seenLevels = new Set<number>()
-    for (const seg of segments) {
-      if (seg.major) {
-        majorContours[ma++] = seg.x1
-        majorContours[ma++] = seg.y1
-        majorContours[ma++] = seg.x2
-        majorContours[ma++] = seg.y2
-        if (labels.length < maxTileLabels && !seenLevels.has(seg.metres)) {
-          const mx = (seg.x1 + seg.x2) * 0.5
-          const my = (seg.y1 + seg.y2) * 0.5
-          if (mx > 0.12 && mx < 0.88 && my > 0.12 && my < 0.88
-            && Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) > 0.012
-            && !labels.some((existing) => Math.abs(existing.x - mx) < 0.24 && Math.abs(existing.y - my) < 0.16)) {
-            seenLevels.add(seg.metres)
-            labels.push({ x: mx, y: my, text: `${seg.metres} m` })
-          }
+    const polylines = contourPolylines(contourValues(tile, style.bathymetry), tile.side, style.intervalMetres)
+    const longestByLevel = new Map<number, { polyline: TerrainContourPolyline; length: number }>()
+    for (let i = 0; i < polylines.length; i++) {
+      const poly = polylines[i]
+      if (poly.major) {
+        majorContours.push(poly)
+        const pts = poly.points
+        let arcLen = 0
+        for (let p = 2; p < pts.length; p += 2) {
+          arcLen += Math.hypot(pts[p] - pts[p - 2], pts[p + 1] - pts[p - 1])
+        }
+        const best = longestByLevel.get(poly.metres)
+        if (!best || arcLen > best.length) {
+          longestByLevel.set(poly.metres, { polyline: poly, length: arcLen })
         }
       } else {
-        minorContours[mi++] = seg.x1
-        minorContours[mi++] = seg.y1
-        minorContours[mi++] = seg.x2
-        minorContours[mi++] = seg.y2
+        minorContours.push(poly)
+      }
+    }
+
+    for (const [metres, { polyline, length }] of longestByLevel) {
+      if (labels.length >= maxTileLabels) break
+      if (length <= 0.012) continue
+      const pts = polyline.points
+      const count = pts.length >> 1
+      const midIdx = Math.floor(count / 2)
+      const mx = pts[midIdx * 2]
+      const my = pts[midIdx * 2 + 1]
+      if (mx > 0.12 && mx < 0.88 && my > 0.12 && my < 0.88
+        && !labels.some((existing) => Math.abs(existing.x - mx) < 0.24 && Math.abs(existing.y - my) < 0.16)) {
+        labels.push({ x: mx, y: my, text: `${metres} m` })
       }
     }
   }

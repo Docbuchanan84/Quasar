@@ -249,14 +249,16 @@ public sealed class SolSurfaceParityTests : IDisposable
         Assert.NotEqual(GeographyEvidence.SurveyDerived, fallbackEnv.Surface.Evidence);
         Assert.Equal(GeographyEvidence.Modelled, fallbackEnv.Atmosphere.Evidence);
 
-        // With a verified Mars survey pack installed, Sol Mars uses exact authored pack data (SurveyDerived at anchor scale, Modelled with fine detail).
+        // With a verified Mars survey pack installed, Sol Mars uses display-independent authored survey data without synthetic noise.
         using var marsPackDir = new PlanetaryGeographyTests.TestMarsPack();
         var packs = new PlanetarySurveyPacks(marsPackDir.Root);
         var packMars = campaign.InspectBodyGeography(solSummary, "planet-mars", surveyPacks: packs);
         Assert.Equal("authored/sol-mars-v1", packMars.Recipe.Id);
         Assert.True(packMars.Describe().HasTerrain);
-        Assert.Equal(GeographyEvidence.SurveyDerived, packMars.SampleSurface(new(0.1, 0.2, 0), displaySpacingKm: 10).Evidence);
-        Assert.Equal(GeographyEvidence.Modelled, packMars.SampleSurface(new(0.1, 0.2, 0)).Evidence);
+        var coarseSample = packMars.SampleSurface(new(0.1, 0.2, 0), displaySpacingKm: 10);
+        var fineSample = packMars.SampleSurface(new(0.1, 0.2, 0));
+        Assert.Equal(GeographyEvidence.SurveyDerived, coarseSample.Evidence);
+        Assert.Equal(coarseSample, fineSample);
     }
 
     [Fact]

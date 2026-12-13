@@ -1,5 +1,18 @@
 # Development log
 
+## 2026-12-13 — Real-data inner-planet contours and smooth curved contour rendering
+
+- **Restored real-data survey contours on inner planets (`PlanetarySurveyPacks.cs`, `PlanetaryGeography.cs`):**
+  - Added lossless `.bin.delta.gz` block decoding (2D residual predictor + byte-plane unpacking with SHA-256 verification of decoded bytes) alongside legacy `.bin.gz` compatibility so installed NASA/NOAA/USGS survey packs (`earth-etopo60-v1`, `mars-mola16-v1`, `mercury-messenger-v1`, `venus-magellan-v1`, and `luna-lola16-v1`) decode cleanly instead of silently returning unavailable elevations.
+  - Removed synthetic inter-post fractal perturbation from `SurveyTerrain` and upgraded real DEM sampling to overshoot-free, display-independent $C^1$ separable monotone bicubic (Fritsch-Carlson PCHIP) interpolation so real elevations stay exact at every survey post and contours remain smooth without grid creases even when zoomed past DEM post resolution.
+- **Smooth curved contours at every zoom level (`terrainTiles.ts`, `PlanetMap2d.tsx`, `PlanetMap3d.tsx`):**
+  - Chained per-cell marching-squares segments into continuous open/closed polylines (`contourPolylines`), cleaned corner-clip micro-segments, and applied convex-hull relaxation while strictly pinning tile-boundary endpoints for seamless tile joins.
+  - Upgraded 2D PixiJS contour rendering to screen-space uniform quadratic B-splines (`quadraticCurveTo` with round caps/joins) for automatic sub-pixel curve tessellation at every zoom level, and upgraded 3D Babylon.js globe contours to curvature-adaptive quadratic B-spline sampling (`sampleContourSpline`) with a raised minor-contour vertex budget.
+  - Tightened coastal water masking in `contourValues` so sub-zero averaged oceanic atolls do not emit floating `0 m` rings in open ocean while normal land contours continue reaching shorelines cleanly.
+- **Verification:**
+  - Added unit tests for `.bin.delta.gz` decoding (9-byte and 14-byte bedrock/hydrology strides), $C^1$ monotone bicubic interpolation without overshoot, polyline chaining, curved loop smoothness, tile-seam endpoint pinning, and sub-zero atoll ocean masking.
+  - Passed full `scripts/Verify.ps1` and verified Earth, Mars, Mercury, and Venus contours visually in headless Chromium across overview, medium, deep (`2 km`–`5 km` scale), and 3D globe views with zero console errors.
+
 ## 2026-12-13 — Quasar MCP token-efficiency & contract discovery upgrades
 
 - Upgraded `Quasar.Mcp` (`v1.1.0`) to sharply reduce agent token usage and

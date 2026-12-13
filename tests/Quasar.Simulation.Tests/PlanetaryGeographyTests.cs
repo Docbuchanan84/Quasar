@@ -70,11 +70,10 @@ public sealed class PlanetaryGeographyTests
         Assert.Equal(1.08, anchor.NamedElevationKm);
         Assert.Equal(1.38, anchor.EllipsoidHeightKm);
         var detail = world.SampleSurface(BetweenPosts);
-        Assert.Equal(GeographyEvidence.Modelled, detail.Evidence);
+        Assert.Equal(GeographyEvidence.SurveyDerived, detail.Evidence);
         Assert.Equal(0.3, (detail.EllipsoidHeightKm - detail.NamedElevationKm)!.Value, 10);
         var coarseMap = world.SampleSurface(BetweenPosts, displaySpacingKm: 50);
-        Assert.Equal(GeographyEvidence.SurveyDerived, coarseMap.Evidence);
-        Assert.NotEqual(detail.NamedElevationKm, coarseMap.NamedElevationKm);
+        Assert.Equal(detail, coarseMap);
         Assert.Equal(world.SampleSurface(Degrees(0, 180)), world.SampleSurface(Degrees(0, -180)));
         Assert.Equal(world.SampleSurface(Degrees(90, 18)), world.SampleSurface(Degrees(90, -125)));
 
@@ -191,6 +190,83 @@ public sealed class PlanetaryGeographyTests
         Assert.Null(PlanetarySurveyRivers.Read(path, new string('e', 64)));
     }
 
+    [Fact]
+    public void CompactDeltaBlocksDecodeLosslesslyWithAndWithoutBedrockAndHydrology()
+    {
+        using var compactMars = new TestMarsPack(compact: true);
+        using var legacyMars = new TestMarsPack(compact: false);
+        Assert.Equal(legacyMars.ContentHash, compactMars.ContentHash);
+
+        var labCompact = new SystemLab();
+        var labLegacy = new SystemLab();
+        labCompact.ConfigureGeography(new PlanetarySurveyPacks(compactMars.Root));
+        labLegacy.ConfigureGeography(new PlanetarySurveyPacks(legacyMars.Root));
+        var worldCompact = labCompact.Geography.Resolve(Mars);
+        var worldLegacy = labLegacy.Geography.Resolve(Mars);
+        Assert.Equal(worldLegacy.SampleSurface(SurveyPost), worldCompact.SampleSurface(SurveyPost));
+        Assert.Equal(worldLegacy.SampleSurface(BetweenPosts), worldCompact.SampleSurface(BetweenPosts));
+
+        // Verify 14-byte stride (HasBedrock + HasHydrology, as used by earth-etopo60-v1).
+        var manifest = new PlanetarySurveyPacks.SurveyManifest(
+            "earth-test", "planet-earth", "Test ETOPO", "EGM2008", 8, 4, 256, 9.28,
+            new string('0', 64), new Dictionary<string, string>(), HasBedrock: true, HasHydrology: true);
+        var raw = new byte[256 * 256 * manifest.Stride];
+        for (var y = 0; y < 8; y++)
+            for (var x = 0; x < 8; x++)
+            {
+                var offset = (y * 256 + x) * manifest.Stride;
+                var named = (x * 400 - y * 250) * 10;
+                var ellipsoid = named - 1800;
+                var bedrock = ellipsoid - 500;
+                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(offset, 4), named);
+                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(offset + 4, 4), ellipsoid);
+                raw[offset + 8] = 1;
+                BinaryPrimitives.WriteInt32LittleEndian(raw.AsSpan(offset + 9, 4), bedrock);
+                raw[offset + 13] = (byte)(named < 0 ? 2 : 1);
+            }
+        var packed = TestMarsPack.EncodeDeltaBlock(raw, 256, hasBedrock: true, hasHydrology: true);
+        var decoded = new byte[raw.Length];
+        PlanetarySurveyPacks.DecodeBlock(packed, decoded, manifest);
+        Assert.Equal(raw, decoded);
+    }
+
+    [Fact]
+    public void SurveyTerrainUsesSmoothMonotoneBicubicWithoutOvershootOrGridKinks()
+    {
+        using var directory = new TestMarsPack(compact: true, reliefAt: (col, row) =>
+        {
+            // Sharp mesa ridge at col >= 3 to verify both C1 smoothness and zero overshoot.
+            var ridge = col < 3 ? 0 : col == 3 ? 40_000 : 80_000;
+            return ridge + row * 5_000;
+        });
+        var lab = new SystemLab();
+        lab.ConfigureGeography(new PlanetarySurveyPacks(directory.Root));
+        var world = lab.Geography.Resolve(Mars);
+
+        // Sample across the post boundary at col=3 (longitude = -180 + 3.5/8*360 = -22.5°) along row=1 (lat = 22.5°).
+        const double postLon = -22.5;
+        const double postLat = 22.5;
+        var atPost = world.SampleSurface(Degrees(postLat, postLon));
+        Assert.Equal(4.5, atPost.NamedElevationKm!.Value, 10);
+
+        const double eps = 0.05;
+        var leftSample = world.SampleSurface(Degrees(postLat, postLon - eps)).NamedElevationKm!.Value;
+        var rightSample = world.SampleSurface(Degrees(postLat, postLon + eps)).NamedElevationKm!.Value;
+        var leftSlope = (atPost.NamedElevationKm.Value - leftSample) / eps;
+        var rightSlope = (rightSample - atPost.NamedElevationKm.Value) / eps;
+        Assert.InRange(Math.Abs(leftSlope - rightSlope), 0, 0.02);
+
+        // Strictly monotone across [col=2, col=3] (0.5 km to 4.5 km): no ringing below 0.5 km or above 4.5 km.
+        var previous = 0.5;
+        for (var step = 1; step < 20; step++)
+        {
+            var lon = -67.5 + step * (45.0 / 20.0);
+            var h = world.SampleSurface(Degrees(postLat, lon)).NamedElevationKm!.Value;
+            Assert.InRange(h, previous - 1e-9, 4.5 + 1e-9);
+            previous = h;
+        }
+    }
+
     private static GeodeticPosition Degrees(double latitude, double longitude) =>
         new(double.DegreesToRadians(latitude), double.DegreesToRadians(longitude), 0);
 
@@ -199,26 +275,71 @@ public sealed class PlanetaryGeographyTests
         internal string ContentHash { get; private set; } = string.Empty;
         public string Root { get; } = Directory.CreateTempSubdirectory("quasar-geography-test-").FullName;
         private readonly string checksum;
+        private readonly bool compact;
         private string DirectoryPath => Path.Combine(Root, MarsPack);
-        private string TilePath => Path.Combine(DirectoryPath, "0-0.bin.gz");
+        private string TilePath => Path.Combine(DirectoryPath, compact ? "0-0.bin.delta.gz" : "0-0.bin.gz");
 
-        public TestMarsPack()
+        public TestMarsPack(bool compact = false, Func<int, int, int>? reliefAt = null)
         {
+            this.compact = compact;
             Directory.CreateDirectory(DirectoryPath);
             var bytes = new byte[256 * 256 * 9];
             for (var row = 0; row < 4; row++)
                 for (var column = 0; column < 8; column++)
                 {
                     var offset = (row * 256 + column) * 9;
-                    var relief = 10_000 + column * 500 + row * 300;
+                    var relief = reliefAt is not null ? reliefAt(column, row) : 10_000 + column * 500 + row * 300;
                     BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset), relief);
                     BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(offset + 4), relief + 3000);
                     bytes[offset + 8] = 1;
                 }
             checksum = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            var payload = compact ? EncodeDeltaBlock(bytes, 256, hasBedrock: false, hasHydrology: false) : bytes;
             using (var stream = new GZipStream(File.Create(TilePath), CompressionLevel.Fastest))
-                stream.Write(bytes);
+                stream.Write(payload);
             UpdateManifest("Test surveyed DEM");
+        }
+
+        internal static byte[] EncodeDeltaBlock(byte[] raw, int width, bool hasBedrock, bool hasHydrology)
+        {
+            var stride = 9 + (hasBedrock ? 4 : 0) + (hasHydrology ? 1 : 0);
+            var count = width * width;
+            var packed = new byte[raw.Length];
+            EncodeHeight(0, -1);
+            EncodeHeight(4, 0);
+            if (hasBedrock) EncodeHeight(9, 4);
+            for (var i = 0; i < count; i++)
+            {
+                packed[8 * count + i] = raw[i * stride + 8];
+                if (hasHydrology)
+                    packed[(stride - 1) * count + i] = raw[i * stride + stride - 1];
+            }
+            return packed;
+
+            void EncodeHeight(int field, int reference)
+            {
+                var above = new int[width];
+                for (var y = 0; y < width; y++)
+                {
+                    var left = 0;
+                    var aboveLeft = 0;
+                    for (var x = 0; x < width; x++)
+                    {
+                        var i = y * width + x;
+                        var offset = i * stride;
+                        var height = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(offset + field, 4));
+                        var residual = reference < 0 ? height
+                            : unchecked(height - BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(offset + reference, 4)));
+                        var delta = unchecked(residual - left - above[x] + aboveLeft);
+                        aboveLeft = above[x];
+                        above[x] = left = residual;
+                        packed[field * count + i] = (byte)delta;
+                        packed[(field + 1) * count + i] = (byte)(delta >> 8);
+                        packed[(field + 2) * count + i] = (byte)(delta >> 16);
+                        packed[(field + 3) * count + i] = (byte)(delta >> 24);
+                    }
+                }
+            }
         }
 
         public void UpdateManifest(string source)
