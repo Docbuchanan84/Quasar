@@ -13,7 +13,8 @@ public sealed record CreateGraphProjectRequest(
 
 public sealed record SaveGraphDraftRequest(
     string ExpectedRevisionToken,
-    JsonElement Document);
+    JsonElement Document,
+    int? ClientFormatVersion = null);
 
 public sealed record CreateGraphRevisionRequest(
     string Label,
@@ -72,10 +73,28 @@ public static class GraphStudioEndpoints
                 : Results.Ok(project);
         });
 
-        app.MapPost("/api/graph-studio/projects/{projectId}/draft", (string projectId, SaveGraphDraftRequest request, GraphStudioStore store) =>
+        app.MapPost("/api/graph-studio/projects/{projectId}/draft", (string projectId, SaveGraphDraftRequest request, HttpContext httpContext, GraphStudioStore store) =>
         {
             try
             {
+                var declaredClientVersion = request.ClientFormatVersion;
+                if (declaredClientVersion is null
+                    && httpContext.Request.Headers.TryGetValue("X-Quasar-GraphStudio-Format", out var headerVal)
+                    && int.TryParse(headerVal.ToString(), out var parsedHeader))
+                {
+                    declaredClientVersion = parsedHeader;
+                }
+
+                if (declaredClientVersion != GraphStudioFormat.CurrentFormatVersion)
+                {
+                    return Results.BadRequest(new
+                    {
+                        error = $"This Graph Studio host requires a formatVersion {GraphStudioFormat.CurrentFormatVersion} client (received '{declaredClientVersion?.ToString() ?? "legacy/unspecified"}'). Reload Graph Studio before saving so multi-board layout fields are not lost.",
+                        code = "unsupported-format-version",
+                        requiredFormatVersion = GraphStudioFormat.CurrentFormatVersion,
+                    });
+                }
+
                 if (request.Document.ValueKind != JsonValueKind.Object)
                     return Results.BadRequest(new { error = "Draft document payload must be a JSON object." });
 

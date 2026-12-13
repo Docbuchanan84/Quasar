@@ -101,7 +101,10 @@ export const graphStudioApi = {
   ): Promise<GraphProjectDetail> {
     const res = await requestJson<GraphProjectDetail>(`/api/graph-studio/projects/${encodeURIComponent(projectId)}/draft`, {
       method: 'POST',
-      body: JSON.stringify({ expectedRevisionToken, document }),
+      headers: {
+        'X-Quasar-GraphStudio-Format': '2',
+      },
+      body: JSON.stringify({ expectedRevisionToken, document, clientFormatVersion: 2 }),
     })
     return { ...res, document: normalizeDocument(res.document) }
   },

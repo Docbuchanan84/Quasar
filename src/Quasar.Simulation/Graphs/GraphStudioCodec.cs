@@ -159,7 +159,8 @@ public static class GraphStudioCodec
     }
 
     /// <summary>
-    /// Strictly deserializes a current-version (V2) document without accepting older format versions.
+    /// Strictly deserializes a current-version (V2) document without accepting older format versions
+    /// or V1-normalized payloads that echo formatVersion 2 while omitting V2 boards structures.
     /// Used by draft-save endpoints so stale V1 clients cannot silently strip V2 hierarchy/origin fields.
     /// </summary>
     public static GraphProjectDocument DeserializeStrictCurrent(string json)
@@ -169,6 +170,37 @@ public static class GraphStudioCodec
         {
             throw new NotSupportedException(
                 $"This Graph Studio host requires formatVersion {GraphStudioFormat.CurrentFormatVersion}, but received formatVersion '{version}'. Reload Graph Studio before saving so newer multi-board fields are not lost.");
+        }
+
+        using (var raw = JsonDocument.Parse(json, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = false,
+            CommentHandling = JsonCommentHandling.Disallow,
+        }))
+        {
+            var root = raw.RootElement;
+            if (!root.TryGetProperty("presentation", out var presEl)
+                || presEl.ValueKind != JsonValueKind.Object
+                || !presEl.TryGetProperty("boards", out var presBoardsEl)
+                || presBoardsEl.ValueKind != JsonValueKind.Object)
+            {
+                throw new NotSupportedException(
+                    $"This Graph Studio host requires V{GraphStudioFormat.CurrentFormatVersion} multi-board presentation data ('presentation.boards'). Reload Graph Studio before saving so board origins, dimensions, and visibility are not lost.");
+            }
+
+            if (root.TryGetProperty("graphs", out var graphsEl) && graphsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var graphEl in graphsEl.EnumerateArray())
+                {
+                    if (graphEl.ValueKind != JsonValueKind.Object
+                        || !graphEl.TryGetProperty("boards", out var graphBoardsEl)
+                        || graphBoardsEl.ValueKind != JsonValueKind.Array)
+                    {
+                        throw new NotSupportedException(
+                            $"This Graph Studio host requires V{GraphStudioFormat.CurrentFormatVersion} multi-board graph definitions ('graphs[*].boards'). Reload Graph Studio before saving so board hierarchy is not lost.");
+                    }
+                }
+            }
         }
 
         return Deserialize(json, out _);

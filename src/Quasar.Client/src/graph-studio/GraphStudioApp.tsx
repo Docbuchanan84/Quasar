@@ -697,14 +697,27 @@ export default function GraphStudioApp() {
 
   const handleQuickAddNode = () => {
     if (!doc || !activeGraph) return
-    const targetBoard =
-      isolatedBoardId ??
-      (activeBoardId && activeGraph.boards.some((b) => b.id === activeBoardId) ? activeBoardId : null) ??
-      (isolatedLayerId ? activeGraph.boards.find((b) => b.layerId === isolatedLayerId)?.id : null) ??
-      activeGraph.boards[0]?.id
+    let targetBoard: string | undefined
+    if (mode === '2d' && isolatedBoardId && activeGraph.boards.some((b) => b.id === isolatedBoardId)) {
+      targetBoard = isolatedBoardId
+    } else if (mode === '2d' && isolatedLayerId) {
+      const activeInIsolatedLayer =
+        activeBoardId && activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === isolatedLayerId)
+          ? activeBoardId
+          : undefined
+      targetBoard = activeInIsolatedLayer ?? activeGraph.boards.find((b) => b.layerId === isolatedLayerId)?.id
+    } else {
+      targetBoard =
+        (activeBoardId && activeGraph.boards.some((b) => b.id === activeBoardId) ? activeBoardId : undefined) ??
+        activeGraph.boards[0]?.id
+    }
 
     if (!targetBoard) {
-      setStatusMessage('Add a layer and board first before adding nodes.')
+      setStatusMessage(
+        mode === '2d' && isolatedLayerId
+          ? 'Add a board to the isolated layer first before adding nodes.'
+          : 'Add a layer and board first before adding nodes.',
+      )
       return
     }
     const countOnBoard = activeGraph.nodes.filter((n) => n.homeBoardId === targetBoard).length
@@ -1576,6 +1589,9 @@ export default function GraphStudioApp() {
                 }}
                 onIsolateLayer2d={(lid) => {
                   setActiveLayerId(lid)
+                  if (!activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === lid)) {
+                    setActiveBoardId(activeGraph.boards.find((b) => b.layerId === lid)?.id ?? null)
+                  }
                   setIsolatedLayerId(lid)
                   setIsolatedBoardId(null)
                   setMode('2d')
@@ -1665,6 +1681,18 @@ export default function GraphStudioApp() {
                   setMode(view.mode)
                   setIsolatedLayerId(view.isolatedLayerId ?? null)
                   setIsolatedBoardId(view.isolatedBoardId ?? null)
+                  if (view.isolatedBoardId) {
+                    const b = activeGraph.boards.find((x) => x.id === view.isolatedBoardId)
+                    if (b) {
+                      setActiveLayerId(b.layerId)
+                      setActiveBoardId(b.id)
+                    }
+                  } else if (view.isolatedLayerId) {
+                    setActiveLayerId(view.isolatedLayerId)
+                    if (!activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === view.isolatedLayerId)) {
+                      setActiveBoardId(activeGraph.boards.find((b) => b.layerId === view.isolatedLayerId)?.id ?? null)
+                    }
+                  }
                   setHiddenEdgeTypeIds(view.hiddenEdgeTypeIds)
                   queueMicrotask(() =>
                     viewportRef.current?.applyCameraPose({
@@ -1826,6 +1854,9 @@ export default function GraphStudioApp() {
                 onDuplicateBoard={handleRequestDuplicateBoard}
                 onIsolateLayer2d={(lid) => {
                   setActiveLayerId(lid)
+                  if (!activeGraph.boards.some((b) => b.id === activeBoardId && b.layerId === lid)) {
+                    setActiveBoardId(activeGraph.boards.find((b) => b.layerId === lid)?.id ?? null)
+                  }
                   setIsolatedLayerId(lid)
                   setIsolatedBoardId(null)
                   setMode('2d')

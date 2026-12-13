@@ -185,6 +185,11 @@ public sealed class GraphStudioServerTests : IDisposable
         Assert.Throws<NotSupportedException>(() =>
             store.SaveDraftFromJson("legacy-sqlite", legacyV1Json, loaded.RevisionToken));
 
+        // Stale V1 client echoing pack.formatVersion=2 while stripping presentation.boards MUST also be rejected
+        var spoofedV2MissingPresentationBoards = legacyV1Json.Replace("\"formatVersion\": 1", "\"formatVersion\": 2", StringComparison.Ordinal);
+        Assert.Throws<NotSupportedException>(() =>
+            store.SaveDraftFromJson("legacy-sqlite", spoofedV2MissingPresentationBoards, loaded.RevisionToken));
+
         // Save a valid V2 edit (add a second sibling board on the migrated layer)
         var parentLayerId = loaded.Document.Graphs[0].Layers[0].Id;
         var g = loaded.Document.Graphs[0];
