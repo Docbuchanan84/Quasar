@@ -279,6 +279,11 @@ public static class TechnologyCatalogGraphBridge
             .Select(et => et.Id)
             .ToHashSet(StringComparer.Ordinal);
 
+        var propDefaults = document.Schema.PropertyDefinitions
+            .Where(p => p.TargetKind == GraphEntityTargetKind.Node && p.DefaultValue.HasValue)
+            .GroupBy(p => p.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().DefaultValue!.Value, StringComparer.Ordinal);
+
         var issues = report.Issues.ToBuilder();
         var compiledNodes = ImmutableArray.CreateBuilder<TechnologyNode>();
         var starterIds = ImmutableArray.CreateBuilder<string>();
@@ -301,10 +306,10 @@ public static class TechnologyCatalogGraphBridge
 
             foreach (var node in graph.Nodes.Where(n => techNodeTypeIds.Contains(n.NodeTypeId)))
             {
-                var tier = ReadInt(node.Metadata, PropTier, defaultValue: 1);
-                var rp = ReadDouble(node.Metadata, PropResearchPoints, defaultValue: 0);
-                var isStarter = ReadBool(node.Metadata, PropIsStarter, defaultValue: false);
-                var unlocks = ReadStringArray(node.Metadata, PropUnlocks);
+                var tier = ReadInt(node.Metadata, propDefaults, PropTier, defaultValue: 1);
+                var rp = ReadDouble(node.Metadata, propDefaults, PropResearchPoints, defaultValue: 0);
+                var isStarter = ReadBool(node.Metadata, propDefaults, PropIsStarter, defaultValue: false);
+                var unlocks = ReadStringArray(node.Metadata, propDefaults, PropUnlocks);
                 var prereqs = prereqsByTarget.TryGetValue(node.Id, out var prereqList)
                     ? prereqList.OrderBy(id => id, StringComparer.Ordinal).ToImmutableArray()
                     : ImmutableArray<string>.Empty;
@@ -587,24 +592,59 @@ public static class TechnologyCatalogGraphBridge
         return GraphStudioCodec.Canonicalize(doc);
     }
 
-    private static int ReadInt(ImmutableDictionary<string, JsonElement>? metadata, string key, int defaultValue) =>
-        metadata is not null && metadata.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var val)
+    private static bool TryResolveMetadataValue(
+        ImmutableDictionary<string, JsonElement>? metadata,
+        Dictionary<string, JsonElement> propDefaults,
+        string key,
+        out JsonElement element)
+    {
+        if (metadata is not null && metadata.TryGetValue(key, out element)
+            && element.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+        {
+            return true;
+        }
+        if (propDefaults.TryGetValue(key, out element)
+            && element.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+        {
+            return true;
+        }
+        element = default;
+        return false;
+    }
+
+    private static int ReadInt(
+        ImmutableDictionary<string, JsonElement>? metadata,
+        Dictionary<string, JsonElement> propDefaults,
+        string key,
+        int defaultValue) =>
+        TryResolveMetadataValue(metadata, propDefaults, key, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var val)
             ? val
             : defaultValue;
 
-    private static double ReadDouble(ImmutableDictionary<string, JsonElement>? metadata, string key, double defaultValue) =>
-        metadata is not null && metadata.TryGetValue(key, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val)
+    private static double ReadDouble(
+        ImmutableDictionary<string, JsonElement>? metadata,
+        Dictionary<string, JsonElement> propDefaults,
+        string key,
+        double defaultValue) =>
+        TryResolveMetadataValue(metadata, propDefaults, key, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var val)
             ? val
             : defaultValue;
 
-    private static bool ReadBool(ImmutableDictionary<string, JsonElement>? metadata, string key, bool defaultValue) =>
-        metadata is not null && metadata.TryGetValue(key, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False
+    private static bool ReadBool(
+        ImmutableDictionary<string, JsonElement>? metadata,
+        Dictionary<string, JsonElement> propDefaults,
+        string key,
+        bool defaultValue) =>
+        TryResolveMetadataValue(metadata, propDefaults, key, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? el.GetBoolean()
             : defaultValue;
 
-    private static ImmutableArray<string> ReadStringArray(ImmutableDictionary<string, JsonElement>? metadata, string key)
+    private static ImmutableArray<string> ReadStringArray(
+        ImmutableDictionary<string, JsonElement>? metadata,
+        Dictionary<string, JsonElement> propDefaults,
+        string key)
     {
-        if (metadata is null || !metadata.TryGetValue(key, out var el) || el.ValueKind != JsonValueKind.Array)
+        if (!TryResolveMetadataValue(metadata, propDefaults, key, out var el) || el.ValueKind != JsonValueKind.Array)
             return ImmutableArray<string>.Empty;
 
         var builder = ImmutableArray.CreateBuilder<string>();

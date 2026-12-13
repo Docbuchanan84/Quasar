@@ -637,6 +637,15 @@ public static class GraphStudioValidator
 
             ValidateBehaviorBinding(et.BehaviorBinding, $"Edge type '{et.Id}'", et.Id, issues);
 
+            if (et.BehaviorBinding.Kind == GraphBehaviorBindingKind.SupportedCSharp
+                && string.Equals(et.BehaviorBinding.BindingKey, GraphStudioFormat.BindingTechPrerequisite, StringComparison.Ordinal)
+                && (et.Directionality != GraphEdgeDirectionality.Directed || !et.ParticipatesInProgression || et.AllowCycles))
+            {
+                issues.Add(Error("invalid-prerequisite-binding-semantics",
+                    $"Edge type '{et.Id}' bound to '{GraphStudioFormat.BindingTechPrerequisite}' must be directed, participate in progression, and disallow cycles.",
+                    entityId: et.Id));
+            }
+
             foreach (var srcType in SafeArray(et.AllowedSourceNodeTypeIds))
             {
                 if (!nodeTypes.ContainsKey(srcType))
@@ -1022,6 +1031,10 @@ public static class GraphStudioValidator
                     {
                         if (!Regex.IsMatch(text, constraints.Pattern, RegexOptions.None, RegexTimeout))
                             issues.Add(Error("property-constraint-violation", $"Property '{def.Id}' on '{entityId}' does not match pattern '{constraints.Pattern}'.", graphId, entityId, def.Id));
+                    }
+                    catch (ArgumentException)
+                    {
+                        // Invalid regex patterns are already reported by ValidateSchema ('invalid-property-pattern').
                     }
                     catch (RegexMatchTimeoutException)
                     {

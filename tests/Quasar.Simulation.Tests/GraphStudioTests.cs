@@ -309,6 +309,49 @@ public sealed class GraphStudioTests
         Assert.False(GraphStudioValidator.Validate(sampleDoc).HasErrors);
     }
 
+    [Fact]
+    public void ReviewRegressions_SchemaDefaultsCompile_MalformedRegexReturnsReport_AndPrereqBindingEnforcesDag()
+    {
+        // 1. Schema defaults stripped by canonical serialization must still resolve during compilation.
+        var exported = TechnologyCatalogGraphBridge.ExportExistingCatalog();
+        var updatedProps = exported.Schema.PropertyDefinitions
+            .Select(p => p.Id == TechnologyCatalogGraphBridge.PropResearchPoints
+                ? p with { DefaultValue = GraphStudioCodec.ToJsonElement(120.0) }
+                : p)
+            .ToImmutableArray();
+        var withDefault = exported with { Schema = exported.Schema with { PropertyDefinitions = updatedProps } };
+        var roundTripped = GraphStudioCodec.Deserialize(GraphStudioCodec.Serialize(withDefault));
+
+        // 'deep-drilling' has cost 120, so canonicalization strips it from explicit metadata.
+        var deepDrillingNode = roundTripped.Graphs[0].Nodes.Single(n => n.Id == TechnologyCatalog.DeepDrilling);
+        Assert.False(deepDrillingNode.Metadata?.ContainsKey(TechnologyCatalogGraphBridge.PropResearchPoints) == true);
+        var compiled = TechnologyCatalogGraphBridge.CompileTechnologyCatalog(roundTripped);
+        Assert.True(compiled.Succeeded);
+        Assert.Equal(120.0, compiled.Catalog!.GetRequired(TechnologyCatalog.DeepDrilling).ResearchPointsRequired);
+
+        // 2. Malformed regex pattern + text value returns validation issue instead of throwing.
+        var sample = TechnologyCatalogGraphBridge.CreateMultiLayerSample();
+        var badRegexProps = sample.Schema.PropertyDefinitions
+            .Select(p => p.Id == "domain-code"
+                ? p with { Constraints = new GraphPropertyConstraints(Pattern: "[unclosed"), DefaultValue = GraphStudioCodec.ToJsonElement("ABC") }
+                : p)
+            .ToImmutableArray();
+        var badRegexDoc = sample with { Schema = sample.Schema with { PropertyDefinitions = badRegexProps } };
+        var regexReport = GraphStudioValidator.Validate(badRegexDoc);
+        Assert.Contains(regexReport.Issues, i => i.Severity == GraphValidationSeverity.Error && i.Code == "invalid-property-pattern");
+
+        // 3. Edge type bound to tech.prerequisite cannot disable progression or allow cycles.
+        var brokenEdgeTypes = exported.Schema.EdgeTypes
+            .Select(et => et.Id == TechnologyCatalogGraphBridge.RequiresEdgeTypeId
+                ? et with { ParticipatesInProgression = false, AllowCycles = true }
+                : et)
+            .ToImmutableArray();
+        var brokenPrereqDoc = exported with { Schema = exported.Schema with { EdgeTypes = brokenEdgeTypes } };
+        var brokenResult = TechnologyCatalogGraphBridge.CompileTechnologyCatalog(brokenPrereqDoc);
+        Assert.False(brokenResult.Succeeded);
+        Assert.Contains(brokenResult.Validation.Issues, i => i.Code == "invalid-prerequisite-binding-semantics");
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
