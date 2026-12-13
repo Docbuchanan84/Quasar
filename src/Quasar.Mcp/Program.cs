@@ -48,7 +48,8 @@ try
         {
             BaseAddress = liveUrl
         };
-        using var quasarGame = new QuasarGame(api, ((IEndpointRouteBuilder)app).DataSources, liveUrl is not null);
+        var serviceCheck = app.Services.GetRequiredService<IServiceProviderIsService>();
+        using var quasarGame = new QuasarGame(api, ((IEndpointRouteBuilder)app).DataSources, serviceCheck, liveUrl is not null);
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
@@ -56,11 +57,12 @@ try
         builder.Services.AddSingleton(quasarGame);
         builder.Services.AddMcpServer(options =>
         {
-            options.ServerInfo = new() { Name = liveUrl is null ? "quasar" : "quasar-live", Version = "1.0.0" };
+            options.ServerInfo = new() { Name = liveUrl is null ? "quasar" : "quasar-live", Version = "1.1.0" };
             options.ServerInstructions = (liveUrl is null
                 ? "Play and test a disposable Quasar campaign. Start with quasar_start or quasar_status. "
                 : "This connection controls the owner's live Quasar campaign over Tailscale. Start with quasar_status. Apply gameplay actions requested by the owner. ")
-                + "Use quasar_routes to discover the game API. Review course previews before committing and use the returned instance ID and revision.";
+                + "Prefer quasar_brief for campaign overviews, quasar_batch to combine reads, quasar_routes(path:..., describe:true) to inspect endpoint contracts, "
+                + "and select expressions (/*/{a,b}, [k=v], [-5:]) or shape:true to minimize token use. Review course previews before committing.";
         }).WithStdioServerTransport().WithTools<QuasarTools>();
         using var host = builder.Build();
         await host.RunAsync();

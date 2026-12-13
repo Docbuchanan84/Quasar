@@ -1,5 +1,28 @@
 # Development log
 
+## 2026-12-13 — Quasar MCP token-efficiency & contract discovery upgrades
+
+- Upgraded `Quasar.Mcp` (`v1.1.0`) to sharply reduce agent token usage and
+  round-trip turns while remaining backwards-compatible with existing MCP calls:
+  - Added reflection-based endpoint contract inspection (`quasar_routes` with
+    `path`, `describe: true`, and `grouped: true`) in `RouteInspector.cs` so
+    agents discover route/query params and POST JSON body schemas directly
+    instead of reading `Quasar.Server` C# source files.
+  - Added `JsonQuery.cs` extending `select` beyond strict JSON pointers with
+    wildcard tabular projections (`/*/{a,b}`), equality/inequality filters
+    (`[id=...]`), array slicing (`[-5:]`), `shape: true` structural outlines,
+    automatic `shape` trees on `responseOmitted`, null-property omission
+    (`omitNulls: true` default on reads), and configurable `maxChars` (default
+    `12,000`, max `24,000`).
+  - Added `quasar_brief` (`overview`, `fleet`, `economy`, `engineering`,
+    `events`, `saves`) and `quasar_batch` (up to 8 GET reads in one turn), plus
+    compact `saves` summaries in `quasar_status`, optional `select` on
+    `quasar_start`/`quasar_resume`/`quasar_advance`, and `diff: true` +
+    seeded `until` stepping on `quasar_advance`.
+- Updated `.agents/skills/quasar-playtest/SKILL.md`, `docs/QUASAR_MCP.md`, and
+  expanded `scripts/Test-QuasarMcp.mjs` to verify all new capabilities across
+  disposable and live modes.
+
 ## 2026-12-13 — Quasar MCP for Codex and Antigravity
 
 - Added a local stdio bridge for campaign inspection, route discovery,
