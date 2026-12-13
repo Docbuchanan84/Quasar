@@ -2,10 +2,11 @@
 
 ## Approved — Graph Studio V1 hosting, isolation, and phased roadmap (2026-12-12)
 
-**Status: Approved by owner; Milestone 1 (architecture, C# contracts/validator, 14-tech parity bridge, and fixtures) implemented.**
+**Status: Approved by owner; Milestones 1–5 implemented and verified on desktop/CI (pending physical iPhone 17 Pro Safari owner acceptance).**
 Authorized execution of [issue #153](https://github.com/Docbuchanan84/Quasar/issues/153)
 under the 5-milestone plan documented in
-[Graph Studio architecture](GRAPH_STUDIO_ARCHITECTURE.md):
+[Graph Studio architecture](GRAPH_STUDIO_ARCHITECTURE.md) and verified in
+[Graph Studio verification](GRAPH_STUDIO_VERIFICATION.md):
 
 - **Hosting inside `Quasar.Server` (ChatGPT Sites declined):** Host Graph Studio
   directly inside `Quasar.Server` at `/graph-studio/` (linked from Developer

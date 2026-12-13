@@ -17,6 +17,7 @@ try {
         Invoke-QuasarCommand npm.cmd run test:multiscale
         Invoke-QuasarCommand npm.cmd run test:inspector
         Invoke-QuasarCommand npm.cmd run test:galaxy
+        Invoke-QuasarCommand npm.cmd run test:graph-studio
         Invoke-QuasarCommand npm.cmd run build
     } finally { Pop-Location }
     Write-Host 'Verification complete: simulation/session behavior tests, formatting, frontend and renderer checks.'

@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Quasar.Simulation.Graphs;
 
 namespace Quasar.Simulation;
 
@@ -62,14 +63,14 @@ public static class TechnologyCatalog
     public const string HighIspTorchNozzles = "high-isp-torch-nozzles";
     public const string OuterSolCryoExtraction = "outer-sol-cryo-extraction";
 
-    public static ImmutableArray<string> StarterTechIds { get; } =
+    public static ImmutableArray<string> BuiltInStarterTechIds { get; } =
     [
         BasicLunarIndustry,
         SurfaceLogistics,
         ClosedLoopHabitats,
     ];
 
-    public static ImmutableArray<TechnologyNode> Nodes { get; } =
+    public static ImmutableArray<TechnologyNode> BuiltInNodes { get; } =
     [
         // Tier 1
         new(BasicLunarIndustry, "Basic Surface Industry", 1, 0, [],
@@ -122,12 +123,89 @@ public static class TechnologyCatalog
             ["Max-scale cryo separators & pumps", "Extreme-cold automated extraction assemblies"]),
     ];
 
-    private static readonly ImmutableDictionary<string, TechnologyNode> NodeMap =
-        Nodes.ToImmutableDictionary(n => n.TechId, StringComparer.Ordinal);
+    private static readonly ImmutableDictionary<string, TechnologyNode> BuiltInNodeMap =
+        BuiltInNodes.ToImmutableDictionary(n => n.TechId, StringComparer.Ordinal);
+
+    private static readonly Lock ActiveGate = new();
+    private static ImmutableArray<TechnologyNode> activeNodes = BuiltInNodes;
+    private static ImmutableArray<string> activeStarterTechIds = BuiltInStarterTechIds;
+    private static ImmutableDictionary<string, TechnologyNode> activeNodeMap = BuiltInNodeMap;
+    private static bool isUsingCustomOverride;
+    private static string activeSourceLabel = "Built-in Economy V1 Catalog (14 technologies)";
+
+    public static ImmutableArray<string> StarterTechIds
+    {
+        get { lock (ActiveGate) return activeStarterTechIds; }
+    }
+
+    public static ImmutableArray<TechnologyNode> Nodes
+    {
+        get { lock (ActiveGate) return activeNodes; }
+    }
+
+    public static bool IsUsingCustomOverride
+    {
+        get { lock (ActiveGate) return isUsingCustomOverride; }
+    }
+
+    public static string ActiveSourceLabel
+    {
+        get { lock (ActiveGate) return activeSourceLabel; }
+    }
+
+    /// <summary>
+    /// Safely applies a validated Graph Studio compiled catalog for live playtesting.
+    /// Requires all 14 core technology IDs referenced by EngineeringDesignCatalog to remain present
+    /// so saved campaigns and engineering bounds never break.
+    /// </summary>
+    public static bool TryApplyValidatedOverride(CompiledTechnologyCatalog compiled, out string? error)
+    {
+        ArgumentNullException.ThrowIfNull(compiled);
+        if (compiled.Nodes.IsDefaultOrEmpty)
+        {
+            error = "Compiled catalog has no technologies.";
+            return false;
+        }
+
+        var map = compiled.Nodes.ToImmutableDictionary(n => n.TechId, StringComparer.Ordinal);
+        foreach (var core in BuiltInNodes)
+        {
+            if (!map.ContainsKey(core.TechId))
+            {
+                error = $"Core technology '{core.TechId}' is required by EngineeringDesignCatalog and cannot be removed in V1.";
+                return false;
+            }
+        }
+
+        lock (ActiveGate)
+        {
+            activeNodes = compiled.Nodes;
+            activeStarterTechIds = compiled.StarterTechIds.IsDefaultOrEmpty ? BuiltInStarterTechIds : compiled.StarterTechIds;
+            activeNodeMap = map;
+            isUsingCustomOverride = true;
+            activeSourceLabel = $"Graph Studio override ({compiled.SourceNamespace} v{compiled.PackVersion} r{compiled.ContentRevision})";
+        }
+        error = null;
+        return true;
+    }
+
+    public static void ResetToBuiltIn()
+    {
+        lock (ActiveGate)
+        {
+            activeNodes = BuiltInNodes;
+            activeStarterTechIds = BuiltInStarterTechIds;
+            activeNodeMap = BuiltInNodeMap;
+            isUsingCustomOverride = false;
+            activeSourceLabel = "Built-in Economy V1 Catalog (14 technologies)";
+        }
+    }
 
     public static bool TryGet(string? techId, out TechnologyNode node)
     {
-        if (!string.IsNullOrWhiteSpace(techId) && NodeMap.TryGetValue(techId, out var found))
+        ImmutableDictionary<string, TechnologyNode> snapshot;
+        lock (ActiveGate) snapshot = activeNodeMap;
+        if (!string.IsNullOrWhiteSpace(techId) && snapshot.TryGetValue(techId, out var found))
         {
             node = found;
             return true;

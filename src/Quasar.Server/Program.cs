@@ -1,9 +1,11 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Lib.Net.Http.WebPush;
+using Quasar.Server.GraphStudio;
 using Quasar.Server.Notifications;
 using Quasar.Server.Persistence;
 using Quasar.Simulation;
+using Quasar.Simulation.Graphs;
 
 namespace Quasar.Server;
 
@@ -48,7 +50,22 @@ public static class QuasarHost
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<PlanetaryLiquid>(JsonNamingPolicy.CamelCase));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<PlanetaryMaterialPhase>(JsonNamingPolicy.CamelCase));
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<CompositionBasis>(JsonNamingPolicy.CamelCase));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphEntityTargetKind>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphPropertyValueType>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphEdgeDirectionality>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphEdgeScope>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphBehaviorBindingKind>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
+            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter<GraphValidationSeverity>(JsonNamingPolicy.KebabCaseLower, allowIntegerValues: false));
         });
+        var graphStudioRoot = GraphStudioStore.ResolveDataRoot(builder.Configuration);
+        builder.Services.AddSingleton(new GraphStudioStore(graphStudioRoot));
+        builder.Services.AddHttpClient<GitHubRestPublishingTransport>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .RemoveAllLoggers();
+        builder.Services.AddSingleton<IGitHubPublishingTransport>(sp => sp.GetRequiredService<GitHubRestPublishingTransport>());
+        builder.Services.AddSingleton(sp => new GraphStudioGitHubPublisher(
+            sp.GetRequiredService<GraphStudioStore>(),
+            sp.GetRequiredService<IGitHubPublishingTransport>(),
+            builder.Environment.ContentRootPath));
         builder.Services.AddHostedService<CampaignRunner>();
         builder.Services.AddSingleton(new ArrivalSubscriptionStore(Path.Combine(paths.DataRoot, "arrival-notifications.json")));
         builder.Services.AddHttpClient<PushServiceClient>(client => client.Timeout = TimeSpan.FromSeconds(8))
@@ -71,6 +88,7 @@ public static class QuasarHost
                 || context.Request.Path.StartsWithSegments("/tools")
                 || context.Request.Path.StartsWithSegments("/torch-designer")
                 || context.Request.Path.StartsWithSegments("/galaxy-lab")
+                || context.Request.Path.StartsWithSegments("/graph-studio")
                 || context.Request.Path.StartsWithSegments("/api"))
             {
                 context.Response.Headers.CacheControl = "no-store";
@@ -212,6 +230,30 @@ public static class QuasarHost
         app.MapShellEndpoints();
         app.MapArrivalNotificationEndpoints();
         app.MapTorchDesigner();
+        app.MapGraphStudioEndpoints();
+
+        // If an accepted custom civilian-tech graph file exists alongside the host and differs
+        // from the built-in 14-node baseline, validate and activate it safely at startup.
+        var acceptedTechPath = Path.Combine(builder.Environment.ContentRootPath, "content", "graphs", "quasar-civilian-tech.graph.json");
+        if (File.Exists(acceptedTechPath))
+        {
+            try
+            {
+                var fileJson = File.ReadAllText(acceptedTechPath).Replace("\r\n", "\n", StringComparison.Ordinal);
+                var builtInJson = GraphStudioCodec.Serialize(TechnologyCatalogGraphBridge.ExportExistingCatalog());
+                if (!string.Equals(fileJson, builtInJson, StringComparison.Ordinal))
+                {
+                    var doc = GraphStudioCodec.Deserialize(fileJson);
+                    var compiled = TechnologyCatalogGraphBridge.CompileTechnologyCatalog(doc);
+                    if (compiled.Succeeded && compiled.Catalog is not null)
+                        TechnologyCatalog.TryApplyValidatedOverride(compiled.Catalog, out _);
+                }
+            }
+            catch
+            {
+                // Never break host startup over a malformed external graph file; retain built-in catalog.
+            }
+        }
 
         // Explicit SPA routes for the unified game interface; unknown /api/* paths keep API 404s.
         static IResult ServeAppIndex(IWebHostEnvironment env)

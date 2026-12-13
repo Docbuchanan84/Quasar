@@ -16,6 +16,11 @@ try {
     $webRoot = Join-Path $release 'wwwroot'
     New-Item -ItemType Directory -Path $webRoot -Force | Out-Null
     Copy-Item -Path 'src/Quasar.Client/dist/*' -Destination $webRoot -Recurse
+    if (Test-Path -LiteralPath 'content/graphs') {
+        $graphContent = Join-Path $release 'content\graphs'
+        New-Item -ItemType Directory -Path $graphContent -Force | Out-Null
+        Copy-Item -Path 'content/graphs/*' -Destination $graphContent -Recurse
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Run-HostedApp.ps1') -Destination (Join-Path $hostRoot 'Run-HostedApp.ps1') -Force
     $deployment = [ordered]@{
         publishDirectory = $release

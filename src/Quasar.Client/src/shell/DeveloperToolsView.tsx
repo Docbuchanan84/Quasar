@@ -185,6 +185,22 @@ export default function DeveloperToolsView({
         </p>
       </div>
 
+      {/* Graph Studio V1 (Standalone Content Authoring) */}
+      <div className="shell-card">
+        <div className="shell-row">
+          <div>
+            <h3 style={{ margin: 0 }}>Quasar Graph Studio V1</h3>
+            <p className="muted" style={{ margin: '0.25rem 0 0', fontSize: '0.82rem' }}>
+              Standalone 3D/2D multilayer graph authoring environment for editing schemas, progression layers,
+              shortcut references, and submitting technology packs. Runs isolated from live campaign saves.
+            </p>
+          </div>
+          <a className="shell-btn primary" href="/graph-studio/" style={{ textDecoration: 'none' }}>
+            Open Graph Studio →
+          </a>
+        </div>
+      </div>
+
       {/* Spawn Test Vessel (Seeded Universe) */}
       <div className="shell-card">
         <h3 style={{ margin: 0 }}>Spawn Test Vessel</h3>
