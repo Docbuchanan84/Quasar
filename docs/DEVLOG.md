@@ -1,5 +1,21 @@
 # Development log
 
+## 2026-12-12 — Graph Studio V1 Milestone 1: Architecture, C# Graph Contracts, Validation & 14-Tech Parity (#153)
+
+- **Architecture & decision records (`docs/GRAPH_STUDIO_ARCHITECTURE.md`, `docs/DECISIONS.md`):**
+  - Documented the owner-approved hosting decision (hosted inside `Quasar.Server` at `/graph-studio/` with an isolated `studio.db` SQLite store for single-URL desktop/iPhone Tailscale access; ChatGPT Sites evaluated and declined), unified Babylon.js 3D/2D layer-cake rendering strategy, 4-layer portable JSON format (`formatVersion: 1`), security boundaries (`content/graphs/*.graph.json`, `graph-studio/*` branches), and 5-milestone PR roadmap.
+- **Dependency-free C# graph model, codec & authoritative validator (`src/Quasar.Simulation/Graphs/GraphStudioModels.cs`, `GraphStudioCodec.cs`, `GraphStudioValidator.cs`):**
+  - Implemented the 4-layer data model (`pack`, user-editable `schema`, semantic/descriptive `graphs[]`, and `presentation` with shortcut `references[]` and `edgeAnchors`) plus unknown-extension preservation and tombstoned IDs.
+  - Built deterministic canonical JSON serialization (sorted keys/entities, undirected endpoint canonicalization, sparse default-metadata stripping, LF line endings, explicit rejection of unsupported `formatVersion`).
+  - Implemented authoritative error/warning validation covering all 8 custom property value types (`text`, `integer`, `decimal`, `boolean`, `enum`, `reference`, `range`, `list`), full-graph progression DAG cycle detection across local, cross-layer, and reference-mediated paths, permitted informational cycles, scope/endpoint checks, active-publication blocking of `future-unimplemented` behavior bindings, and safe node/layer/schema impact analysis.
+- **14-node technology catalog bridge & canonical fixtures (`src/Quasar.Simulation/Graphs/TechnologyCatalogGraphBridge.cs`, `content/graphs/quasar-civilian-tech.graph.json`, `content/graphs/sample-multilayer-propulsion.graph.json`):**
+  - Exported all 14 existing `TechnologyCatalog` nodes losslessly (preserving stable `TechId`s, starter flags, research costs, summaries, unlock lists, and `requires` prerequisites with `Tier` preserved as data/planar layout) alongside a separate 3-layer multi-topic sample project with shortcut references and cross-layer links.
+  - Implemented `CompileTechnologyCatalog` proving 100% behavioral parity with `TechnologyCatalog` and `ArePrerequisitesMet` without altering live campaign runtime or `EngineeringDesignCatalog.cs`.
+- **Verification (`tests/Quasar.Simulation.Tests/GraphStudioTests.cs`):**
+  - Added focused xUnit tests covering deterministic round-trip, extension preservation, unsupported version rejection, sparse default stripping, cross-layer/reference cycle rejection, permitted informational cycles, all 8 metadata types, safe deletion/schema impact analysis, publication-gate blocking of future bindings, 14-tech behavioral parity, and canonical validation of both committed fixtures under `content/graphs/`.
+  - Ran `scripts/Verify.ps1` cleanly in isolated worktree `agy/graph-studio-m1-contracts`.
+- **Next step:** Begin **Milestone 2 (`agy/graph-studio-m2-vertical-slice`)** — isolated SQLite `GraphStudioStore` + `/api/graph-studio/*` endpoints and standalone `/graph-studio/` Babylon.js 3D/2D layer-cake editor with live schema editing and save/reload.
+
 ## 2026-12-10 — Compact planetary workspace and survey visibility (#149)
 
 - Moved the seeded planetary map above the workspace links. Its toolbar shows the body and classification, a 2D/3D switch, and expandable layer and contour controls. The scale displays distance and units and Reset view shares the zoom buttons' dimensions.
