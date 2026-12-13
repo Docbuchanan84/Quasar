@@ -1,0 +1,649 @@
+{
+  "graphs": [
+    {
+      "description": "Faithful representation of Quasar's 14-node, 4-tier civilian industrialization technology DAG.",
+      "edges": [
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:basic-lunar-industry-->cryo-fluid-handling",
+          "sourceNodeId": "basic-lunar-industry",
+          "targetNodeId": "cryo-fluid-handling"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:basic-lunar-industry-->deep-drilling",
+          "sourceNodeId": "basic-lunar-industry",
+          "targetNodeId": "deep-drilling"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:basic-lunar-industry-->thin-atmosphere-harvesting",
+          "sourceNodeId": "basic-lunar-industry",
+          "targetNodeId": "thin-atmosphere-harvesting"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:cislunar-freight-architectures-->high-isp-torch-nozzles",
+          "sourceNodeId": "cislunar-freight-architectures",
+          "targetNodeId": "high-isp-torch-nozzles"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:closed-loop-habitats-->bioregenerative-life-support",
+          "sourceNodeId": "closed-loop-habitats",
+          "targetNodeId": "bioregenerative-life-support"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:compact-fission-cores-->high-isp-torch-nozzles",
+          "sourceNodeId": "compact-fission-cores",
+          "targetNodeId": "high-isp-torch-nozzles"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:compact-fission-cores-->outer-sol-cryo-extraction",
+          "sourceNodeId": "compact-fission-cores",
+          "targetNodeId": "outer-sol-cryo-extraction"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:cryo-fluid-handling-->cislunar-freight-architectures",
+          "sourceNodeId": "cryo-fluid-handling",
+          "targetNodeId": "cislunar-freight-architectures"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:cryo-fluid-handling-->compact-fission-cores",
+          "sourceNodeId": "cryo-fluid-handling",
+          "targetNodeId": "compact-fission-cores"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:cryo-fluid-handling-->outer-sol-cryo-extraction",
+          "sourceNodeId": "cryo-fluid-handling",
+          "targetNodeId": "outer-sol-cryo-extraction"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:deep-drilling-->compact-fission-cores",
+          "sourceNodeId": "deep-drilling",
+          "targetNodeId": "compact-fission-cores"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:deep-drilling-->high-efficiency-solar",
+          "sourceNodeId": "deep-drilling",
+          "targetNodeId": "high-efficiency-solar"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:heavy-cargo-frames-->cislunar-freight-architectures",
+          "sourceNodeId": "heavy-cargo-frames",
+          "targetNodeId": "cislunar-freight-architectures"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:heavy-cargo-frames-->industrial-automation",
+          "sourceNodeId": "heavy-cargo-frames",
+          "targetNodeId": "industrial-automation"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:surface-logistics-->heavy-cargo-frames",
+          "sourceNodeId": "surface-logistics",
+          "targetNodeId": "heavy-cargo-frames"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "req:thin-atmosphere-harvesting-->outer-sol-cryo-extraction",
+          "sourceNodeId": "thin-atmosphere-harvesting",
+          "targetNodeId": "outer-sol-cryo-extraction"
+        }
+      ],
+      "id": "civilian-industrialization",
+      "layers": [
+        {
+          "description": "Single authoritative layer holding all 14 Economy V1 technologies; tiers are preserved as data and planar column layout.",
+          "id": "layer-civilian-industrialization",
+          "name": "Civilian Industrialization",
+          "tags": [
+            "economy-v1"
+          ]
+        }
+      ],
+      "name": "Civilian Industrialization V1",
+      "nodes": [
+        {
+          "description": "Foundational regolith excavation, thermal smelting, sintering, and CNC parts fabrication.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "basic-lunar-industry",
+          "metadata": {
+            "is-starter": true,
+            "research-points": 0,
+            "tier": 1,
+            "unlocks": [
+              "Starter drills (<=1.5 m bore)",
+              "Starter solar (<=24% eff) & 600 kW fission",
+              "Core smelting & fabrication"
+            ]
+          },
+          "name": "Basic Surface Industry",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Foundational regolith excavation, thermal smelting, sintering, and CNC parts fabrication.",
+          "tags": [
+            "tier-1"
+          ]
+        },
+        {
+          "description": "Closed-loop hydroponics and oxygen recovery lowering external consumables dependence.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "bioregenerative-life-support",
+          "metadata": {
+            "research-points": 130,
+            "tier": 2,
+            "unlocks": [
+              "Hydroponics Bay efficiency",
+              "Reduced habitat consumables makeup"
+            ]
+          },
+          "name": "Bioregenerative Ecology",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Closed-loop hydroponics and oxygen recovery lowering external consumables dependence.",
+          "tags": [
+            "tier-2"
+          ]
+        },
+        {
+          "description": "Standardized orbital docking manifolds and high-capacity freighter chassis for Earth-Luna-Mars trade.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "cislunar-freight-architectures",
+          "metadata": {
+            "research-points": 220,
+            "tier": 3,
+            "unlocks": [
+              "Heavy Orbital Freighter assemblies",
+              "Expanded spaceport turnaround"
+            ]
+          },
+          "name": "Cislunar Freight Architectures",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Standardized orbital docking manifolds and high-capacity freighter chassis for Earth-Luna-Mars trade.",
+          "tags": [
+            "tier-3"
+          ]
+        },
+        {
+          "description": "Modular pressurized crew quarters, water recycling, and civic crew support.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "closed-loop-habitats",
+          "metadata": {
+            "is-starter": true,
+            "research-points": 0,
+            "tier": 1,
+            "unlocks": [
+              "Habitation Module (40 beds)",
+              "Life Support Plant",
+              "Medical & Civic Hub"
+            ]
+          },
+          "name": "Pressurized Habitation & Life Support",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Modular pressurized crew quarters, water recycling, and civic crew support.",
+          "tags": [
+            "tier-1"
+          ]
+        },
+        {
+          "description": "Liquid-metal cooled micro-reactors and carbon-carbon radiators for shadowed craters and outer Sol.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "compact-fission-cores",
+          "metadata": {
+            "research-points": 240,
+            "tier": 3,
+            "unlocks": [
+              "Fission Power Generators up to 4,000 kW thermal",
+              "High-power orbital & polar complexes"
+            ]
+          },
+          "name": "High-Density Fission Cores",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Liquid-metal cooled micro-reactors and carbon-carbon radiators for shadowed craters and outer Sol.",
+          "tags": [
+            "tier-3"
+          ]
+        },
+        {
+          "description": "Sub-100 K cryogenic seals and high-head impellers for Titan hydrocarbon seas and liquid propellants.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "cryo-fluid-handling",
+          "metadata": {
+            "research-points": 140,
+            "tier": 2,
+            "unlocks": [
+              "Cryo-rated Fluid Pumps",
+              "Pressure head up to 120 bar",
+              "Cryogenic Tank cargo modules"
+            ]
+          },
+          "name": "Cryogenic Fluid Handling",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Sub-100 K cryogenic seals and high-head impellers for Titan hydrocarbon seas and liquid propellants.",
+          "tags": [
+            "tier-2"
+          ]
+        },
+        {
+          "description": "High-torque titanium rotary bores capable of penetrating thick bedrock and deep mineral veins.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "deep-drilling",
+          "metadata": {
+            "research-points": 120,
+            "tier": 2,
+            "unlocks": [
+              "Excavation Drill bore up to 3.2 m",
+              "Subterranean depth rating up to 6.0 km",
+              "Titanium cutter heads"
+            ]
+          },
+          "name": "Deep Subterranean Drilling",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "High-torque titanium rotary bores capable of penetrating thick bedrock and deep mineral veins.",
+          "tags": [
+            "tier-2"
+          ]
+        },
+        {
+          "description": "Reinforced composite cargo shells scaling payload mass and transfer rates across all domains.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "heavy-cargo-frames",
+          "metadata": {
+            "research-points": 150,
+            "tier": 2,
+            "unlocks": [
+              "Cargo Modules up to 260 m³",
+              "Titanium lightweight hulls",
+              "High-throughput cargo cranes"
+            ]
+          },
+          "name": "Heavy Modular Cargo Frames",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Reinforced composite cargo shells scaling payload mass and transfer rates across all domains.",
+          "tags": [
+            "tier-2"
+          ]
+        },
+        {
+          "description": "Rare-earth multi-junction solar blankets delivering high power-to-mass ratios in vacuum and orbit.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "high-efficiency-solar",
+          "metadata": {
+            "research-points": 200,
+            "tier": 3,
+            "unlocks": [
+              "Solar Power Generators up to 38% cell efficiency",
+              "Solar array areas up to 4,000 m²"
+            ]
+          },
+          "name": "Multi-Junction Photovoltaics",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Rare-earth multi-junction solar blankets delivering high power-to-mass ratios in vacuum and orbit.",
+          "tags": [
+            "tier-3"
+          ]
+        },
+        {
+          "description": "Superconducting confinement coils expanding Fusion Torch jet power and exhaust velocity envelopes.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "high-isp-torch-nozzles",
+          "metadata": {
+            "research-points": 340,
+            "tier": 4,
+            "unlocks": [
+              "Expanded Fusion Torch design bounds",
+              "Interplanetary heavy freighter refits"
+            ]
+          },
+          "name": "High-Field Magnetic Torch Nozzles",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Superconducting confinement coils expanding Fusion Torch jet power and exhaust velocity envelopes.",
+          "tags": [
+            "tier-4"
+          ]
+        },
+        {
+          "description": "Autonomous excavation and fabrication controllers reducing human crew workload per tonne.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "industrial-automation",
+          "metadata": {
+            "research-points": 240,
+            "tier": 3,
+            "unlocks": [
+              "Automated drill & equipment designs (-35% labor)",
+              "Higher equipment uptime"
+            ]
+          },
+          "name": "Industrial Robotics & Telemetry",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Autonomous excavation and fabrication controllers reducing human crew workload per tonne.",
+          "tags": [
+            "tier-3"
+          ]
+        },
+        {
+          "description": "Integrated nuclear-heated drills and cryogenic separators built for Jovian and Saturnian moons.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "outer-sol-cryo-extraction",
+          "metadata": {
+            "research-points": 320,
+            "tier": 4,
+            "unlocks": [
+              "Max-scale cryo separators & pumps",
+              "Extreme-cold automated extraction assemblies"
+            ]
+          },
+          "name": "Outer-Sol Cryo-Industrial Rigs",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Integrated nuclear-heated drills and cryogenic separators built for Jovian and Saturnian moons.",
+          "tags": [
+            "tier-4"
+          ]
+        },
+        {
+          "description": "Heavy pressurized cargo rovers, graded roads, and local site power conduits.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "surface-logistics",
+          "metadata": {
+            "is-starter": true,
+            "research-points": 0,
+            "tier": 1,
+            "unlocks": [
+              "Cargo Rover (15 t)",
+              "Graded Roads & Power Conduits",
+              "Starter Cargo Modules (<=60 m³)"
+            ]
+          },
+          "name": "Terrestrial Cargo Logistics",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Heavy pressurized cargo rovers, graded roads, and local site power conduits.",
+          "tags": [
+            "tier-1"
+          ]
+        },
+        {
+          "description": "Multi-stage radial compressors for capturing Martian CO₂ and low-pressure volatiles.",
+          "homeLayerId": "layer-civilian-industrialization",
+          "id": "thin-atmosphere-harvesting",
+          "metadata": {
+            "research-points": 130,
+            "tier": 2,
+            "unlocks": [
+              "Gas Separator compression ratio up to 24:1",
+              "Min ambient pressure down to 0.004 bar"
+            ]
+          },
+          "name": "Thin-Atmosphere Compression",
+          "nodeTypeId": "tech-node",
+          "notes": "",
+          "sources": [],
+          "summary": "Multi-stage radial compressors for capturing Martian CO₂ and low-pressure volatiles.",
+          "tags": [
+            "tier-2"
+          ]
+        }
+      ],
+      "tags": [
+        "quasar-v1",
+        "civilian",
+        "technology"
+      ]
+    }
+  ],
+  "pack": {
+    "contentRevision": 1,
+    "dependencies": [],
+    "description": "Canonical Graph Studio export of Quasar.Simulation.TechnologyCatalog (14 nodes, 4 tiers).",
+    "formatVersion": 1,
+    "name": "Quasar Civilian Technology Catalog",
+    "namespace": "quasar.core.tech",
+    "packVersion": "1.0.0",
+    "projectId": "quasar-civilian-tech",
+    "tombstonedIds": []
+  },
+  "presentation": {
+    "layers": {
+      "layer-civilian-industrialization": {
+        "color": "#1e3a5f",
+        "height": 20,
+        "locked": false,
+        "opacity": 0.32,
+        "stackIndex": 0,
+        "stackZ": 0,
+        "visible": true,
+        "width": 28
+      }
+    },
+    "nodes": {
+      "basic-lunar-industry": {
+        "x": -9.75,
+        "y": 3.6
+      },
+      "bioregenerative-life-support": {
+        "x": -3.25,
+        "y": -7.2
+      },
+      "cislunar-freight-architectures": {
+        "x": 3.25,
+        "y": -5.4
+      },
+      "closed-loop-habitats": {
+        "x": -9.75,
+        "y": -3.6
+      },
+      "compact-fission-cores": {
+        "x": 3.25,
+        "y": 1.8
+      },
+      "cryo-fluid-handling": {
+        "x": -3.25,
+        "y": 3.6
+      },
+      "deep-drilling": {
+        "x": -3.25,
+        "y": 7.2
+      },
+      "heavy-cargo-frames": {
+        "x": -3.25,
+        "y": -3.6
+      },
+      "high-efficiency-solar": {
+        "x": 3.25,
+        "y": 5.4
+      },
+      "high-isp-torch-nozzles": {
+        "x": 9.75,
+        "y": 1.8
+      },
+      "industrial-automation": {
+        "x": 3.25,
+        "y": -1.8
+      },
+      "outer-sol-cryo-extraction": {
+        "x": 9.75,
+        "y": -1.8
+      },
+      "surface-logistics": {
+        "x": -9.75,
+        "y": 0
+      },
+      "thin-atmosphere-harvesting": {
+        "x": -3.25,
+        "y": 0
+      }
+    },
+    "references": [],
+    "savedViews": [
+      {
+        "cameraAlpha": 1.5707963267948966,
+        "cameraBeta": 1.0471975511965976,
+        "cameraRadius": 28,
+        "cameraTargetX": 0,
+        "cameraTargetY": 0,
+        "cameraTargetZ": 0,
+        "graphId": "civilian-industrialization",
+        "hiddenEdgeTypeIds": [],
+        "hiddenLayerIds": [],
+        "id": "view-default-3d",
+        "mode": "3d",
+        "name": "Overview 3D"
+      }
+    ]
+  },
+  "schema": {
+    "edgeTypes": [
+      {
+        "allowCycles": false,
+        "allowedSourceNodeTypeIds": [
+          "tech-node"
+        ],
+        "allowedTargetNodeTypeIds": [
+          "tech-node"
+        ],
+        "behaviorBinding": {
+          "bindingKey": "tech.prerequisite",
+          "kind": "supported-c-sharp",
+          "notes": "Enforced by TechnologyCatalog.ArePrerequisitesMet and SeededCampaign.StartTechnologyResearch."
+        },
+        "defaultStyle": {
+          "arrowHead": "arrow",
+          "color": "#7dd3fc",
+          "lineStyle": "solid",
+          "thickness": 2
+        },
+        "description": "Source technology must be unlocked before researching the target technology.",
+        "directionality": "directed",
+        "id": "requires",
+        "name": "Requires",
+        "participatesInProgression": true,
+        "propertyIds": [],
+        "scope": "both"
+      }
+    ],
+    "nodeTypes": [
+      {
+        "behaviorBinding": {
+          "bindingKey": "tech.civilian-node",
+          "kind": "supported-c-sharp",
+          "notes": "Maps to Quasar.Simulation.TechnologyNode."
+        },
+        "defaultStyle": {
+          "color": "#38bdf8",
+          "shape": "rounded-box",
+          "size": 1
+        },
+        "description": "A researchable node in Quasar's civilian industrialization DAG.",
+        "id": "tech-node",
+        "name": "Civilian Technology",
+        "propertyIds": [
+          "is-starter",
+          "research-points",
+          "tier",
+          "unlocks"
+        ]
+      }
+    ],
+    "propertyDefinitions": [
+      {
+        "defaultValue": false,
+        "description": "Unlocked automatically at campaign start.",
+        "id": "is-starter",
+        "name": "Starter Technology",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "boolean"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "min": 0,
+          "targetNodeTypeIds": []
+        },
+        "description": "Research points needed to complete this technology.",
+        "id": "research-points",
+        "name": "Research Points Required",
+        "required": true,
+        "targetKind": "node",
+        "unit": "RP",
+        "valueType": "decimal"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "max": 10,
+          "min": 1,
+          "targetNodeTypeIds": []
+        },
+        "description": "Visual progression tier from the existing civilian industrialization catalog.",
+        "id": "tier",
+        "name": "Tier",
+        "required": true,
+        "targetKind": "node",
+        "valueType": "integer"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "listItemType": "text",
+          "targetNodeTypeIds": []
+        },
+        "description": "Human-readable capability summaries unlocked by this technology.",
+        "id": "unlocks",
+        "name": "Unlock Descriptors",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "list"
+      }
+    ]
+  }
+}

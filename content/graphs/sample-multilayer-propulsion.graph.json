@@ -1,0 +1,646 @@
+{
+  "graphs": [
+    {
+      "description": "Illustrative multi-layer sample showing stacked topic planes, shortcut references, and typed cross-layer edges.",
+      "edges": [
+        {
+          "description": "",
+          "edgeTypeId": "substitutes",
+          "id": "edge-alt-1",
+          "label": "Low-power trade",
+          "sourceNodeId": "mat-carbon-composites",
+          "targetNodeId": "prop-hall-thrusters"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "edge-auto-1",
+          "sourceNodeId": "auto-sensor-fusion",
+          "targetNodeId": "auto-flight-guidance"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "edge-cross-1",
+          "label": "Superconducting coils",
+          "sourceNodeId": "mat-superconducting-alloys",
+          "targetNodeId": "prop-magnetic-nozzles"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "enables",
+          "id": "edge-cross-2",
+          "label": "Thermal rejection",
+          "sourceNodeId": "mat-carbon-composites",
+          "targetNodeId": "prop-torch-drives"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "informs",
+          "id": "edge-cross-3",
+          "label": "Field telemetry",
+          "sourceNodeId": "prop-magnetic-nozzles",
+          "targetNodeId": "auto-sensor-fusion"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "informs",
+          "id": "edge-cross-4",
+          "label": "Stability feedback",
+          "sourceNodeId": "auto-sensor-fusion",
+          "targetNodeId": "prop-magnetic-nozzles"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "edge-mat-1",
+          "sourceNodeId": "mat-vacuum-smelting",
+          "targetNodeId": "mat-carbon-composites"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "edge-mat-2",
+          "sourceNodeId": "mat-vacuum-smelting",
+          "targetNodeId": "mat-superconducting-alloys"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "edge-prop-1",
+          "sourceNodeId": "prop-hall-thrusters",
+          "targetNodeId": "prop-magnetic-nozzles"
+        },
+        {
+          "description": "",
+          "edgeTypeId": "requires",
+          "id": "edge-prop-2",
+          "sourceNodeId": "prop-magnetic-nozzles",
+          "targetNodeId": "prop-torch-drives"
+        }
+      ],
+      "id": "sample-layer-cake",
+      "layers": [
+        {
+          "description": "Closed-loop plasma diagnostics and autonomous flight guidance.",
+          "id": "layer-automation",
+          "name": "Telemetry & Automation",
+          "tags": [
+            "automation"
+          ]
+        },
+        {
+          "description": "Refractory alloys, radiators, and superconductors.",
+          "id": "layer-metallurgy",
+          "name": "Metallurgy & Materials",
+          "tags": [
+            "materials"
+          ]
+        },
+        {
+          "description": "Electric thrusters, magnetic nozzles, and fusion torches.",
+          "id": "layer-propulsion",
+          "name": "Propulsion Systems",
+          "tags": [
+            "propulsion"
+          ]
+        }
+      ],
+      "name": "Propulsion, Materials & Automation (Sample)",
+      "nodes": [
+        {
+          "description": "",
+          "homeLayerId": "layer-automation",
+          "id": "auto-flight-guidance",
+          "metadata": {
+            "domain-code": "AUT-02"
+          },
+          "name": "Autonomous Burn Guidance",
+          "nodeTypeId": "capability",
+          "notes": "",
+          "sources": [],
+          "summary": "Automated finite-burn thrust vectoring and propellant margin management.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-automation",
+          "id": "auto-sensor-fusion",
+          "metadata": {
+            "domain-code": "AUT-01"
+          },
+          "name": "Distributed Plasma Telemetry",
+          "nodeTypeId": "concept",
+          "notes": "",
+          "sources": [],
+          "summary": "Real-time closed-loop magnetic field diagnostics across engine coils.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-metallurgy",
+          "id": "mat-carbon-composites",
+          "metadata": {
+            "domain-code": "MAT-02",
+            "readiness-level": 5
+          },
+          "name": "Carbon-Carbon Radiators",
+          "nodeTypeId": "capability",
+          "notes": "",
+          "sources": [],
+          "summary": "High-emissivity structural radiators for megawatt-scale thermal rejection.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-metallurgy",
+          "id": "mat-superconducting-alloys",
+          "metadata": {
+            "domain-code": "MAT-03",
+            "is-keystone": true,
+            "operating-temp-k": {
+              "max": 95,
+              "min": 20
+            },
+            "primary-mentor-node": "mat-vacuum-smelting"
+          },
+          "name": "High-Field Superconducting Coils",
+          "nodeTypeId": "breakthrough",
+          "notes": "",
+          "sources": [],
+          "summary": "Radiation-tolerant superconducting tape supporting high-field magnetic nozzles.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-metallurgy",
+          "id": "mat-vacuum-smelting",
+          "metadata": {
+            "domain-code": "MAT-01",
+            "effort-points": 80,
+            "key-artifacts": [
+              "Refractory ingot",
+              "Low-void billet"
+            ],
+            "maturity-band": "industrial",
+            "operating-temp-k": {
+              "max": 2600,
+              "min": 1200
+            },
+            "readiness-level": 6
+          },
+          "name": "Vacuum Arc Smelting",
+          "nodeTypeId": "concept",
+          "notes": "",
+          "sources": [],
+          "summary": "Refining high-purity refractory alloys in low-gravity vacuum furnaces.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-propulsion",
+          "id": "prop-hall-thrusters",
+          "metadata": {
+            "domain-code": "PRP-01"
+          },
+          "name": "High-Power Hall Thrusters",
+          "nodeTypeId": "capability",
+          "notes": "",
+          "sources": [],
+          "summary": "Efficient electric propulsion for orbital tugs and slow freighters.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-propulsion",
+          "id": "prop-magnetic-nozzles",
+          "metadata": {
+            "domain-code": "PRP-02"
+          },
+          "name": "Magnetic Confinement Nozzles",
+          "nodeTypeId": "capability",
+          "notes": "",
+          "sources": [],
+          "summary": "Contactless plasma exhaust shaping for high-Isp fusion torches.",
+          "tags": []
+        },
+        {
+          "description": "",
+          "homeLayerId": "layer-propulsion",
+          "id": "prop-torch-drives",
+          "metadata": {
+            "domain-code": "PRP-03",
+            "is-keystone": true
+          },
+          "name": "Interplanetary Fusion Torch",
+          "nodeTypeId": "breakthrough",
+          "notes": "",
+          "sources": [],
+          "summary": "Sustained multi-hundred-kN fusion propulsion uniting plasma nozzles and high-temp radiators.",
+          "tags": []
+        }
+      ],
+      "tags": [
+        "sample",
+        "multilayer"
+      ]
+    }
+  ],
+  "pack": {
+    "contentRevision": 1,
+    "dependencies": [],
+    "description": "Clearly marked sample project demonstrating stacked topic layers, shortcut references, and typed cross-layer relationships.",
+    "formatVersion": 1,
+    "name": "Multi-Layer Propulsion Sample",
+    "namespace": "quasar.samples.multilayer",
+    "packVersion": "1.0.0",
+    "projectId": "sample-multilayer-propulsion",
+    "tombstonedIds": []
+  },
+  "presentation": {
+    "edgeAnchors": {
+      "edge-cross-1": {
+        "sourceReferenceId": "ref:mat-superconducting-alloys@layer-propulsion"
+      },
+      "edge-cross-3": {
+        "sourceReferenceId": "ref:prop-magnetic-nozzles@layer-automation"
+      }
+    },
+    "layers": {
+      "layer-automation": {
+        "color": "#047857",
+        "height": 14,
+        "locked": false,
+        "opacity": 0.28,
+        "stackIndex": 2,
+        "stackZ": 12,
+        "visible": true,
+        "width": 22
+      },
+      "layer-metallurgy": {
+        "color": "#b45309",
+        "height": 14,
+        "locked": false,
+        "opacity": 0.28,
+        "stackIndex": 0,
+        "stackZ": 0,
+        "visible": true,
+        "width": 22
+      },
+      "layer-propulsion": {
+        "color": "#0369a1",
+        "height": 14,
+        "locked": false,
+        "opacity": 0.28,
+        "stackIndex": 1,
+        "stackZ": 6,
+        "visible": true,
+        "width": 22
+      }
+    },
+    "nodes": {
+      "auto-flight-guidance": {
+        "x": 5,
+        "y": 0
+      },
+      "auto-sensor-fusion": {
+        "x": -2,
+        "y": 0
+      },
+      "mat-carbon-composites": {
+        "x": 2,
+        "y": 3
+      },
+      "mat-superconducting-alloys": {
+        "x": 2,
+        "y": -3
+      },
+      "mat-vacuum-smelting": {
+        "x": -6,
+        "y": 0
+      },
+      "prop-hall-thrusters": {
+        "x": -6,
+        "y": 2
+      },
+      "prop-magnetic-nozzles": {
+        "x": 1,
+        "y": 0
+      },
+      "prop-torch-drives": {
+        "x": 7,
+        "y": 1
+      }
+    },
+    "references": [
+      {
+        "canonicalNodeId": "mat-superconducting-alloys",
+        "graphId": "sample-layer-cake",
+        "hostLayerId": "layer-propulsion",
+        "id": "ref:mat-superconducting-alloys@layer-propulsion",
+        "x": -5,
+        "y": -3.5
+      },
+      {
+        "canonicalNodeId": "prop-magnetic-nozzles",
+        "graphId": "sample-layer-cake",
+        "hostLayerId": "layer-automation",
+        "id": "ref:prop-magnetic-nozzles@layer-automation",
+        "x": -7,
+        "y": 0
+      }
+    ],
+    "savedViews": [
+      {
+        "cameraAlpha": 1.5707963267948966,
+        "cameraBeta": 0.01,
+        "cameraRadius": 20,
+        "cameraTargetX": 0,
+        "cameraTargetY": 0,
+        "cameraTargetZ": 6,
+        "graphId": "sample-layer-cake",
+        "hiddenEdgeTypeIds": [],
+        "hiddenLayerIds": [],
+        "id": "view-propulsion-2d",
+        "isolatedLayerId": "layer-propulsion",
+        "mode": "2d",
+        "name": "Propulsion 2D"
+      },
+      {
+        "cameraAlpha": 1.5707963267948966,
+        "cameraBeta": 1.0471975511965976,
+        "cameraRadius": 24,
+        "cameraTargetX": 0,
+        "cameraTargetY": 0,
+        "cameraTargetZ": 6,
+        "graphId": "sample-layer-cake",
+        "hiddenEdgeTypeIds": [],
+        "hiddenLayerIds": [],
+        "id": "view-stack",
+        "mode": "3d",
+        "name": "Full 3D Stack"
+      }
+    ]
+  },
+  "schema": {
+    "edgeTypes": [
+      {
+        "allowCycles": false,
+        "allowedSourceNodeTypeIds": [],
+        "allowedTargetNodeTypeIds": [],
+        "behaviorBinding": {
+          "kind": "informational"
+        },
+        "defaultStyle": {
+          "arrowHead": "arrow",
+          "color": "#fbbf24",
+          "lineStyle": "dashed",
+          "thickness": 2
+        },
+        "description": "Cross-layer capability unlock hint.",
+        "directionality": "directed",
+        "id": "enables",
+        "name": "Enables",
+        "participatesInProgression": true,
+        "propertyIds": [],
+        "scope": "cross-layer-only"
+      },
+      {
+        "allowCycles": true,
+        "allowedSourceNodeTypeIds": [],
+        "allowedTargetNodeTypeIds": [],
+        "behaviorBinding": {
+          "kind": "informational"
+        },
+        "defaultStyle": {
+          "arrowHead": "open",
+          "color": "#a78bfa",
+          "lineStyle": "dotted",
+          "thickness": 1.6
+        },
+        "description": "Informational cross-pollination (cycles permitted).",
+        "directionality": "reciprocal",
+        "id": "informs",
+        "name": "Informs",
+        "participatesInProgression": false,
+        "propertyIds": [],
+        "scope": "both"
+      },
+      {
+        "allowCycles": false,
+        "allowedSourceNodeTypeIds": [],
+        "allowedTargetNodeTypeIds": [],
+        "behaviorBinding": {
+          "bindingKey": "tech.prerequisite",
+          "kind": "supported-c-sharp"
+        },
+        "defaultStyle": {
+          "arrowHead": "arrow",
+          "color": "#7dd3fc",
+          "lineStyle": "solid",
+          "thickness": 2.2
+        },
+        "description": "Hard prerequisite progression edge.",
+        "directionality": "directed",
+        "id": "requires",
+        "name": "Requires",
+        "participatesInProgression": true,
+        "propertyIds": [],
+        "scope": "both"
+      },
+      {
+        "allowCycles": true,
+        "allowedSourceNodeTypeIds": [],
+        "allowedTargetNodeTypeIds": [],
+        "behaviorBinding": {
+          "kind": "informational"
+        },
+        "defaultStyle": {
+          "arrowHead": "none",
+          "color": "#94a3b8",
+          "lineStyle": "dashed",
+          "thickness": 1.4
+        },
+        "description": "Alternative approach with undirected equivalence.",
+        "directionality": "undirected",
+        "id": "substitutes",
+        "name": "Substitutes",
+        "participatesInProgression": false,
+        "propertyIds": [],
+        "scope": "both"
+      }
+    ],
+    "nodeTypes": [
+      {
+        "defaultStyle": {
+          "color": "#f59e0b",
+          "shape": "octahedron",
+          "size": 1.2
+        },
+        "description": "High-leverage milestone enabling new branches.",
+        "id": "breakthrough",
+        "name": "Breakthrough",
+        "propertyIds": [
+          "domain-code",
+          "effort-points",
+          "is-keystone",
+          "key-artifacts",
+          "maturity-band",
+          "operating-temp-k",
+          "primary-mentor-node",
+          "readiness-level"
+        ]
+      },
+      {
+        "defaultStyle": {
+          "color": "#34d399",
+          "shape": "rounded-box",
+          "size": 1.05
+        },
+        "description": "Practical engineered capability or doctrine.",
+        "id": "capability",
+        "name": "Capability",
+        "propertyIds": [
+          "domain-code",
+          "effort-points",
+          "is-keystone",
+          "key-artifacts",
+          "maturity-band",
+          "operating-temp-k",
+          "primary-mentor-node",
+          "readiness-level"
+        ]
+      },
+      {
+        "defaultStyle": {
+          "color": "#60a5fa",
+          "shape": "sphere",
+          "size": 0.9
+        },
+        "description": "Foundational scientific or tactical idea.",
+        "id": "concept",
+        "name": "Concept",
+        "propertyIds": [
+          "domain-code",
+          "effort-points",
+          "is-keystone",
+          "key-artifacts",
+          "maturity-band",
+          "operating-temp-k",
+          "primary-mentor-node",
+          "readiness-level"
+        ]
+      }
+    ],
+    "propertyDefinitions": [
+      {
+        "constraints": {
+          "allowedValues": [],
+          "maxLength": 16,
+          "minLength": 2,
+          "pattern": "^[A-Z0-9-]+$",
+          "targetNodeTypeIds": []
+        },
+        "description": "Short alphanumeric code.",
+        "id": "domain-code",
+        "name": "Domain Code",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "text"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "min": 0,
+          "targetNodeTypeIds": []
+        },
+        "defaultValue": 100,
+        "description": "Estimated development effort.",
+        "id": "effort-points",
+        "name": "Effort",
+        "required": false,
+        "targetKind": "node",
+        "unit": "RP",
+        "valueType": "decimal"
+      },
+      {
+        "defaultValue": false,
+        "description": "Marks a pivotal cross-layer breakthrough.",
+        "id": "is-keystone",
+        "name": "Keystone",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "boolean"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "listItemType": "text",
+          "targetNodeTypeIds": []
+        },
+        "description": "Notable outputs enabled by this node.",
+        "id": "key-artifacts",
+        "name": "Key Artifacts",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "list"
+      },
+      {
+        "constraints": {
+          "allowedValues": [
+            "theoretical",
+            "experimental",
+            "industrial",
+            "mature"
+          ],
+          "targetNodeTypeIds": []
+        },
+        "defaultValue": "experimental",
+        "description": "Qualitative maturity classification.",
+        "id": "maturity-band",
+        "name": "Maturity Band",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "enum"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "max": 100000,
+          "min": 0,
+          "targetNodeTypeIds": []
+        },
+        "description": "Min/max operating temperature in kelvin.",
+        "id": "operating-temp-k",
+        "name": "Operating Temp Window",
+        "required": false,
+        "targetKind": "node",
+        "unit": "K",
+        "valueType": "range"
+      },
+      {
+        "description": "Optional canonical node reference for editorial cross-linking.",
+        "id": "primary-mentor-node",
+        "name": "Anchor Concept",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "reference"
+      },
+      {
+        "constraints": {
+          "allowedValues": [],
+          "max": 9,
+          "min": 1,
+          "targetNodeTypeIds": []
+        },
+        "defaultValue": 3,
+        "description": "Technology Readiness Level (1-9).",
+        "id": "readiness-level",
+        "name": "TRL",
+        "required": false,
+        "targetKind": "node",
+        "valueType": "integer"
+      }
+    ]
+  }
+}

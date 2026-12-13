@@ -1,5 +1,33 @@
 # Quasar decision record
 
+## Approved — Graph Studio V1 hosting, isolation, and phased roadmap (2026-12-12)
+
+**Status: Approved by owner; Milestone 1 (architecture, C# contracts/validator, 14-tech parity bridge, and fixtures) implemented.**
+Authorized execution of [issue #153](https://github.com/Docbuchanan84/Quasar/issues/153)
+under the 5-milestone plan documented in
+[Graph Studio architecture](GRAPH_STUDIO_ARCHITECTURE.md):
+
+- **Hosting inside `Quasar.Server` (ChatGPT Sites declined):** Host Graph Studio
+  directly inside `Quasar.Server` at `/graph-studio/` (linked from Developer
+  Tools) so desktop and iPhone Tailscale use share one origin and URL with native
+  `.NET 10` C# validation parity. ChatGPT Sites was evaluated and declined due to
+  lack of `.NET 10` runtime execution and separate platform/quota coupling.
+- **Strict isolation from campaign state:** Store authoring drafts, named
+  revisions, and publish jobs in a separate SQLite file
+  (`%LOCALAPPDATA%\Quasar\graph-studio\studio.db`) behind `/api/graph-studio/*`,
+  with zero coupling to `LabSession`, `UniverseSession`, or live campaign saves.
+- **Unified Babylon.js 3D/2D rendering & lean C# core:** Reuse installed
+  `@babylonjs/core` 9.35.0 for both 3D stacked layer-cake and isolated 2D
+  top-down orthographic views (keeping PixiJS as a swap-in fallback seam). Place
+  the dependency-free C# graph model, deterministic JSON codec, validator, impact
+  analyzer, and 14-tech catalog parity bridge in `src/Quasar.Simulation/Graphs/`.
+- **Publishing & content boundaries:** Allowlisted repository content path
+  `content/graphs/*.graph.json`, dedicated publisher branch prefix
+  `graph-studio/<slug>` (separate from `codex/*` and `agy/*`), explicit PR
+  review with passing `verify` CI, and no automatic merge or deployment. Existing
+  `TechnologyCatalog.cs` remains the live runtime source in Milestone 1; safe
+  validated loading of accepted graphs for playtesting lands in Milestone 4.
+
 ## Approved — Economy Gameplay V1 architecture, Sol surface parity, and phased roadmap (2026-12-07)
 
 **Status: Approved by owner ("Proceed according to your best recommendations"); Phases A–G implemented and verified (pending physical iPhone 17 Pro Safari owner acceptance & separate deployment authorization).**

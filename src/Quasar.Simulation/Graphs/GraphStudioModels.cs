@@ -1,0 +1,307 @@
+using System.Collections.Immutable;
+using System.Text.Json;
+
+namespace Quasar.Simulation.Graphs;
+
+/// <summary>Version constants and well-known supported C# behavior bindings for Graph Studio V1.</summary>
+public static class GraphStudioFormat
+{
+    public const int CurrentFormatVersion = 1;
+
+    /// <summary>Supported C# behavior binding key for prerequisite edges in the technology DAG.</summary>
+    public const string BindingTechPrerequisite = "tech.prerequisite";
+
+    /// <summary>Supported C# behavior binding key for civilian technology nodes.</summary>
+    public const string BindingCivilianTechnology = "tech.civilian-node";
+
+    public static ImmutableHashSet<string> SupportedCSharpBindings { get; } = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
+        BindingTechPrerequisite,
+        BindingCivilianTechnology);
+}
+
+public enum GraphEntityTargetKind
+{
+    Project,
+    Graph,
+    Layer,
+    Node,
+    Edge,
+    Reference,
+}
+
+public enum GraphPropertyValueType
+{
+    Text,
+    Integer,
+    Decimal,
+    Boolean,
+    Enum,
+    Reference,
+    Range,
+    List,
+}
+
+public enum GraphEdgeDirectionality
+{
+    Directed,
+    Undirected,
+    Reciprocal,
+}
+
+public enum GraphEdgeScope
+{
+    LocalOnly,
+    CrossLayerOnly,
+    Both,
+}
+
+public enum GraphBehaviorBindingKind
+{
+    Informational,
+    SupportedCSharp,
+    FutureUnimplemented,
+}
+
+public enum GraphValidationSeverity
+{
+    Error,
+    Warning,
+}
+
+public sealed record GraphPackDependency(
+    string Namespace,
+    string MinVersion);
+
+public sealed record GraphPackHeader(
+    int FormatVersion,
+    string ProjectId,
+    string Name,
+    string Description,
+    string Namespace,
+    string PackVersion,
+    long ContentRevision,
+    ImmutableArray<GraphPackDependency> Dependencies = default,
+    ImmutableArray<string> TombstonedIds = default,
+    ImmutableDictionary<string, JsonElement>? Metadata = null);
+
+public sealed record GraphBehaviorBinding(
+    GraphBehaviorBindingKind Kind,
+    string? BindingKey = null,
+    string? Notes = null);
+
+public sealed record GraphNodeStyle(
+    string Color,
+    string Shape,
+    double Size);
+
+public sealed record GraphNodeStyleOverride(
+    string? Color = null,
+    string? Shape = null,
+    double? Size = null);
+
+public sealed record GraphEdgeStyle(
+    string Color,
+    string LineStyle,
+    double Thickness,
+    string ArrowHead);
+
+public sealed record GraphEdgeStyleOverride(
+    string? Color = null,
+    string? LineStyle = null,
+    double? Thickness = null,
+    string? ArrowHead = null);
+
+public sealed record GraphPropertyConstraints(
+    double? Min = null,
+    double? Max = null,
+    int? MinLength = null,
+    int? MaxLength = null,
+    string? Pattern = null,
+    ImmutableArray<string> AllowedValues = default,
+    GraphPropertyValueType? ListItemType = null,
+    ImmutableArray<string> TargetNodeTypeIds = default);
+
+public sealed record GraphPropertyDefinition(
+    string Id,
+    string Name,
+    string Description,
+    GraphEntityTargetKind TargetKind,
+    GraphPropertyValueType ValueType,
+    string? Unit = null,
+    bool Required = false,
+    JsonElement? DefaultValue = null,
+    GraphPropertyConstraints? Constraints = null);
+
+public sealed record GraphNodeType(
+    string Id,
+    string Name,
+    string Description,
+    GraphNodeStyle DefaultStyle,
+    ImmutableArray<string> PropertyIds = default,
+    GraphBehaviorBinding? BehaviorBinding = null);
+
+public sealed record GraphEdgeType(
+    string Id,
+    string Name,
+    string Description,
+    GraphEdgeDirectionality Directionality,
+    GraphEdgeScope Scope,
+    bool ParticipatesInProgression,
+    bool AllowCycles,
+    GraphBehaviorBinding BehaviorBinding,
+    GraphEdgeStyle DefaultStyle,
+    ImmutableArray<string> AllowedSourceNodeTypeIds = default,
+    ImmutableArray<string> AllowedTargetNodeTypeIds = default,
+    ImmutableArray<string> PropertyIds = default);
+
+public sealed record GraphSchema(
+    ImmutableArray<GraphNodeType> NodeTypes = default,
+    ImmutableArray<GraphEdgeType> EdgeTypes = default,
+    ImmutableArray<GraphPropertyDefinition> PropertyDefinitions = default);
+
+public sealed record GraphLayer(
+    string Id,
+    string Name,
+    string Description = "",
+    ImmutableArray<string> Tags = default,
+    ImmutableDictionary<string, JsonElement>? Metadata = null);
+
+public sealed record GraphNode(
+    string Id,
+    string HomeLayerId,
+    string NodeTypeId,
+    string Name,
+    string Summary = "",
+    string Description = "",
+    ImmutableArray<string> Tags = default,
+    ImmutableArray<string> Sources = default,
+    string Notes = "",
+    ImmutableDictionary<string, JsonElement>? Metadata = null);
+
+public sealed record GraphEdge(
+    string Id,
+    string SourceNodeId,
+    string TargetNodeId,
+    string EdgeTypeId,
+    string? Label = null,
+    string Description = "",
+    ImmutableDictionary<string, JsonElement>? Metadata = null);
+
+public sealed record GraphDefinition(
+    string Id,
+    string Name,
+    string Description = "",
+    ImmutableArray<string> Tags = default,
+    ImmutableDictionary<string, JsonElement>? Metadata = null,
+    ImmutableArray<GraphLayer> Layers = default,
+    ImmutableArray<GraphNode> Nodes = default,
+    ImmutableArray<GraphEdge> Edges = default);
+
+public sealed record GraphLayerPresentation(
+    int StackIndex,
+    double StackZ,
+    double Width,
+    double Height,
+    string Color,
+    double Opacity,
+    bool Visible = true,
+    bool Locked = false);
+
+public sealed record GraphNodePresentation(
+    double X,
+    double Y,
+    GraphNodeStyleOverride? StyleOverride = null);
+
+/// <summary>
+/// Shortcut placement of a canonical node onto another layer. Carries presentation placement and
+/// optional style/metadata overrides only; it is never a second semantic node or unlock.
+/// </summary>
+public sealed record GraphNodeReference(
+    string Id,
+    string GraphId,
+    string CanonicalNodeId,
+    string HostLayerId,
+    double X,
+    double Y,
+    GraphNodeStyleOverride? StyleOverride = null,
+    ImmutableDictionary<string, JsonElement>? Metadata = null);
+
+/// <summary>
+/// Optional visual anchor associating an edge with specific shortcut reference placements while
+/// the semantic GraphEdge retains canonical node IDs.
+/// </summary>
+public sealed record GraphEdgeAnchor(
+    string? SourceReferenceId = null,
+    string? TargetReferenceId = null,
+    GraphEdgeStyleOverride? StyleOverride = null);
+
+public sealed record GraphSavedView(
+    string Id,
+    string Name,
+    string GraphId,
+    string Mode,
+    string? IsolatedLayerId,
+    double CameraTargetX,
+    double CameraTargetY,
+    double CameraTargetZ,
+    double CameraAlpha,
+    double CameraBeta,
+    double CameraRadius,
+    ImmutableArray<string> HiddenLayerIds = default,
+    ImmutableArray<string> HiddenEdgeTypeIds = default);
+
+public sealed record GraphPresentation(
+    ImmutableDictionary<string, GraphLayerPresentation>? Layers = null,
+    ImmutableDictionary<string, GraphNodePresentation>? Nodes = null,
+    ImmutableArray<GraphNodeReference> References = default,
+    ImmutableDictionary<string, GraphEdgeAnchor>? EdgeAnchors = null,
+    ImmutableArray<GraphSavedView> SavedViews = default);
+
+public sealed record GraphProjectDocument(
+    GraphPackHeader Pack,
+    GraphSchema Schema,
+    ImmutableArray<GraphDefinition> Graphs,
+    GraphPresentation Presentation,
+    ImmutableDictionary<string, JsonElement>? Extensions = null);
+
+public sealed record GraphValidationIssue(
+    GraphValidationSeverity Severity,
+    string Code,
+    string Message,
+    string? GraphId = null,
+    string? EntityId = null,
+    string? PropertyId = null);
+
+public sealed record GraphValidationReport(
+    ImmutableArray<GraphValidationIssue> Issues)
+{
+    public bool HasErrors => !Issues.IsDefaultOrEmpty && Issues.Any(i => i.Severity == GraphValidationSeverity.Error);
+    public bool HasWarnings => !Issues.IsDefaultOrEmpty && Issues.Any(i => i.Severity == GraphValidationSeverity.Warning);
+    public bool IsValidForDraft => !HasErrors;
+    public bool RequiresDeveloperReview => !Issues.IsDefaultOrEmpty && Issues.Any(i => i.Code == "future-binding-review");
+}
+
+public sealed record GraphDeletionImpact(
+    string TargetKind,
+    string TargetId,
+    ImmutableArray<string> AffectedNodeIds,
+    ImmutableArray<string> AffectedEdgeIds,
+    ImmutableArray<string> AffectedReferenceIds,
+    ImmutableArray<string> AffectedMetadataOwners)
+{
+    public bool HasImpact =>
+        !AffectedNodeIds.IsDefaultOrEmpty
+        || !AffectedEdgeIds.IsDefaultOrEmpty
+        || !AffectedReferenceIds.IsDefaultOrEmpty
+        || !AffectedMetadataOwners.IsDefaultOrEmpty;
+}
+
+public sealed record GraphSchemaChangeImpact(
+    string SchemaElementKind,
+    string SchemaElementId,
+    ImmutableArray<string> AffectedEntityIds,
+    string Summary)
+{
+    public bool HasImpact => !AffectedEntityIds.IsDefaultOrEmpty;
+}
