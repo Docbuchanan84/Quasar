@@ -13,9 +13,10 @@ public static class QuasarHost
 {
     public static void Main(string[] args) => Build(args).Run();
 
-    public static WebApplication Build(string[] args)
+    public static WebApplication Build(string[] args) => Build(WebApplication.CreateBuilder(args));
+
+    public static WebApplication Build(WebApplicationBuilder builder)
     {
-        var builder = WebApplication.CreateBuilder(args);
         builder.Services.AddSingleton(TimeProvider.System);
         var paths = PersistencePaths.Resolve(builder.Environment, builder.Configuration);
         var settings = PersistenceSettings.Read(paths.SettingsFile);

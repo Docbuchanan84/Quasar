@@ -1,5 +1,19 @@
 # Development log
 
+## 2026-12-13 — Quasar MCP for Codex and Antigravity
+
+- Added a local stdio bridge for campaign inspection, route discovery,
+  API reads and commands, campaign resume, disposable campaign creation, and
+  one-shot time advancement. Disposable playtests use the regular game API
+  pipeline with independent temporary campaign and Graph Studio stores.
+- Added optional live gameplay through the owner's Tailscale HTTPS origin,
+  a Windows installer for both clients, and the [playtest guide](QUASAR_MCP.md)
+  and copyable skill.
+- Standard verification exercises both campaign families through MCP, including
+  a Sol course preview and commit, rejection of a stale order, and clock
+  advancement. Next, capture repeatable scenarios for mechanics that need
+  coverage across several game commands.
+
 ## 2026-12-12 — Graph Studio V1 Milestones 2–5: Authoring Backend, 3D/2D Babylon PWA, GitHub Publishing & Scale Verification (#153)
 
 - **Isolated SQLite authoring backend & GitHub publisher (`src/Quasar.Server/GraphStudio/GraphStudioStore.cs`, `GraphStudioGitHubPublisher.cs`, `GraphStudioEndpoints.cs`, `Program.cs`, `TechnologyGraph.cs`):**

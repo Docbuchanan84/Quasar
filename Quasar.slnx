@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Quasar.Mcp/Quasar.Mcp.csproj" />
     <Project Path="src/Quasar.Server/Quasar.Server.csproj" />
     <Project Path="src/Quasar.Simulation/Quasar.Simulation.csproj" />
   </Folder>

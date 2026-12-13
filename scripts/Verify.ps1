@@ -7,6 +7,7 @@ try {
     Invoke-QuasarCommand dotnet restore Quasar.slnx --locked-mode
     Invoke-QuasarCommand dotnet build Quasar.slnx --no-restore --configuration Release
     Invoke-QuasarCommand dotnet test Quasar.slnx --no-build --no-restore --configuration Release
+    Invoke-QuasarCommand node scripts/Test-QuasarMcp.mjs (Get-Command dotnet).Source
     Invoke-QuasarCommand dotnet format Quasar.slnx --no-restore --verify-no-changes
     Push-Location 'src/Quasar.Client'
     try {
