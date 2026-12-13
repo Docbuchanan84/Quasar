@@ -39,6 +39,7 @@ type PendingDeleteAction =
 
 export default function GraphStudioApp() {
   const viewportRef = useRef<GraphViewportHandle>(null)
+  const editGenRef = useRef(0)
   const [projects, setProjects] = useState<GraphProjectSummary[]>([])
   const [activeProjectId, setActiveProjectId] = useState<string>('')
   const [doc, setDoc] = useState<GraphProjectDocument | null>(null)
@@ -164,6 +165,7 @@ export default function GraphStudioApp() {
         if (!prev) return prev
         const next = updater(prev)
         if (next === prev) return prev
+        editGenRef.current += 1
         if (recordUndo) {
           setPast((p) => [...p.slice(-60), prev])
           setFuture([])
@@ -176,18 +178,22 @@ export default function GraphStudioApp() {
   )
 
   const saveNow = useCallback(
-    async (docToSave?: GraphProjectDocument) => {
+    async (docToSave?: GraphProjectDocument): Promise<boolean> => {
       const targetDoc = docToSave ?? doc
-      if (!targetDoc || !activeProjectId || !revisionToken || isBenchmarkOverlay) return
+      if (!targetDoc || !activeProjectId || !revisionToken || isBenchmarkOverlay) return true
+      const savedGen = editGenRef.current
       setSaving(true)
       try {
         const saved = await graphStudioApi.saveDraft(activeProjectId, revisionToken, targetDoc)
         setRevisionToken(saved.revisionToken)
         setTechParity({ available: saved.technologyParityAvailable, count: saved.compiledTechnologyCount })
-        setDirty(false)
+        if (editGenRef.current === savedGen) {
+          setDirty(false)
+        }
         setConflictBanner(null)
         setStatusMessage(`Saved r${saved.document.pack.contentRevision} (${new Date(saved.updatedUtc).toLocaleTimeString()})`)
         setProjects(await graphStudioApi.listProjects())
+        return true
       } catch (err) {
         if (err instanceof ConcurrencyConflictError) {
           setConflictBanner(err.message)
@@ -195,6 +201,7 @@ export default function GraphStudioApp() {
         } else {
           setStatusMessage(err instanceof Error ? err.message : 'Save failed.')
         }
+        return false
       } finally {
         setSaving(false)
       }
@@ -202,14 +209,14 @@ export default function GraphStudioApp() {
     [activeProjectId, doc, isBenchmarkOverlay, revisionToken],
   )
 
-  // Debounced autosave (1.2s after last edit)
+  // Debounced autosave (1.2s after last edit; re-fires cleanly if edits occurred while a save was in flight)
   useEffect(() => {
-    if (!dirty || !doc || isBenchmarkOverlay || conflictBanner) return
+    if (!dirty || saving || !doc || isBenchmarkOverlay || conflictBanner) return
     const timer = window.setTimeout(() => {
       void saveNow(doc)
     }, 1200)
     return () => window.clearTimeout(timer)
-  }, [dirty, doc, isBenchmarkOverlay, conflictBanner, saveNow])
+  }, [dirty, saving, doc, isBenchmarkOverlay, conflictBanner, saveNow])
 
   const handleUndo = useCallback(() => {
     if (past.length === 0 || !doc) return
@@ -569,6 +576,22 @@ export default function GraphStudioApp() {
     }
   }
 
+  const stripDeletedReferenceAnchors = (
+    anchors: GraphProjectDocument['presentation']['edgeAnchors'],
+    deletedRefIds: ReadonlySet<string>,
+  ): GraphProjectDocument['presentation']['edgeAnchors'] => {
+    if (deletedRefIds.size === 0) return anchors
+    const next: GraphProjectDocument['presentation']['edgeAnchors'] = {}
+    for (const [edgeId, anchor] of Object.entries(anchors)) {
+      const src = anchor.sourceReferenceId && deletedRefIds.has(anchor.sourceReferenceId) ? null : anchor.sourceReferenceId ?? null
+      const dst = anchor.targetReferenceId && deletedRefIds.has(anchor.targetReferenceId) ? null : anchor.targetReferenceId ?? null
+      if (src || dst || anchor.styleOverride) {
+        next[edgeId] = { ...anchor, sourceReferenceId: src, targetReferenceId: dst }
+      }
+    }
+    return next
+  }
+
   const executePendingDelete = (modeChoice: 'cascade' | 'reassign') => {
     if (!pendingDelete || !doc || !activeGraph) return
     if (pendingDelete.kind === 'node') {
@@ -579,6 +602,7 @@ export default function GraphStudioApp() {
         const remEdges = activeGraph.edges.filter((e) => e.sourceNodeId === nid || e.targetNodeId === nid).map((e) => e.id)
         const nextAnchors = { ...d.presentation.edgeAnchors }
         for (const eid of remEdges) delete nextAnchors[eid]
+        const remRefs = new Set(d.presentation.references.filter((r) => r.canonicalNodeId === nid).map((r) => r.id))
         return {
           ...d,
           pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), nid])] },
@@ -594,8 +618,8 @@ export default function GraphStudioApp() {
           presentation: {
             ...d.presentation,
             nodes: nextNodesPres,
-            references: d.presentation.references.filter((r) => r.canonicalNodeId !== nid),
-            edgeAnchors: nextAnchors,
+            references: d.presentation.references.filter((r) => !remRefs.has(r.id)),
+            edgeAnchors: stripDeletedReferenceAnchors(nextAnchors, remRefs),
           },
         }
       })
@@ -606,6 +630,15 @@ export default function GraphStudioApp() {
         const nextLayerPres = { ...d.presentation.layers }
         delete nextLayerPres[lid]
         if (modeChoice === 'reassign' && reassignLayerId) {
+          const removedRefs = new Set(
+            d.presentation.references
+              .filter(
+                (r) =>
+                  r.hostLayerId === lid ||
+                  (r.hostLayerId === reassignLayerId && pendingDelete.impact.affectedNodeIds.includes(r.canonicalNodeId)),
+              )
+              .map((r) => r.id),
+          )
           return {
             ...d,
             pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), lid])] },
@@ -621,15 +654,21 @@ export default function GraphStudioApp() {
             presentation: {
               ...d.presentation,
               layers: nextLayerPres,
-              references: d.presentation.references.filter(
-                (r) => r.hostLayerId !== lid && !(r.hostLayerId === reassignLayerId && pendingDelete.impact.affectedNodeIds.includes(r.canonicalNodeId)),
-              ),
+              references: d.presentation.references.filter((r) => !removedRefs.has(r.id)),
+              edgeAnchors: stripDeletedReferenceAnchors(d.presentation.edgeAnchors, removedRefs),
             },
           }
         }
         const doomedNodes = new Set(activeGraph.nodes.filter((n) => n.homeLayerId === lid).map((n) => n.id))
+        const removedRefs = new Set(
+          d.presentation.references.filter((r) => r.hostLayerId === lid || doomedNodes.has(r.canonicalNodeId)).map((r) => r.id),
+        )
         const nextNodePres = { ...d.presentation.nodes }
         for (const nid of doomedNodes) delete nextNodePres[nid]
+        const nextAnchors = { ...d.presentation.edgeAnchors }
+        for (const e of activeGraph.edges) {
+          if (doomedNodes.has(e.sourceNodeId) || doomedNodes.has(e.targetNodeId)) delete nextAnchors[e.id]
+        }
         return {
           ...d,
           pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), lid, ...doomedNodes])] },
@@ -647,7 +686,8 @@ export default function GraphStudioApp() {
             ...d.presentation,
             layers: nextLayerPres,
             nodes: nextNodePres,
-            references: d.presentation.references.filter((r) => r.hostLayerId !== lid && !doomedNodes.has(r.canonicalNodeId)),
+            references: d.presentation.references.filter((r) => !removedRefs.has(r.id)),
+            edgeAnchors: stripDeletedReferenceAnchors(nextAnchors, removedRefs),
           },
         }
       })
@@ -972,7 +1012,17 @@ export default function GraphStudioApp() {
                 isolatedLayerId={isolatedLayerId}
                 selection={selection}
                 busy={busy}
-                onSwitchProject={(pid) => void loadProject(pid)}
+                onSwitchProject={(pid) => {
+                  void (async () => {
+                    if (dirty && !isBenchmarkOverlay) {
+                      const savedOk = await saveNow()
+                      if (!savedOk && !window.confirm('Could not save pending changes. Switch projects and discard unsaved edits?')) {
+                        return
+                      }
+                    }
+                    await loadProject(pid)
+                  })()
+                }}
                 onCreateProject={(template, name, importJson) => {
                   setBusy(true)
                   void graphStudioApi
@@ -1218,11 +1268,13 @@ export default function GraphStudioApp() {
                 onRequestDeleteNode={(nid) => void requestDeleteNode(nid)}
                 onRequestDeleteLayer={(lid) => void requestDeleteLayer(lid)}
                 onDeleteReference={(refId) => {
+                  const deleted = new Set([refId])
                   commitDocEdit((d) => ({
                     ...d,
                     presentation: {
                       ...d.presentation,
                       references: d.presentation.references.filter((r) => r.id !== refId),
+                      edgeAnchors: stripDeletedReferenceAnchors(d.presentation.edgeAnchors, deleted),
                     },
                   }))
                   setSelection({ kind: 'graph', graphId: activeGraph.id })
@@ -1272,6 +1324,11 @@ export default function GraphStudioApp() {
                   commitDocEdit((d) => {
                     const nextNodePres = { ...d.presentation.nodes }
                     for (const nid of idSet) delete nextNodePres[nid]
+                    const removedRefs = new Set(d.presentation.references.filter((r) => idSet.has(r.canonicalNodeId)).map((r) => r.id))
+                    const nextAnchors = { ...d.presentation.edgeAnchors }
+                    for (const e of activeGraph.edges) {
+                      if (idSet.has(e.sourceNodeId) || idSet.has(e.targetNodeId)) delete nextAnchors[e.id]
+                    }
                     return {
                       ...d,
                       pack: { ...d.pack, tombstonedIds: [...new Set([...(d.pack.tombstonedIds ?? []), ...idSet])] },
@@ -1287,7 +1344,8 @@ export default function GraphStudioApp() {
                       presentation: {
                         ...d.presentation,
                         nodes: nextNodePres,
-                        references: d.presentation.references.filter((r) => !idSet.has(r.canonicalNodeId)),
+                        references: d.presentation.references.filter((r) => !removedRefs.has(r.id)),
+                        edgeAnchors: stripDeletedReferenceAnchors(nextAnchors, removedRefs),
                       },
                     }
                   })
@@ -1311,7 +1369,7 @@ export default function GraphStudioApp() {
                 onSelectIssueTarget={handleSelectIssueTarget}
                 onSaveNamedRevision={(label, note) => {
                   void (async () => {
-                    if (dirty) await saveNow()
+                    if (dirty && !(await saveNow())) return
                     await graphStudioApi.createRevision(activeProjectId, label, note)
                     setRevisions(await graphStudioApi.listRevisions(activeProjectId))
                     setStatusMessage(`Saved revision "${label}".`)
@@ -1338,7 +1396,7 @@ export default function GraphStudioApp() {
                 }}
                 onApplyToLiveTest={() => {
                   void (async () => {
-                    if (dirty) await saveNow()
+                    if (dirty && !(await saveNow())) return
                     try {
                       const res = await graphStudioApi.applyTestTech(activeProjectId)
                       await refreshRuntimeTech()
@@ -1356,11 +1414,15 @@ export default function GraphStudioApp() {
                   })()
                 }}
                 onPreviewPublish={async (slug) => {
-                  if (dirty) await saveNow()
+                  if (dirty && !(await saveNow())) {
+                    throw new Error('Could not save your latest edits before previewing publication. Resolve the save error first.')
+                  }
                   return graphStudioApi.previewPublish(activeProjectId, slug)
                 }}
                 onSubmitPublish={async (slug, baseSha, title, notes) => {
-                  if (dirty) await saveNow()
+                  if (dirty && !(await saveNow())) {
+                    throw new Error('Could not save your latest edits before submitting the pull request. Resolve the save error first.')
+                  }
                   await graphStudioApi.submitPublish(activeProjectId, {
                     targetSlug: slug,
                     expectedBaseSha: baseSha,
