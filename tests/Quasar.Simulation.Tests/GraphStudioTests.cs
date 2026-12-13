@@ -831,6 +831,93 @@ public sealed class GraphStudioTests
         }
     }
 
+    [Fact]
+    public void RecursiveNestedBoards_ValidateAncestryContainmentOverlapExemptionAndSubtreeImpact()
+    {
+        var doc = TechnologyCatalogGraphBridge.CreateMultiBoardSample();
+        var g = doc.Graphs[0];
+        var parentId = g.Boards[0].Id;
+        var layerId = g.Boards[0].LayerId;
+        var parentPres = doc.Presentation.Boards![parentId];
+
+        // Add 3-level nested hierarchy: parent -> child -> grandchild inside parent bounds
+        var child = new GraphBoard("b-child", layerId, "Nuclear Physics", ParentBoardId: parentId);
+        var grand = new GraphBoard("b-grand", layerId, "Fusion Physics", ParentBoardId: "b-child");
+        var childPres = new GraphBoardPresentation(parentPres.OriginX, parentPres.OriginY, parentPres.Width * 0.6, parentPres.Height * 0.6, "#0284c7", 0.34);
+        var grandPres = new GraphBoardPresentation(parentPres.OriginX, parentPres.OriginY, parentPres.Width * 0.3, parentPres.Height * 0.3, "#7c3aed", 0.38);
+        var childNode = new GraphNode(
+            "n-fusion",
+            "b-grand",
+            "concept",
+            "D-T Confinement",
+            Metadata: ImmutableDictionary<string, JsonElement>.Empty.Add("domain-code", GraphStudioCodec.ToJsonElement("FUS-01")));
+
+        var nestedDoc = doc with
+        {
+            Graphs = [g with { Boards = g.Boards.Add(child).Add(grand), Nodes = g.Nodes.Add(childNode) }],
+            Presentation = doc.Presentation with
+            {
+                Boards = doc.Presentation.Boards.Add("b-child", childPres).Add("b-grand", grandPres),
+                Nodes = doc.Presentation.Nodes!.Add("n-fusion", new GraphNodePresentation(0, 0)),
+            },
+        };
+
+        var report = GraphStudioValidator.Validate(nestedDoc);
+        Assert.False(report.HasErrors);
+        Assert.DoesNotContain(report.Issues, i => i.Code == "board-overlap");
+        Assert.DoesNotContain(report.Issues, i => i.Code == "child-board-out-of-bounds");
+
+        // Round-trip preserves ParentBoardId deterministically
+        var rt = GraphStudioCodec.Deserialize(GraphStudioCodec.Serialize(nestedDoc));
+        Assert.Equal(parentId, rt.Graphs[0].Boards.Single(b => b.Id == "b-child").ParentBoardId);
+        Assert.Equal("b-child", rt.Graphs[0].Boards.Single(b => b.Id == "b-grand").ParentBoardId);
+
+        // Moving grandchild outside child emits child-board-out-of-bounds warning
+        var escaped = nestedDoc with
+        {
+            Presentation = nestedDoc.Presentation with
+            {
+                Boards = nestedDoc.Presentation.Boards!.SetItem("b-grand", grandPres with { OriginX = parentPres.OriginX + 50 }),
+            },
+        };
+        Assert.Contains(GraphStudioValidator.Validate(escaped).Issues, i => i.Code == "child-board-out-of-bounds" && i.EntityId == "b-grand");
+
+        // Deleting parent analyzes all recursive descendants and their nodes
+        var impact = GraphStudioValidator.AnalyzeBoardDeletion(nestedDoc, g.Id, parentId);
+        Assert.Contains("b-child", impact.AffectedBoardIds);
+        Assert.Contains("b-grand", impact.AffectedBoardIds);
+        Assert.Contains("n-fusion", impact.AffectedNodeIds);
+
+        // Reject self-parent, cycle, dangling parent, and cross-layer parent
+        var selfDoc = nestedDoc with
+        {
+            Graphs = [nestedDoc.Graphs[0] with
+            {
+                Boards = nestedDoc.Graphs[0].Boards.Select(b => b.Id == "b-child" ? b with { ParentBoardId = "b-child" } : b).ToImmutableArray(),
+            }],
+        };
+        Assert.Contains(GraphStudioValidator.Validate(selfDoc).Issues, i => i.Code == "self-parent-board");
+
+        var cycleDoc = nestedDoc with
+        {
+            Graphs = [nestedDoc.Graphs[0] with
+            {
+                Boards = nestedDoc.Graphs[0].Boards.Select(b => b.Id == parentId ? b with { ParentBoardId = "b-grand" } : b).ToImmutableArray(),
+            }],
+        };
+        Assert.Contains(GraphStudioValidator.Validate(cycleDoc).Issues, i => i.Code == "parent-board-cycle");
+
+        var otherLayerBoardId = g.Boards.First(b => b.LayerId != layerId).Id;
+        var crossLayerDoc = nestedDoc with
+        {
+            Graphs = [nestedDoc.Graphs[0] with
+            {
+                Boards = nestedDoc.Graphs[0].Boards.Select(b => b.Id == "b-child" ? b with { ParentBoardId = otherLayerBoardId } : b).ToImmutableArray(),
+            }],
+        };
+        Assert.Contains(GraphStudioValidator.Validate(crossLayerDoc).Issues, i => i.Code == "cross-layer-parent-board");
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

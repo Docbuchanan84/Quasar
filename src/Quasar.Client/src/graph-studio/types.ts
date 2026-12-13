@@ -140,6 +140,7 @@ export type GraphLayer = {
 export type GraphBoard = {
   id: string
   layerId: string
+  parentBoardId?: string | null
   name: string
   description: string
   tags: string[]

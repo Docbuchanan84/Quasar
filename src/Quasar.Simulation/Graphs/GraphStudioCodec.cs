@@ -238,6 +238,7 @@ public static class GraphStudioCodec
                     .OrderBy(b => b.Id, StringComparer.Ordinal)
                     .Select(b => b with
                     {
+                        ParentBoardId = string.IsNullOrWhiteSpace(b.ParentBoardId) ? null : b.ParentBoardId,
                         Tags = SafeArray(b.Tags),
                         Metadata = NormalizeMetadata(b.Metadata, GraphEntityTargetKind.Board, propDefaults),
                     })

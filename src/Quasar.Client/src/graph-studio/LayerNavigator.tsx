@@ -4,7 +4,9 @@ import {
   getDefaultBoardPresentation,
   getDefaultLayerPresentation,
 } from './graphCoordinates.ts'
+import { isBoardEffectivelyLocked, isBoardEffectivelyVisible } from './graphModelUtils.ts'
 import type {
+  GraphBoard,
   GraphDefinition,
   GraphProjectDocument,
   GraphProjectSummary,
@@ -35,6 +37,7 @@ export type LayerNavigatorProps = {
   onActivateBoard: (boardId: string, layerId: string) => void
   onAddLayer: (name: string) => void
   onAddBoard: (layerId: string, name: string) => void
+  onAddChildBoard: (parentBoardId: string, name?: string) => void
   onDuplicateLayer: (layerId: string) => void
   onDuplicateBoard: (boardId: string) => void
   onRequestDeleteLayer: (layerId: string) => void
@@ -76,6 +79,7 @@ export default function LayerNavigator({
   onActivateBoard,
   onAddLayer,
   onAddBoard,
+  onAddChildBoard,
   onDuplicateLayer,
   onDuplicateBoard,
   onRequestDeleteLayer,
@@ -100,6 +104,7 @@ export default function LayerNavigator({
   const [newLayerName, setNewLayerName] = useState('')
   const [newBoardNames, setNewBoardNames] = useState<Record<string, string>>({})
   const [collapsedLayers, setCollapsedLayers] = useState<Record<string, boolean>>({})
+  const [collapsedBoards, setCollapsedBoards] = useState<Record<string, boolean>>({})
   const [newViewName, setNewViewName] = useState('')
   const [showNewProject, setShowNewProject] = useState(false)
 
@@ -408,81 +413,131 @@ export default function LayerNavigator({
 
                 {!isCollapsed && (
                   <div className="gs-board-tree">
-                    {childBoards.map((board, bIdx) => {
-                      const bp = document.presentation.boards[board.id] ?? getDefaultBoardPresentation(bIdx, lp.color)
-                      const nodeCount = graph.nodes.filter((n) => n.homeBoardId === board.id).length
-                      const refCount = document.presentation.references.filter(
-                        (r) => r.graphId === graph.id && r.hostBoardId === board.id,
-                      ).length
-                      const isBoardSelected = selection.kind === 'board' && selection.boardId === board.id
-                      const isBoardActive = activeBoardId === board.id
-                      const isBoardIsolated = mode === '2d' && isolatedBoardId === board.id
-                      const isBoardOverlap = overlappingBoardIds.has(board.id)
-                      const effectiveHidden = !lp.visible || !bp.visible
-                      const effectiveLocked = lp.locked || bp.locked
+                    {(() => {
+                      const childrenByParent = new Map<string | null, GraphBoard[]>()
+                      for (const b of childBoards) {
+                        const key = b.parentBoardId && childBoardIds.has(b.parentBoardId) ? b.parentBoardId : null
+                        const list = childrenByParent.get(key)
+                        if (list) list.push(b)
+                        else childrenByParent.set(key, [b])
+                      }
 
-                      return (
-                        <div
-                          key={board.id}
-                          className={`gs-board-row${isBoardSelected || isBoardActive ? ' active' : ''}${isBoardIsolated ? ' isolated' : ''}${isBoardOverlap ? ' overlap' : ''}`}
-                        >
-                          <button
-                            type="button"
-                            className="gs-board-title-btn"
-                            onClick={() => {
-                              onActivateBoard(board.id, layer.id)
-                              onSelect({ kind: 'board', graphId: graph.id, boardId: board.id })
-                            }}
-                          >
-                            <span className="gs-color-dot small" style={{ backgroundColor: bp.color }} />
-                            <span className="gs-board-name">{board.name}</span>
-                            <span className="gs-layer-meta">
-                              ({bp.originX},{bp.originY}) · {nodeCount}n{refCount > 0 ? ` +${refCount}r` : ''}
-                            </span>
-                          </button>
-                          <div className="gs-layer-actions">
-                            <button
-                              type="button"
-                              className={`gs-mini-btn${isBoardIsolated ? ' active' : ''}`}
-                              title="Isolate this board in 2D"
-                              onClick={() => (isBoardIsolated ? onExitIsolated2d() : onIsolateBoard2d(board.id))}
+                      const rendered = new Set<string>()
+                      const renderSubtree = (parentKey: string | null, depth: number): React.ReactNode[] => {
+                        const list = childrenByParent.get(parentKey) ?? []
+                        const out: React.ReactNode[] = []
+                        for (let bIdx = 0; bIdx < list.length; bIdx++) {
+                          const board = list[bIdx]
+                          if (rendered.has(board.id)) continue
+                          rendered.add(board.id)
+                          const bp = document.presentation.boards[board.id] ?? getDefaultBoardPresentation(bIdx, lp.color)
+                          const nodeCount = graph.nodes.filter((n) => n.homeBoardId === board.id).length
+                          const refCount = document.presentation.references.filter(
+                            (r) => r.graphId === graph.id && r.hostBoardId === board.id,
+                          ).length
+                          const subBoards = childrenByParent.get(board.id) ?? []
+                          const isSubCollapsed = Boolean(collapsedBoards[board.id])
+                          const isBoardSelected = selection.kind === 'board' && selection.boardId === board.id
+                          const isBoardActive = activeBoardId === board.id
+                          const isBoardIsolated = mode === '2d' && isolatedBoardId === board.id
+                          const isBoardOverlap = overlappingBoardIds.has(board.id)
+                          const effectiveHidden = !isBoardEffectivelyVisible(document, graph, board.id)
+                          const effectiveLocked = isBoardEffectivelyLocked(document, graph, board.id)
+
+                          out.push(
+                            <div
+                              key={board.id}
+                              style={depth > 0 ? { marginLeft: `${Math.min(depth, 5) * 0.7}rem`, borderLeft: '2px solid rgba(56, 189, 248, 0.35)' } : undefined}
+                              className={`gs-board-row${isBoardSelected || isBoardActive ? ' active' : ''}${isBoardIsolated ? ' isolated' : ''}${isBoardOverlap ? ' overlap' : ''}`}
                             >
-                              {isBoardIsolated ? '3D' : '2D'}
-                            </button>
-                            <button
-                              type="button"
-                              className={`gs-mini-btn${effectiveHidden ? ' muted' : ''}`}
-                              title={bp.visible ? 'Hide board' : 'Show board'}
-                              onClick={() => onToggleBoardVisible(board.id)}
-                            >
-                              {bp.visible ? (lp.visible ? 'Show' : 'L-Hid') : 'Hid'}
-                            </button>
-                            <button
-                              type="button"
-                              className={`gs-mini-btn${effectiveLocked ? ' warn' : ''}`}
-                              title={bp.locked ? 'Unlock board' : 'Lock board'}
-                              onClick={() => onToggleBoardLocked(board.id)}
-                            >
-                              {bp.locked ? 'Lock' : lp.locked ? 'L-Lock' : 'Open'}
-                            </button>
-                            <button type="button" className="gs-mini-btn" title="Focus board" onClick={() => onFocusBoard(board.id)}>
-                              Fit
-                            </button>
-                            <button type="button" className="gs-mini-btn" title="Duplicate board" onClick={() => onDuplicateBoard(board.id)}>
-                              Dup
-                            </button>
-                            <button
-                              type="button"
-                              className="gs-mini-btn danger"
-                              title="Safe-delete board"
-                              onClick={() => onRequestDeleteBoard(board.id)}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
+                              <div className="gs-layer-top">
+                                {subBoards.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="gs-collapse-btn"
+                                    aria-label={isSubCollapsed ? `Expand ${board.name}` : `Collapse ${board.name}`}
+                                    onClick={() => setCollapsedBoards((prev) => ({ ...prev, [board.id]: !prev[board.id] }))}
+                                  >
+                                    {isSubCollapsed ? '▸' : '▾'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="gs-board-title-btn"
+                                  onClick={() => {
+                                    onActivateBoard(board.id, layer.id)
+                                    onSelect({ kind: 'board', graphId: graph.id, boardId: board.id })
+                                  }}
+                                >
+                                  <span className="gs-color-dot small" style={{ backgroundColor: bp.color }} />
+                                  <span className="gs-board-name">{board.name}</span>
+                                  <span className="gs-layer-meta">
+                                    {subBoards.length > 0 ? `${subBoards.length}sub · ` : ''}
+                                    {nodeCount}n{refCount > 0 ? ` +${refCount}r` : ''}
+                                  </span>
+                                </button>
+                              </div>
+                              <div className="gs-layer-actions">
+                                <button
+                                  type="button"
+                                  className="gs-mini-btn"
+                                  title="Add nested child board inside this board"
+                                  disabled={effectiveLocked}
+                                  onClick={() => onAddChildBoard(board.id)}
+                                >
+                                  + Sub
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`gs-mini-btn${isBoardIsolated ? ' active' : ''}`}
+                                  title="Isolate this board (and its nested children) in 2D"
+                                  onClick={() => (isBoardIsolated ? onExitIsolated2d() : onIsolateBoard2d(board.id))}
+                                >
+                                  {isBoardIsolated ? '3D' : '2D'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`gs-mini-btn${effectiveHidden ? ' muted' : ''}`}
+                                  title={bp.visible ? 'Hide board' : 'Show board'}
+                                  onClick={() => onToggleBoardVisible(board.id)}
+                                >
+                                  {bp.visible ? (effectiveHidden ? 'P-Hid' : 'Show') : 'Hid'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`gs-mini-btn${effectiveLocked ? ' warn' : ''}`}
+                                  title={bp.locked ? 'Unlock board' : 'Lock board'}
+                                  onClick={() => onToggleBoardLocked(board.id)}
+                                >
+                                  {bp.locked ? 'Lock' : effectiveLocked ? 'P-Lock' : 'Open'}
+                                </button>
+                                <button type="button" className="gs-mini-btn" title="Focus board" onClick={() => onFocusBoard(board.id)}>
+                                  Fit
+                                </button>
+                                <button type="button" className="gs-mini-btn" title="Duplicate board" onClick={() => onDuplicateBoard(board.id)}>
+                                  Dup
+                                </button>
+                                <button
+                                  type="button"
+                                  className="gs-mini-btn danger"
+                                  title="Safe-delete board"
+                                  onClick={() => onRequestDeleteBoard(board.id)}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            </div>,
+                          )
+
+                          if (subBoards.length > 0 && !isSubCollapsed) {
+                            out.push(...renderSubtree(board.id, depth + 1))
+                          }
+                        }
+                        return out
+                      }
+
+                      return renderSubtree(null, 0)
+                    })()}
 
                     <div className="gs-inline-add gs-board-add">
                       <input

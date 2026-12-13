@@ -1,9 +1,14 @@
 import { useState } from 'react'
 import {
+  boardContainsPlanar,
   computeNonOverlappingBoardOrigin,
   detectCoplanarBoardOverlaps,
+  findContainingBoards,
+  getBoardBreadcrumbNames,
+  getBoardDescendantIds,
   getDefaultBoardPresentation,
   getDefaultLayerPresentation,
+  isBoardAncestorOf,
   type RelativePlacementDirection,
 } from './graphCoordinates.ts'
 import {
@@ -43,7 +48,10 @@ export type ContextualInspectorProps = {
   onPlaceReference: (canonicalNodeId: string, hostBoardId: string) => void
   onMoveNodeToBoard: (nodeId: string, targetBoardId: string) => void
   onReparentBoard: (boardId: string, targetLayerId: string) => void
+  onSetBoardParent: (boardId: string, parentBoardId: string | null) => void
   onAddBoardToLayer: (layerId: string, name: string) => void
+  onAddChildBoard: (parentBoardId: string, name?: string) => void
+  onGrowParentToFit: (parentBoardId: string) => void
   onDuplicateBoard: (boardId: string) => void
   onIsolateLayer2d: (layerId: string) => void
   onIsolateBoard2d: (boardId: string) => void
@@ -74,7 +82,10 @@ export default function ContextualInspector({
   onPlaceReference,
   onMoveNodeToBoard,
   onReparentBoard,
+  onSetBoardParent,
   onAddBoardToLayer,
+  onAddChildBoard,
+  onGrowParentToFit,
   onDuplicateBoard,
   onIsolateLayer2d,
   onIsolateBoard2d,
@@ -564,8 +575,22 @@ export default function ContextualInspector({
     const parentLayer = layerById.get(board.layerId)
     const lp = document.presentation.layers[board.layerId] ?? getDefaultLayerPresentation(0)
     const bp = document.presentation.boards[board.id] ?? getDefaultBoardPresentation(0, lp.color)
-    const effectiveLocked = lp.locked || bp.locked
-    const siblings = graph.boards.filter((b) => b.layerId === board.layerId && b.id !== board.id)
+    const effectiveLocked = isBoardEffectivelyLocked(document, graph, board.id)
+    const parentBoard = board.parentBoardId ? boardById.get(board.parentBoardId) : undefined
+    const parentBoardPres = parentBoard ? document.presentation.boards[parentBoard.id] : undefined
+    const isOutOfBounds = Boolean(parentBoard && parentBoardPres && !boardContainsPlanar(parentBoardPres, bp))
+    const directChildren = graph.boards.filter((b) => b.parentBoardId === board.id)
+    const descendantIds = getBoardDescendantIds(board.id, graph.boards)
+    const validParentCandidates = graph.boards.filter(
+      (b) => b.layerId === board.layerId && b.id !== board.id && !isBoardAncestorOf(board.id, b.id, boardById),
+    )
+    const containingCandidates = findContainingBoards(board.id, graph, document.presentation).filter(
+      (c) => c.id !== board.parentBoardId,
+    )
+    const breadcrumbs = getBoardBreadcrumbNames(board.id, graph)
+    const siblings = graph.boards.filter(
+      (b) => b.layerId === board.layerId && (b.parentBoardId ?? null) === (board.parentBoardId ?? null) && b.id !== board.id,
+    )
     const overlaps = detectCoplanarBoardOverlaps(graph, document.presentation).filter(
       (o) => o.boardAId === board.id || o.boardBId === board.id,
     )
@@ -582,13 +607,33 @@ export default function ContextualInspector({
 
     const updateBoardPres = (patch: Partial<GraphBoardPresentation>, allowWhenLocked = false) => {
       if (effectiveLocked && !allowWhenLocked) return
-      onUpdateDocument((d) => ({
-        ...d,
-        presentation: {
-          ...d.presentation,
-          boards: { ...d.presentation.boards, [board.id]: { ...bp, ...patch } },
-        },
-      }))
+      const dx = patch.originX !== undefined ? patch.originX - bp.originX : 0
+      const dy = patch.originY !== undefined ? patch.originY - bp.originY : 0
+      onUpdateDocument((d) => {
+        const nextBoards: Record<string, GraphBoardPresentation> = {
+          ...d.presentation.boards,
+          [board.id]: { ...bp, ...patch },
+        }
+        if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+          for (const did of descendantIds) {
+            const dp = nextBoards[did]
+            if (dp) {
+              nextBoards[did] = {
+                ...dp,
+                originX: Math.round((dp.originX + dx) * 100) / 100,
+                originY: Math.round((dp.originY + dy) * 100) / 100,
+              }
+            }
+          }
+        }
+        return {
+          ...d,
+          presentation: {
+            ...d.presentation,
+            boards: nextBoards,
+          },
+        }
+      })
     }
 
     const placeRelative = (dir: RelativePlacementDirection) => {
@@ -617,9 +662,55 @@ export default function ContextualInspector({
             </div>
           </div>
           <p className="gs-muted">
-            Layer: <strong>{parentLayer?.name ?? board.layerId}</strong> (Z = {lp.stackZ})
+            Path: <strong>{parentLayer?.name ?? board.layerId}</strong> → {breadcrumbs.join(' → ')} (Z = {lp.stackZ})
           </p>
-          {lp.locked && <div className="gs-status-banner warn">Parent layer is locked. Unlock the layer to edit this board.</div>}
+          {effectiveLocked && !bp.locked && (
+            <div className="gs-status-banner warn">An ancestor layer or parent board is locked. Unlock it to edit this board.</div>
+          )}
+
+          {containingCandidates.length > 0 && (
+            <div className="gs-status-banner info">
+              This board sits inside <strong>{containingCandidates[0].name}</strong>.
+              <div className="gs-row-actions" style={{ marginTop: '0.35rem' }}>
+                {containingCandidates.slice(0, 3).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="gs-btn small primary"
+                    disabled={effectiveLocked}
+                    onClick={() => onSetBoardParent(board.id, c.id)}
+                  >
+                    Nest inside {c.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {isOutOfBounds && parentBoard && (
+            <div className="gs-status-banner warn">
+              Extends outside parent board <strong>{parentBoard.name}</strong>.
+              <div className="gs-row-actions" style={{ marginTop: '0.35rem' }}>
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={effectiveLocked}
+                  onClick={() => onGrowParentToFit(parentBoard.id)}
+                >
+                  Grow {parentBoard.name} to Fit
+                </button>
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={effectiveLocked}
+                  onClick={() => onSetBoardParent(board.id, parentBoard.parentBoardId ?? null)}
+                >
+                  Unnest
+                </button>
+              </div>
+            </div>
+          )}
+
           {overlaps.length > 0 && (
             <div className="gs-status-banner warn">
               Overlaps{' '}
@@ -647,7 +738,7 @@ export default function ContextualInspector({
             <input className="gs-input" value={board.name} disabled={effectiveLocked} onChange={(e) => updateBoard({ name: e.target.value })} />
           </label>
           <label className="gs-field">
-            <span className="gs-field-label">Parent Layer (Reparent Board)</span>
+            <span className="gs-field-label">Parent Layer (Moves Subtree)</span>
             <select
               className="gs-input"
               aria-label="Parent layer for board"
@@ -662,6 +753,53 @@ export default function ContextualInspector({
               ))}
             </select>
           </label>
+          <label className="gs-field">
+            <span className="gs-field-label">Parent Board (Nesting — Preserves Position)</span>
+            <select
+              className="gs-input"
+              aria-label="Parent board for nesting"
+              disabled={effectiveLocked}
+              value={board.parentBoardId ?? ''}
+              onChange={(e) => onSetBoardParent(board.id, e.target.value || null)}
+            >
+              <option value="">Top-level on layer (no parent board)</option>
+              {validParentCandidates.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {getBoardBreadcrumbNames(c.id, graph).join(' → ')}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="gs-row-actions">
+            <button
+              type="button"
+              className="gs-btn small primary"
+              disabled={effectiveLocked}
+              onClick={() => onAddChildBoard(board.id)}
+            >
+              + Add Child Board
+            </button>
+            {board.parentBoardId && (
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={effectiveLocked}
+                onClick={() => onSetBoardParent(board.id, parentBoard?.parentBoardId ?? null)}
+              >
+                Unnest
+              </button>
+            )}
+            {directChildren.length > 0 && (
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={effectiveLocked}
+                onClick={() => onGrowParentToFit(board.id)}
+              >
+                Grow to Fit Children ({directChildren.length})
+              </button>
+            )}
+          </div>
           <label className="gs-field">
             <span className="gs-field-label">Description</span>
             <textarea
@@ -705,11 +843,11 @@ export default function ContextualInspector({
               <input
                 className="gs-input"
                 type="number"
-                min={6}
+                min={3}
                 step={2}
                 disabled={effectiveLocked}
                 value={bp.width}
-                onChange={(e) => updateBoardPres({ width: Math.max(6, parseFloat(e.target.value) || 20) })}
+                onChange={(e) => updateBoardPres({ width: Math.max(3, parseFloat(e.target.value) || 20) })}
               />
             </label>
             <label className="gs-field">
@@ -717,11 +855,11 @@ export default function ContextualInspector({
               <input
                 className="gs-input"
                 type="number"
-                min={6}
+                min={3}
                 step={2}
                 disabled={effectiveLocked}
                 value={bp.height}
-                onChange={(e) => updateBoardPres({ height: Math.max(6, parseFloat(e.target.value) || 14) })}
+                onChange={(e) => updateBoardPres({ height: Math.max(3, parseFloat(e.target.value) || 14) })}
               />
             </label>
           </div>

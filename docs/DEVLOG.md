@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-13 — Graph Studio: Recursive coplanar board nesting (#163)
+
+- **Additive V2 recursive board hierarchy (`GraphStudioModels.cs`, `GraphStudioCodec.cs`, `GraphStudioValidator.cs`, `GraphStudioStore.cs`):**
+  - Added optional `ParentBoardId` to `GraphBoard` (omitted in canonical JSON when null, preserving 100% V2 compatibility with existing projects and committed fixtures).
+  - Validated same-layer board ancestry (rejecting dangling, self-parenting, cross-layer, and cyclic `ParentBoardId`), exempted valid ancestor/descendant pairs from `board-overlap`, warned on `child-board-out-of-bounds`, included recursive descendant boards in `AnalyzeBoardDeletion`, and tracked `ParentBoardId` changes in semantic diffs.
+- **Viewport & intuitive nested authoring (`graphCoordinates.ts`, `graphModelUtils.ts`, `GraphViewport.tsx`, `LayerNavigator.tsx`, `ContextualInspector.tsx`, `GraphStudioApp.tsx`):**
+  - Added depth-sorted board rendering with subtle Z lift (no z-fighting), innermost-first board picking, 2D Board isolation including visible nested descendants, recursive visibility/lock inheritance, and subtree-preserving overlap packing.
+  - Added collapsible indented board trees with one-tap **`+ Sub`**, one-tap **"Nest inside [Board]"** containment suggestions when a board sits inside another, explicit **Parent Board** / **Unnest** controls (preserving position), **"Grow to Fit Children"** helper, subtree-carrying board moves/nudges/layer reparenting, and safe subtree delete/promote flows.
+- **Verification:** Passed focused Graph Studio C# tests (`18/18`), `dotnet format`, `oxlint`, Graph Studio Node tests (`6/6`), and client production build, then merged and republished live over Tailscale per owner authorization.
+
 ## 2026-12-13 — Graph Studio V2: Multi-board coplanar layers & three-level categorization (#161)
 
 - **C# V2 data model, deterministic V1→V2 migrator & validator (`src/Quasar.Simulation/Graphs/GraphStudioModels.cs`, `GraphStudioCodec.cs`, `GraphStudioValidator.cs`, `TechnologyCatalogGraphBridge.cs`):**
