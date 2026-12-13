@@ -1,0 +1,19 @@
+{
+  "id": "/graph-studio/",
+  "name": "Quasar Graph Studio",
+  "short_name": "Graph Studio",
+  "description": "Multilayer 3D and 2D schema-driven graph authoring studio for Quasar.",
+  "start_url": "/graph-studio/",
+  "scope": "/graph-studio/",
+  "display": "standalone",
+  "background_color": "#09111c",
+  "theme_color": "#09111c",
+  "icons": [
+    {
+      "src": "/graph-studio-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

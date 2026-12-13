@@ -1,5 +1,20 @@
 # Development log
 
+## 2026-12-12 — Graph Studio V1 Milestones 2–5: Authoring Backend, 3D/2D Babylon PWA, GitHub Publishing & Scale Verification (#153)
+
+- **Isolated SQLite authoring backend & GitHub publisher (`src/Quasar.Server/GraphStudio/GraphStudioStore.cs`, `GraphStudioGitHubPublisher.cs`, `GraphStudioEndpoints.cs`, `Program.cs`, `TechnologyGraph.cs`):**
+  - Added dedicated SQLite persistence (`%LOCALAPPDATA%\Quasar\graph-studio\studio.db`) for working drafts, optimistic concurrency tokens (`409 Conflict` on stale edits), named revisions with semantic + unified JSON diffs and non-destructive restore, and idempotent publish jobs—strictly isolated from campaign saves.
+  - Built `/api/graph-studio/*` endpoints plus server-side GitHub PR publishing enforcing the `content/graphs/<slug>.graph.json` allowlist, `graph-studio/*` branch prefix, C# validation gate, stale-base conflict detection, idempotent retries, developer-review flagging, and `verify` CI status refresh without auto-merging.
+  - Added safe `TechnologyCatalog.TryApplyValidatedOverride` / `ResetToBuiltIn` (plus startup auto-load for accepted modified `content/graphs/quasar-civilian-tech.graph.json`) preserving all 14 core tech IDs required by `EngineeringDesignCatalog.cs` so the owner can immediately playtest edited tech trees on desktop or iPhone over Tailscale.
+- **Standalone 3D/2D Graph Studio PWA (`src/Quasar.Client/graph-studio/index.html`, `public/graph-studio-manifest.webmanifest`, `public/graph-studio-icon.svg`, `src/Quasar.Client/src/graph-studio/*`, `DeveloperToolsView.tsx`, `vite.config.ts`):**
+  - Implemented unified Babylon.js 9.35.0 **3D Stack** and **Isolated 2D Orthographic Layer** rendering with GPU `ThinInstance` node/reference batching, batched `CreateLineSystem` local & arched cross-layer edges, render-on-demand loop, mathematical ray picking, capped 72-label DOM projection, and `MapGesture` touch safety.
+  - Implemented full authoring tools: Project switcher/creator (Blank, Starter, 14-Tech Catalog, 3-Layer Sample, JSON Import), Layer Navigator (create/rename/duplicate/safe-delete with reassign or cascade/reorder/Z/size/color/opacity/hide/lock/isolate/saved views), Contextual Inspector (all entities, dynamic 8-type metadata editor, touch-safe explicit edge creation & shortcut reference placement, multi-select bulk edit), Schema Designer (Node/Edge/Property CRUD + impact preview), searchable/filterable Table View, Undo/Redo, Copy/Paste, Assisted Topological Layout, Validation click-to-focus, Revision Diff/Restore, Apply to Live Test Game, and GitHub PR workflow.
+  - Configured standalone iPhone Home Screen PWA metadata (`apple-mobile-web-app-capable`, icon, manifest, safe-area insets) and collapsible mobile bottom-sheet panels.
+- **Verification & Measured Scale Benchmarks (`GraphStudioServerTests.cs`, `test-graph-studio.mjs`, `Test-GraphStudioBrowser.ps1`, `.github/workflows/verify.yml`, `docs/GRAPH_STUDIO_VERIFICATION.md`):**
+  - Passed full `scripts/Verify.ps1` (including new server/concurrency/publisher xUnit tests and Node Graph Studio tests) and `scripts/Test-GraphStudioBrowser.ps1` in real Chromium (`0` console errors, `0 px` mobile horizontal overflow at `390×844`).
+  - Measured real Chromium frame times: **100 nodes / 185 edges** (`2.8 ms` build, `1.93 ms` avg frame), **1,000 nodes / 1,405 edges** (`7.9 ms` build, `2.06 ms` avg frame), **10,000 nodes / 13,215 edges** (`30.6 ms` build, `3.26 ms` avg frame). Physical **iPhone 17 Pro Safari** acceptance recorded as pending owner device verification.
+- **Next step:** Merge PR once `verify` CI passes, publish & restart live private Tailscale host per explicit owner authorization, and share the `/graph-studio/` Home Screen link for physical iPhone validation.
+
 ## 2026-12-12 — Graph Studio V1 Milestone 1: Architecture, C# Graph Contracts, Validation & 14-Tech Parity (#153)
 
 - **Architecture & decision records (`docs/GRAPH_STUDIO_ARCHITECTURE.md`, `docs/DECISIONS.md`):**

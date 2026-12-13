@@ -19,6 +19,7 @@
     "test:multiscale": "node --test scripts/test-multiscale-map.mjs",
     "test:inspector": "node --test scripts/test-inspector-telemetry.mjs",
     "test:galaxy": "node --test scripts/test-galaxy-lab.mjs",
+    "test:graph-studio": "node --test scripts/test-graph-studio.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
