@@ -114,6 +114,13 @@ type BoardTitleBadge = {
   overlapping: boolean
 }
 
+type PlaneDirectionMarker = {
+  x: number
+  y: number
+  z: number
+  text: string
+}
+
 type VisibleBoardEntry = {
   board: GraphBoard
   boardPres: GraphBoardPresentation
@@ -405,6 +412,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
       let dynamicDisposables: Array<Mesh | LinesMesh | StandardMaterial> = []
       let pickTargets: PickTarget[] = []
       let boardTitleBadges: BoardTitleBadge[] = []
+      let planeDirMarkers: PlaneDirectionMarker[] = []
       let visibleBoardEntries: VisibleBoardEntry[] = []
       let edgePickSegments: EdgePickSegment[] = []
       let activeDrag: {
@@ -598,6 +606,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         dynamicDisposables = []
         pickTargets = []
         boardTitleBadges = []
+        planeDirMarkers = []
         visibleBoardEntries = []
         edgePickSegments = []
 
@@ -729,6 +738,22 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           const borderMesh = MeshBuilder.CreateLineSystem('board-frames', { lines: frameLines, colors: frameColors }, scene)
           borderMesh.isPickable = false
           dynamicDisposables.push(borderMesh)
+        }
+
+        // Compute on-plane directional reference indicators (↑ UP, ↓ DOWN, ← LEFT, RIGHT →) for the active board/plane
+        const refEntry =
+          visibleBoardEntries.find((e) => e.board.id === (selectedBoardId ?? p.activeBoardId)) ??
+          visibleBoardEntries[0]
+        if (refEntry) {
+          const refRect = getBoardWorldRect(refEntry.boardPres, refEntry.layerPres, scale)
+          const refZ = refRect.z + refEntry.depth * 0.04 + 0.16
+          const pad = Math.min(1.6, Math.max(0.65, Math.min(refRect.width, refRect.height) * 0.08))
+          planeDirMarkers.push(
+            { x: refRect.centerX, y: refRect.maxY + pad, z: refZ, text: '↑ UP' },
+            { x: refRect.centerX, y: refRect.minY - pad, z: refZ, text: '↓ DOWN' },
+            { x: refRect.minX - pad, y: refRect.centerY, z: refZ, text: '← LEFT' },
+            { x: refRect.maxX + pad, y: refRect.centerY, z: refZ, text: 'RIGHT →' },
+          )
         }
 
         // 2. Canonical nodes & shortcut references -> GPU ThinInstance batches
@@ -1325,6 +1350,19 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0)`
           frag.appendChild(el)
           renderedBoardTitles++
+        }
+
+        // 1b. Project on-plane directional indicators (↑ UP, ↓ DOWN, ← LEFT, RIGHT →)
+        for (const marker of planeDirMarkers) {
+          const screen = Vector3.Project(new Vector3(marker.x, marker.y, marker.z), Matrix.Identity(), transform, viewport)
+          if (screen.z < 0 || screen.z > 1 || screen.x < 18 || screen.x > w - 18 || screen.y < 14 || screen.y > h - 14) {
+            continue
+          }
+          const el = document.createElement('span')
+          el.className = 'gs-plane-dir-marker'
+          el.textContent = marker.text
+          el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0) translate(-50%, -50%)`
+          frag.appendChild(el)
         }
 
         // 2. Project canonical node & reference labels (capped at MAX_RENDERED_LABELS = 72)

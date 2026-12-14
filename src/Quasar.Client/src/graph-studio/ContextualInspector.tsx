@@ -80,9 +80,94 @@ export type ContextualInspectorProps = {
   onBulkDeleteNodes: (nodeIds: string[]) => void
 }
 
-const NODE_SHAPES = ['rounded-box', 'sphere', 'octahedron', 'cylinder']
+const NODE_SHAPES: Array<{ id: string; label: string }> = [
+  { id: 'rounded-box', label: '▢ Box' },
+  { id: 'sphere', label: '● Sphere' },
+  { id: 'octahedron', label: '◆ Diamond' },
+  { id: 'cylinder', label: '⬬ Cylinder' },
+]
+const QUICK_COLORS = ['#38bdf8', '#22c55e', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#ef4444', '#e2e8f0']
 const LINE_STYLES = ['solid', 'dashed', 'dotted']
 const ARROW_HEADS = ['arrow', 'open', 'none']
+
+function NumericInput({
+  value,
+  onCommit,
+  min,
+  max,
+  disabled,
+  ariaLabel,
+  className = 'gs-input',
+}: {
+  value: number
+  onCommit: (next: number) => void
+  min?: number
+  max?: number
+  disabled?: boolean
+  ariaLabel?: string
+  className?: string
+}) {
+  const [draft, setDraft] = useState(String(value))
+  const [focused, setFocused] = useState(false)
+
+  const clampAndCommit = (raw: string) => {
+    const parsed = parseFloat(raw.trim())
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(value))
+      return
+    }
+    let next = parsed
+    if (min !== undefined) next = Math.max(min, next)
+    if (max !== undefined) next = Math.min(max, next)
+    next = Math.round(next * 100) / 100
+    setDraft(String(next))
+    if (next !== value) onCommit(next)
+  }
+
+  return (
+    <input
+      className={className}
+      type="text"
+      inputMode="decimal"
+      aria-label={ariaLabel}
+      disabled={disabled}
+      value={focused ? draft : String(value)}
+      onFocus={(e) => {
+        setFocused(true)
+        setDraft(String(value))
+        e.currentTarget.select()
+      }}
+      onChange={(e) => {
+        const raw = e.target.value
+        setDraft(raw)
+        if (/^-?\d+(\.\d+)?$/.test(raw.trim())) {
+          const parsed = parseFloat(raw.trim())
+          if (
+            Number.isFinite(parsed) &&
+            (min === undefined || parsed >= min) &&
+            (max === undefined || parsed <= max)
+          ) {
+            onCommit(Math.round(parsed * 100) / 100)
+          }
+        }
+      }}
+      onBlur={() => {
+        setFocused(false)
+        clampAndCommit(draft)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          clampAndCommit(draft)
+          e.currentTarget.blur()
+        } else if (e.key === 'Escape') {
+          setDraft(String(value))
+          setFocused(false)
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
 
 export default function ContextualInspector({
   document,
@@ -121,6 +206,8 @@ export default function ContextualInspector({
   const [quickEdgeDirection, setQuickEdgeDirection] = useState<'outgoing' | 'incoming'>('outgoing')
   const [quickEdgeSearch, setQuickEdgeSearch] = useState('')
   const [branchNodeName, setBranchNodeName] = useState('')
+  const [nodeNudgeStep, setNodeNudgeStep] = useState(1)
+  const [boardNudgeStep, setBoardNudgeStep] = useState(2)
   const [bulkNodeType, setBulkNodeType] = useState('')
   const [bulkBoard, setBulkBoard] = useState('')
   const [bulkTag, setBulkTag] = useState('')
@@ -510,13 +597,11 @@ export default function ContextualInspector({
             </label>
             <label className="gs-field">
               <span className="gs-field-label">Elevation (Stack Z)</span>
-              <input
-                className="gs-input"
-                type="number"
-                step={1}
-                disabled={lp.locked}
+              <NumericInput
                 value={lp.stackZ}
-                onChange={(e) => updateLayerPres({ stackZ: parseFloat(e.target.value) || 0 })}
+                disabled={lp.locked}
+                ariaLabel="Elevation Stack Z"
+                onCommit={(next) => updateLayerPres({ stackZ: next })}
               />
             </label>
           </div>
@@ -832,25 +917,21 @@ export default function ContextualInspector({
           {/* Exact Planar Origin & Dimensions */}
           <div className="gs-two-col">
             <label className="gs-field">
-              <span className="gs-field-label">Origin X (Side-to-Side)</span>
-              <input
-                className="gs-input"
-                type="number"
-                step={2}
-                disabled={effectiveLocked}
+              <span className="gs-field-label">Origin X (Left / Right)</span>
+              <NumericInput
                 value={bp.originX}
-                onChange={(e) => updateBoardPres({ originX: parseFloat(e.target.value) || 0 })}
+                disabled={effectiveLocked}
+                ariaLabel="Origin X (Left / Right)"
+                onCommit={(next) => updateBoardPres({ originX: next })}
               />
             </label>
             <label className="gs-field">
-              <span className="gs-field-label">Origin Y (Front / Back)</span>
-              <input
-                className="gs-input"
-                type="number"
-                step={2}
-                disabled={effectiveLocked}
+              <span className="gs-field-label">Origin Y (Up / Down)</span>
+              <NumericInput
                 value={bp.originY}
-                onChange={(e) => updateBoardPres({ originY: parseFloat(e.target.value) || 0 })}
+                disabled={effectiveLocked}
+                ariaLabel="Origin Y (Up / Down)"
+                onCommit={(next) => updateBoardPres({ originY: next })}
               />
             </label>
           </div>
@@ -858,39 +939,85 @@ export default function ContextualInspector({
           <div className="gs-two-col">
             <label className="gs-field">
               <span className="gs-field-label">Width (Nodes stay local)</span>
-              <input
-                className="gs-input"
-                type="number"
-                min={3}
-                step={2}
-                disabled={effectiveLocked}
-                value={bp.width}
-                onChange={(e) => updateBoardPres({ width: Math.max(3, parseFloat(e.target.value) || 20) })}
-              />
+              <div className="gs-stepper-row">
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={effectiveLocked}
+                  onClick={() => updateBoardPres({ width: Math.max(3, Math.round((bp.width - 2) * 100) / 100) })}
+                >
+                  −
+                </button>
+                <NumericInput
+                  value={bp.width}
+                  min={3}
+                  disabled={effectiveLocked}
+                  ariaLabel="Width (Nodes stay local)"
+                  onCommit={(next) => updateBoardPres({ width: next })}
+                />
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={effectiveLocked}
+                  onClick={() => updateBoardPres({ width: Math.round((bp.width + 2) * 100) / 100 })}
+                >
+                  +
+                </button>
+              </div>
             </label>
             <label className="gs-field">
               <span className="gs-field-label">Height (Nodes stay local)</span>
-              <input
-                className="gs-input"
-                type="number"
-                min={3}
-                step={2}
-                disabled={effectiveLocked}
-                value={bp.height}
-                onChange={(e) => updateBoardPres({ height: Math.max(3, parseFloat(e.target.value) || 14) })}
-              />
+              <div className="gs-stepper-row">
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={effectiveLocked}
+                  onClick={() => updateBoardPres({ height: Math.max(3, Math.round((bp.height - 2) * 100) / 100) })}
+                >
+                  −
+                </button>
+                <NumericInput
+                  value={bp.height}
+                  min={3}
+                  disabled={effectiveLocked}
+                  ariaLabel="Height (Nodes stay local)"
+                  onCommit={(next) => updateBoardPres({ height: next })}
+                />
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={effectiveLocked}
+                  onClick={() => updateBoardPres({ height: Math.round((bp.height + 2) * 100) / 100 })}
+                >
+                  +
+                </button>
+              </div>
             </label>
           </div>
 
           {/* Touch-Friendly Exact Placement Controls */}
           <div className="gs-subcard">
-            <span className="gs-field-label">Touch-Friendly Nudge (±2 units)</span>
+            <div className="gs-section-head">
+              <span className="gs-field-label">Move Board (±{boardNudgeStep})</span>
+              <div className="gs-row-actions">
+                {[1, 2, 5].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`gs-mini-btn${boardNudgeStep === st ? ' active' : ''}`}
+                    onClick={() => setBoardNudgeStep(st)}
+                  >
+                    ±{st}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="gs-nudge-grid">
               <button
                 type="button"
                 className="gs-btn small"
                 disabled={effectiveLocked}
-                onClick={() => updateBoardPres({ originX: Math.round((bp.originX - 2) * 100) / 100 })}
+                onClick={() => updateBoardPres({ originX: Math.round((bp.originX - boardNudgeStep) * 100) / 100 })}
               >
                 ← Left
               </button>
@@ -898,23 +1025,23 @@ export default function ContextualInspector({
                 type="button"
                 className="gs-btn small"
                 disabled={effectiveLocked}
-                onClick={() => updateBoardPres({ originY: Math.round((bp.originY + 2) * 100) / 100 })}
+                onClick={() => updateBoardPres({ originY: Math.round((bp.originY + boardNudgeStep) * 100) / 100 })}
               >
-                ↑ Back
+                ↑ Up
               </button>
               <button
                 type="button"
                 className="gs-btn small"
                 disabled={effectiveLocked}
-                onClick={() => updateBoardPres({ originY: Math.round((bp.originY - 2) * 100) / 100 })}
+                onClick={() => updateBoardPres({ originY: Math.round((bp.originY - boardNudgeStep) * 100) / 100 })}
               >
-                ↓ Front
+                ↓ Down
               </button>
               <button
                 type="button"
                 className="gs-btn small"
                 disabled={effectiveLocked}
-                onClick={() => updateBoardPres({ originX: Math.round((bp.originX + 2) * 100) / 100 })}
+                onClick={() => updateBoardPres({ originX: Math.round((bp.originX + boardNudgeStep) * 100) / 100 })}
               >
                 Right →
               </button>
@@ -943,10 +1070,10 @@ export default function ContextualInspector({
                     Place Left
                   </button>
                   <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => placeRelative('behind')}>
-                    Place Behind (+Y)
+                    Place Above (↑ Up)
                   </button>
                   <button type="button" className="gs-btn small" disabled={effectiveLocked} onClick={() => placeRelative('front')}>
-                    Place In Front (−Y)
+                    Place Below (↓ Down)
                   </button>
                 </div>
               </>
@@ -1362,73 +1489,192 @@ export default function ContextualInspector({
         </section>
 
         <section className="gs-section">
-          <h3>Details &amp; Appearance</h3>
+          <h3>Move &amp; Style Node</h3>
 
-          <div className="gs-two-col">
-            <label className="gs-field">
-              <span className="gs-field-label">Board-Local X</span>
-              <input
-                className="gs-input"
-                type="number"
-                step={0.5}
+          <div className="gs-subcard">
+            <div className="gs-section-head">
+              <span className="gs-field-label">Move Node (±{nodeNudgeStep})</span>
+              <div className="gs-row-actions">
+                {[0.5, 1, 2].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`gs-mini-btn${nodeNudgeStep === st ? ' active' : ''}`}
+                    onClick={() => setNodeNudgeStep(st)}
+                  >
+                    ±{st}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="gs-nudge-grid">
+              <button
+                type="button"
+                className="gs-btn small"
                 disabled={locked}
-                value={np.x}
-                onChange={(e) => updatePos({ x: parseFloat(e.target.value) || 0 })}
-              />
-            </label>
-            <label className="gs-field">
-              <span className="gs-field-label">Board-Local Y</span>
-              <input
-                className="gs-input"
-                type="number"
-                step={0.5}
+                onClick={() => updatePos({ x: Math.round((np.x - nodeNudgeStep) * 100) / 100 })}
+              >
+                ← Left
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
                 disabled={locked}
-                value={np.y}
-                onChange={(e) => updatePos({ y: parseFloat(e.target.value) || 0 })}
-              />
-            </label>
+                onClick={() => updatePos({ y: Math.round((np.y + nodeNudgeStep) * 100) / 100 })}
+              >
+                ↑ Up
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={locked}
+                onClick={() => updatePos({ y: Math.round((np.y - nodeNudgeStep) * 100) / 100 })}
+              >
+                ↓ Down
+              </button>
+              <button
+                type="button"
+                className="gs-btn small"
+                disabled={locked}
+                onClick={() => updatePos({ x: Math.round((np.x + nodeNudgeStep) * 100) / 100 })}
+              >
+                Right →
+              </button>
+            </div>
+            <div className="gs-two-col">
+              <label className="gs-field">
+                <span className="gs-field-label">X (Left / Right)</span>
+                <NumericInput
+                  value={np.x}
+                  disabled={locked}
+                  ariaLabel="Node local X"
+                  onCommit={(next) => updatePos({ x: next })}
+                />
+              </label>
+              <label className="gs-field">
+                <span className="gs-field-label">Y (Up / Down)</span>
+                <NumericInput
+                  value={np.y}
+                  disabled={locked}
+                  ariaLabel="Node local Y"
+                  onCommit={(next) => updatePos({ y: next })}
+                />
+              </label>
+            </div>
           </div>
 
-          <div className="gs-three-col">
-            <label className="gs-field">
-              <span className="gs-field-label">Color</span>
+          <div className="gs-subcard">
+            <span className="gs-field-label">Shape</span>
+            <div className="gs-row-actions">
+              <button
+                type="button"
+                className={`gs-chip${!np.styleOverride?.shape ? ' active' : ''}`}
+                disabled={locked}
+                onClick={() => updatePos({ shape: null })}
+              >
+                Default
+              </button>
+              {NODE_SHAPES.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  className={`gs-chip${np.styleOverride?.shape === s.id ? ' active' : ''}`}
+                  disabled={locked}
+                  onClick={() => updatePos({ shape: s.id })}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <span className="gs-field-label">Size</span>
+            {(() => {
+              const curSize = np.styleOverride?.size ?? nodeType?.defaultStyle.size ?? 1.0
+              return (
+                <>
+                  <div className="gs-stepper-row">
+                    <button
+                      type="button"
+                      className="gs-btn small"
+                      disabled={locked}
+                      onClick={() => updatePos({ size: Math.max(0.4, Math.round((curSize - 0.2) * 100) / 100) })}
+                    >
+                      −
+                    </button>
+                    <NumericInput
+                      value={curSize}
+                      min={0.4}
+                      max={4}
+                      disabled={locked}
+                      ariaLabel="Node size"
+                      onCommit={(next) => updatePos({ size: next })}
+                    />
+                    <button
+                      type="button"
+                      className="gs-btn small"
+                      disabled={locked}
+                      onClick={() => updatePos({ size: Math.min(4, Math.round((curSize + 0.2) * 100) / 100) })}
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div className="gs-row-actions">
+                    {[
+                      { label: 'S (0.7)', val: 0.7 },
+                      { label: 'M (1.0)', val: 1.0 },
+                      { label: 'L (1.4)', val: 1.4 },
+                      { label: 'XL (1.8)', val: 1.8 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`gs-mini-btn${Math.abs(curSize - preset.val) < 0.05 ? ' active' : ''}`}
+                        disabled={locked}
+                        onClick={() => updatePos({ size: preset.val })}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )
+            })()}
+
+            <span className="gs-field-label">Color</span>
+            <div className="gs-swatch-row">
+              {QUICK_COLORS.map((hex) => {
+                const activeHex = (np.styleOverride?.color ?? nodeType?.defaultStyle.color ?? '#38bdf8').toLowerCase()
+                return (
+                  <button
+                    key={hex}
+                    type="button"
+                    className={`gs-swatch${activeHex === hex ? ' active' : ''}`}
+                    style={{ backgroundColor: hex }}
+                    aria-label={`Color ${hex}`}
+                    disabled={locked}
+                    onClick={() => updatePos({ color: hex })}
+                  />
+                )
+              })}
               <input
-                className="gs-input"
+                className="gs-swatch-picker"
                 type="color"
+                aria-label="Custom node color"
                 disabled={locked}
                 value={np.styleOverride?.color ?? nodeType?.defaultStyle.color ?? '#38bdf8'}
                 onChange={(e) => updatePos({ color: e.target.value })}
               />
-            </label>
-            <label className="gs-field">
-              <span className="gs-field-label">Shape</span>
-              <select
-                className="gs-input"
-                disabled={locked}
-                value={np.styleOverride?.shape ?? ''}
-                onChange={(e) => updatePos({ shape: e.target.value || null })}
-              >
-                <option value="">Type default ({nodeType?.defaultStyle.shape ?? 'box'})</option>
-                {NODE_SHAPES.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="gs-field">
-              <span className="gs-field-label">Size</span>
-              <input
-                className="gs-input"
-                type="number"
-                min={0.4}
-                max={3}
-                step={0.1}
-                disabled={locked}
-                value={np.styleOverride?.size ?? nodeType?.defaultStyle.size ?? 1.0}
-                onChange={(e) => updatePos({ size: Math.max(0.4, parseFloat(e.target.value) || 1) })}
-              />
-            </label>
+              {np.styleOverride?.color && (
+                <button
+                  type="button"
+                  className="gs-mini-btn"
+                  disabled={locked}
+                  onClick={() => updatePos({ color: null })}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
 
           <label className="gs-field">

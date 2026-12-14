@@ -1005,3 +1005,57 @@ body,
   grid-template-columns: 1fr 1fr;
   gap: 0.3rem;
 }
+
+.gs-stepper-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.gs-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.gs-swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  padding: 0;
+}
+
+.gs-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #38bdf8;
+}
+
+.gs-swatch-picker {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--gs-border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.gs-plane-dir-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(186, 230, 253, 0.86);
+  background: rgba(9, 17, 28, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 4px;
+  padding: 0.08rem 0.34rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
