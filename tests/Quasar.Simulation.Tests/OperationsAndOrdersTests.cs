@@ -349,14 +349,15 @@ public sealed class OperationsAndOrdersTests
         var campaign = SeededCampaign.Create(manifest);
         var sol = GalacticSectorRegistry.AuthoredSol;
 
-        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer to unsurveyed Luna (cislunar arc resolves in <100ms on CI).
-        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "planet-earth", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
+        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer to unsurveyed Europa from Jupiter orbit
+        // (verified CI-fast departure pair matching PatchedCourseTests).
+        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "planet-jupiter", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
         var sweep = campaign.InstantiateTemplate(
             ownerId: "civ-sol",
             templateId: "tpl-system-survey-sweep",
-            customName: "Sol Deep Survey Sweep",
+            customName: "Jovian Deep Survey Sweep",
             systemId: sol.Id.Value,
-            bodyId: "moon-moon",
+            bodyId: "moon-europa",
             operationId: null,
             originFacilityId: null,
             destinationFacilityId: null,
@@ -370,7 +371,7 @@ public sealed class OperationsAndOrdersTests
         Assert.NotNull(sweepQueue);
         Assert.Equal(explorer.ShipId, sweepQueue.AssetId);
         Assert.Equal(2, sweepQueue.Steps.Length);
-        Assert.Equal("moon-moon", sweepQueue.Steps[0].BodyId);
+        Assert.Equal("moon-europa", sweepQueue.Steps[0].BodyId);
         Assert.Equal(OrderStepActionKind.OrbitalCourseTransit, sweepQueue.Steps[0].Action);
         Assert.Equal(OrderStepActionKind.SurveyBody, sweepQueue.Steps[1].Action);
         Assert.True(
