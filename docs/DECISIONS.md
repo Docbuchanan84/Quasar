@@ -1,5 +1,20 @@
 # Quasar decision record
 
+## Proposed / Implemented Slice — Operations & Orders V1–V2 (Aurora + CMO Coordination Layer) (2026-12-14)
+
+**Status: Implemented and deployed locally on owner's host by explicit owner request; long-term domain expansion (military, medical, salvage, character judgment) remains Proposed/Open.**
+Built an authoritative C# coordination layer (`src/Quasar.Simulation/Operations/*`, `SeededCampaign.Operations*.cs`) and iPhone-first React workspace (`src/Quasar.Client/src/operations/*`) documented in [Operations & Orders](OPERATIONS_AND_ORDERS.md):
+
+- **Coordinate without replacing physical simulations:** Operations binds to existing spacecraft trajectory planning (`MovementExecution`), orbital docking/refueling/cargo transfers, planetary routing, logistics transport orders/corridors, facility production, and technology research rather than introducing a monolithic universal simulation class.
+- **Capability-driven orders & Future Shadow-State unlocking:** `GetEntityCapabilityProfile` resolves valid actions from live entity hardware/modules and projects draft order steps forward so queued actions (such as `DockAtFacility`) dynamically unlock downstream steps (`RefuelAndService`, `LoadCargo`, `UnloadCargo`, `UndockFromFacility`) before commitment.
+- **iPhone-first ergonomics & iOS Safari zoom guard:** Consolidated Ops around 4 primary tabs (`Active`, `Command`, `Missions`, `Plan`) with a slide-up mobile bottom-sheet inspector, enforced `16px` mobile input typography to avoid Safari focus auto-zoom, and added Safari gesture/multi-touch zoom guards while preserving single-finger scrolling and map pointer pan/zoom.
+- **Scope guard:** Long-term expansion into combat/military doctrine, character-simulated commanders, corporations/budgets, and automatic medical/salvage incident generators remains unapproved and open for design review.
+
+## Approved — Graph Studio recursive coplanar board nesting (#163) (2026-12-13)
+
+**Status: Approved by owner; implemented and verified (including UI declutter, recursive node trees, touch controls, and Playwright stepper-label fix).**
+Extended Graph Studio V2 (`formatVersion: 2`) additively with optional `ParentBoardId` on `GraphBoard` so coplanar boards can nest recursively inside same-layer parent boards without breaking V2 schema compatibility, alongside depth-sorted rendering, recursive visibility/lock inheritance, subtree-preserving moves/deletes, and decluttered authoring controls.
+
 ## Approved — Graph Studio V2 multi-board coplanar layers and three-level categorization (2026-12-13)
 
 **Status: Approved by owner; implemented and verified on desktop/CI (pending physical iPhone 17 Pro Safari owner acceptance and separate live deployment authorization).**
