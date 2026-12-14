@@ -534,7 +534,13 @@ public sealed partial class SeededCampaign
             }
 
             var arrivalKind = string.IsNullOrWhiteSpace(step.ArrivalKind) ? "approach" : step.ArrivalKind.Trim();
-            var order = new DestinationOrder(queue.AssetId, destBodyId, arrivalKind);
+            // Seed CourseSearch with an unlocked flight-time hint so valid local/interplanetary transfers are evaluated first
+            // before any short-duration wall-clock cutoff on constrained hardware.
+            int? flightHintSeconds = destBodyId.StartsWith("moon-", StringComparison.OrdinalIgnoreCase)
+                || destBodyId.StartsWith("station-", StringComparison.OrdinalIgnoreCase)
+                ? 172_800
+                : 1_209_600;
+            var order = new DestinationOrder(queue.AssetId, destBodyId, arrivalKind, PreferredFlightSeconds: flightHintSeconds);
             var capture = simulation.CaptureDestinationOrder(sysId, order);
             var routes = capture(CancellationToken.None);
 
@@ -544,6 +550,18 @@ public sealed partial class SeededCampaign
                 CourseRoutePreference.Direct => routes.Direct ?? routes.Fastest ?? routes.Efficient ?? routes.Tuned,
                 _ => routes.Fastest ?? routes.Direct ?? routes.Efficient ?? routes.Tuned,
             };
+
+            if (chosen is null && flightHintSeconds is not null)
+            {
+                var fallbackOrder = new DestinationOrder(queue.AssetId, destBodyId, arrivalKind);
+                routes = simulation.CaptureDestinationOrder(sysId, fallbackOrder)(CancellationToken.None);
+                chosen = step.RoutePreference switch
+                {
+                    CourseRoutePreference.Efficient => routes.Efficient ?? routes.Fastest ?? routes.Direct ?? routes.Tuned,
+                    CourseRoutePreference.Direct => routes.Direct ?? routes.Fastest ?? routes.Efficient ?? routes.Tuned,
+                    _ => routes.Fastest ?? routes.Direct ?? routes.Efficient ?? routes.Tuned,
+                };
+            }
 
             if (chosen is null)
             {
