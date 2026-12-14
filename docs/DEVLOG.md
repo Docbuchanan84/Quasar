@@ -1,5 +1,25 @@
 # Development log
 
+## 2026-12-14 — Operations & Orders (V1–V2), iPhone Redesign, Mobile Zoom Guard & Design Handoff Docs
+
+- **Aurora + CMO Operations & Orders Engine (`src/Quasar.Simulation/Operations/*`, `SeededCampaign.Operations*.cs`, `Universe*Operations.cs`):**
+  - Implemented the unified 5-tier Operations & Orders coordination layer (`Direct Order`, `AssetOrderQueue`, `OperationMission`, `CampaignOperation`, `MissionTemplate`) persisting inside `SeededCampaignCheckpoint` with strict `SimulationStateJson` round-trip safety.
+  - Added authoritative C# capability resolution (`GetEntityCapabilityProfile`) and **Aurora Future Shadow-State Unlocking** (`POST /api/universe/operations/capabilities`): passing draft steps projects location, docked facility, cargo hold tonnage, and propellant tank state forward so queueing `Fly Orbital Course → Dock at Orbital Station` dynamically unlocks `RefuelAndService`, `LoadCargo`, `UnloadCargo`, and `UndockFromFacility` (`UnlockedByShadowState = true`) for subsequent legs.
+  - Wired real executors across all existing domains: `OrbitalCourseTransit` (honoring `Fastest` / `Efficient` / `Direct` profiles with default `Fastest` + auto-undock), `DockAtFacility`, `UndockFromFacility`, `RefuelAndService` (`RefuelSpacecraftFromFacility`), `LoadCargo`/`UnloadCargo` (`TransferSpacecraftCargo` updating Δv / `LocationInventory.Transfer`), `SurveyBody`, `MoveToCoordinates`, `HaulCommodity`, `SurfaceToOrbitTransfer`, `RunProductionBatch` (exact `RemainingBatches <= 1e-6` completion), and `StartResearchProject` (operational `research-lab` filtered to unlocked/unresearched techs).
+  - Added standing automated missions (`SystemSurveySweep` auto-chaining unsurveyed worlds using high-Δv explorers; `OrbitalFreight` repeating 7-step orbital freighter loops; `IntermodalRelay` surface-to-orbit pipelines), 8 built-in SOP templates, Fidelity Escalation (`Discrete` ↔ `CorridorBatch 57×`), 3-slot lossless Interrupt Stack with return anchors, hysteresis conditional rules including `PropellantLowPercent`, Command Inbox approvals, Dry-Run conflict timelines, and multi-hop Causal Root-Cause Blocker Chains.
+  - Extended `OperationsCatalogSnapshot` with human-readable celestial bodies (`catalog.bodies`, 39 Sol worlds with survey levels) and technologies (`catalog.technologies`), live step reordering (`ReorderQueueStep`), and spacecraft inclusion in the unified register.
+- **iPhone-First Operations Command Center & Domain Consolidation (`src/Quasar.Client/src/operations/*`, `UnifiedGameApp.tsx`, `ContextualWorkspaces.tsx`, `TerrestrialOpsPanel.tsx`, `FacilityIndustryPanel.tsx`, `LogisticsPanel.tsx`):**
+  - Added `Ops` to the mobile bottom navigation bar and redesigned Operations around 4 thumb-friendly primary tabs (`Active` | `Command` | `Missions` | `Plan`), compact tappable status pills, pinned Command Inbox approvals, default-ON `Hide Completed` register filtering, segmented `Ships | Vehicles | Facilities` entity selector cards, cyan `Shadow Unlocked` action cards, quantity/duration preset chips, and a slide-up mobile bottom-sheet inspector (`<= 960px`).
+  - Added contextual `Orders & Ops →` / `Manage in Ops →` handoffs across System, Body, Spacecraft, Installation, Terrestrial Ops, Facility Industry, and Logistics panels.
+- **iOS Safari Accidental Zoom Guard (`src/Quasar.Client/src/shell/installMobileZoomGuard.ts`, `index.css`, `planets.css`, entry `main.tsx` files):**
+  - Enforced `16px` input/select/textarea font sizing on touch/mobile viewports to stop iOS Safari focus auto-zoom, locked `touch-action: none` + `overscroll-behavior: contain` on `.planet-map-frame` and map HUD overlays, applied `touch-action: manipulation` on buttons/tabs, and installed non-passive `gesturestart`/`gesturechange`/`gestureend` and multi-touch `touchmove` prevention while preserving single-finger scrolling and map pointer pan/zoom.
+- **Graph Studio Accessibility Fix (`ContextualInspector.tsx`):**
+  - Changed the board `Width (Nodes stay local)` and `Height (Nodes stay local)` stepper wrappers from `<label>` to `<div>` so Playwright `getByLabel(...)` uniquely resolves the `<NumericInput>` instead of matching both the `−` button and the input.
+- **Design Handoff Documentation (`docs/GAMEPLAY_INVENTORY.md`, `docs/OPERATIONS_AND_ORDERS.md`, `docs/PROJECT_PLAN.md`, `docs/DECISIONS.md`, `README.md`):**
+  - Authored a code-audited Gameplay Inventory separating Playable Today, Early Foundation, and Not Built Yet pillars, plus full Operations & Orders architecture documentation for upcoming cross-AI design work.
+- **Tests & Verification:**
+  - Expanded `OperationsAndOrdersTests.cs` (5 comprehensive simulation, HTTP, Future Shadow-State, `SystemSurveySweep`, `StartResearchProject`, `ReorderQueueStep`, and strict checkpoint round-trip tests) and merged PR #160 (`Cancel carrier orders` regression). Verified via full `scripts/Verify.ps1` and Graph Studio browser regression.
+
 ## 2026-12-13 — Graph Studio: Recursive coplanar board nesting (#163)
 
 - **Additive V2 recursive board hierarchy (`GraphStudioModels.cs`, `GraphStudioCodec.cs`, `GraphStudioValidator.cs`, `GraphStudioStore.cs`):**
@@ -8,25 +28,17 @@
 - **Viewport & intuitive nested authoring (`graphCoordinates.ts`, `graphModelUtils.ts`, `GraphViewport.tsx`, `LayerNavigator.tsx`, `ContextualInspector.tsx`, `GraphStudioApp.tsx`):**
   - Added depth-sorted board rendering with subtle Z lift (no z-fighting), innermost-first board picking, 2D Board isolation including visible nested descendants, recursive visibility/lock inheritance, and subtree-preserving overlap packing.
   - Added collapsible indented board trees with one-tap **`+ Sub`**, one-tap **"Nest inside [Board]"** containment suggestions when a board sits inside another, explicit **Parent Board** / **Unnest** controls (preserving position), **"Grow to Fit Children"** helper, subtree-carrying board moves/nudges/layer reparenting, and safe subtree delete/promote flows.
-- **Verification:** Passed focused Graph Studio C# tests (`18/18`), `dotnet format`, `oxlint`, Graph Studio Node tests (`6/6`), and client production build, then merged and republished live over Tailscale per owner authorization.
+  - Decluttered the Graph Studio UI, promoted nodes to recursive tree objects with auto-require, fixed numeric input snapping, added Up/Down plane markers, and added touch node move/style controls.
+
+## 2026-12-13 — Cancel carrier orders
+
+- **Cancel Orders** on a planetary carrier now cancels its active haul along
+  with movement. It releases reserved inventory, keeps cargo already aboard,
+  and makes the carrier available for another dispatch.
+- The Luna logistics regression covers canceling and reversing a haul through
+  the player-facing commands, plus cargo conservation when canceling in transit.
 
 ## 2026-12-13 — Graph Studio V2: Multi-board coplanar layers & three-level categorization (#161)
-
-- **C# V2 data model, deterministic V1→V2 migrator & validator (`src/Quasar.Simulation/Graphs/GraphStudioModels.cs`, `GraphStudioCodec.cs`, `GraphStudioValidator.cs`, `TechnologyCatalogGraphBridge.cs`):**
-  - Bumped `GraphStudioFormat.CurrentFormatVersion = 2` (`MinimumSupportedFormatVersion = 1`) with an explicit `GraphLayer` → `GraphBoard` → `GraphNode` / `GraphNodeReference` hierarchy. `GraphLayerPresentation` is the sole owner of `StackIndex` and `StackZ`; `GraphBoardPresentation` owns planar `OriginX`, `OriginY`, `Width`, and `Height`.
-  - Implemented lossless deterministic V1→V2 migration in `GraphStudioCodec.Deserialize` (preserving legacy rectangle IDs as `GraphBoard.Id`, deriving collision-safe `elev-<id>` parent layers, migrating V1 `TargetKind.Layer` properties → `Board`, and mapping V1 `local-only` / `cross-layer-only` → `same-board-only` / `cross-board-only`) plus strict V2 deserialization (`DeserializeStrictCurrent`).
-  - Upgraded `GraphStudioValidator` with board-identity edge classification (`intra-board`, `same-layer-cross-board`, `cross-layer`) independent of Z coordinates, whole-graph progression DAG enforcement across all 3 categories, non-blocking coplanar `board-overlap` warnings, and `AnalyzeBoardDeletion` / extended layer & schema impact analysis.
-  - Added `CreateMultiBoardSample` (`content/graphs/sample-multiboard-layer-cake.graph.json`: 2 layers, 5 non-overlapping boards — 3 on Layer 1 side-by-side + ahead/behind, 2 on Layer 2 — branching local paths, sibling-board and cross-layer edges, shortcut references with anchors, allowed informational cycle, 3 saved views) and migrated `quasar-civilian-tech.graph.json` and `sample-multilayer-propulsion.graph.json` byte-for-byte identically to V1→V2 migration while keeping `CompileTechnologyCatalog` presentation-independent.
-- **Server write gate, non-destructive V1 history & semantic/layout diffs (`src/Quasar.Server/GraphStudio/GraphStudioStore.cs`, `GraphStudioEndpoints.cs`, `Program.cs`):**
-  - Enforced raw-JSON `pack.formatVersion == 2` on `POST /api/graph-studio/projects/{projectId}/draft` (`400 unsupported-format-version`), added `"board"` to `/impact`, kept historical SQLite V1 revision blobs immutable while migrating in memory on read/diff/restore, normalized startup catalog parity comparisons through V2 migration, and upgraded `GraphSemanticDiff` with board add/remove/modify/reparent, node move, layout-only detection, and format-version upgrade metadata.
-- **Multi-board 3D/2D Babylon viewport & touch-safe authoring UI (`src/Quasar.Client/src/graph-studio/*`):**
-  - Added centralized `graphCoordinates.ts` (uniform planar `spacingScale` on origins + local offsets, AABB world bounds, aspect-ratio-aware orthographic framing, coplanar overlap detection, and non-overlapping `packLayerBoardsWithoutOverlap`).
-  - Upgraded `GraphViewport.tsx` for multi-board rendering, dedicated board title badges, `O(1)` map-indexed edge classification and anchors, Bézier sibling-board/vertical curves with tangent arrowheads, ghosted portal stubs for hidden boards, and **3D Stack** / **2D Layer** / **2D Board** isolation.
-  - Upgraded `LayerNavigator.tsx`, `ContextualInspector.tsx`, `GraphStudioApp.tsx`, `SchemaDesigner.tsx`, `TableAndPublishPanels.tsx`, and `graphStudio.css` with nested Layer → Board cards, touch-friendly nudge & relative placement, overlap resolution, safe delete/duplicate confirmation modals, persistent cross-board tap-connect banner, saved-view visibility restore/cleanup, and multi-board table filters/breadcrumbs.
-- **Verification & Measured Benchmarks (`GraphStudioTests.cs`, `GraphStudioServerTests.cs`, `test-graph-studio.mjs`, `scripts/playwright/graph-studio.js`, `docs/GRAPH_STUDIO_VERIFICATION.md`):**
-  - Passed full `scripts/Verify.ps1` (`0` warnings/errors, `529/529` xUnit tests including 17 Graph Studio simulation/server tests, MCP check, `dotnet format`, `oxlint`, all Node test suites including 5 Graph Studio Node tests, `tsc -b && vite build`).
-  - Passed `scripts/Test-GraphStudioBrowser.ps1` in real desktop Chromium (`0` console/page errors, `0 px` horizontal overflow at `390×844` including the nested mobile Layers sheet). Measured 9-board (3 layers × 3 boards) benchmarks: **100 nodes / 219 edges** (`2.3 ms` build, `1.17 ms` avg frame), **1,000 nodes / 1,386 edges** (`9.1 ms` build, `1.27 ms` avg frame), **10,000 nodes / 13,130 edges** (`34.8 ms` build, `1.68 ms` avg frame). Physical **iPhone 17 Pro Safari** acceptance remains pending owner device test.
-- **Next step:** Review and merge PR after `verify` CI passes, then perform physical iPhone 17 Pro Safari verification after separately authorized live Tailscale host republishing.
 
 ## 2026-12-13 — Research lab picker
 
