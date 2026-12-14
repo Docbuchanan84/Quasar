@@ -90,6 +90,26 @@ public sealed partial class UniverseSession
         return current.PreviewOrderQueueShadowState(systemId, bodyId, assetId, steps);
     }
 
+    public EntityCapabilityProfile GetEntityCapabilities(
+        UniverseObserver observer,
+        string assetId,
+        string? targetId)
+    {
+        SeededCampaign current;
+        lock (gate)
+        {
+            if (campaign is null)
+                throw new InvalidOperationException("No seeded campaign is loaded.");
+            current = campaign;
+        }
+
+        return current.GetEntityCapabilityProfile(
+            observer.ObserverId,
+            observer.Mode == UniverseViewMode.Omniscient,
+            assetId,
+            targetId);
+    }
+
     public OperationsMutationView MutateOperations(
         SessionVersion expected,
         UniverseObserver observer,

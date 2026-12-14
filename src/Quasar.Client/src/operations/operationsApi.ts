@@ -433,6 +433,44 @@ export type OperationsWorkspaceView = {
   readonly catalog: OperationsCatalogSnapshot
 }
 
+export type EntityCapabilityTag = {
+  readonly tag: string
+  readonly label: string
+  readonly detail: string
+}
+
+export type ContextualOrderAction = {
+  readonly action: OrderStepActionKind
+  readonly label: string
+  readonly description: string
+  readonly requiredCapability: string
+  readonly available: boolean
+  readonly unavailableReason?: string | null
+  readonly requiresOriginFacility: boolean
+  readonly requiresDestinationFacility: boolean
+  readonly requiresDestinationBody: boolean
+  readonly requiresCommodity: boolean
+  readonly requiresQuantity: boolean
+  readonly requiresRecipe: boolean
+  readonly requiresCoordinates: boolean
+  readonly requiresDuration: boolean
+  readonly allowedRecipeIds?: readonly string[]
+  readonly suggestedDestinationIds?: readonly string[]
+}
+
+export type EntityCapabilityProfile = {
+  readonly assetId: string
+  readonly assetName: string
+  readonly assetKind: string
+  readonly systemId: string
+  readonly bodyId?: string | null
+  readonly currentStatus: string
+  readonly maxCargoMassKg: number
+  readonly currentCargoMassKg: number
+  readonly capabilities: readonly EntityCapabilityTag[]
+  readonly contextualActions: readonly ContextualOrderAction[]
+}
+
 export type OperationsMutationView = {
   readonly instanceId: string
   readonly revision: number
@@ -476,6 +514,21 @@ export const operationsApi = {
     const qs = new URLSearchParams({ mode, observerId })
     if (operationId) qs.set('operationId', operationId)
     return opsRequest<OperationDryRunReport>(`/api/universe/operations/dry-run?${qs.toString()}`, {
+      headers: observerHeaders(mode),
+    })
+  },
+
+  getEntityCapabilities(
+    mode: UniverseMode,
+    observerId: string,
+    assetId: string,
+    targetId?: string | null,
+    signal?: AbortSignal,
+  ): Promise<EntityCapabilityProfile> {
+    const qs = new URLSearchParams({ mode, observerId, assetId })
+    if (targetId) qs.set('targetId', targetId)
+    return opsRequest<EntityCapabilityProfile>(`/api/universe/operations/capabilities?${qs.toString()}`, {
+      signal,
       headers: observerHeaders(mode),
     })
   },

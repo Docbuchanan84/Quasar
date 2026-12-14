@@ -79,7 +79,8 @@ export default function OperationsWorkspace({
 }: OperationsWorkspaceProps) {
   const [workspace, setWorkspace] = useState<OperationsWorkspaceView | null>(null)
   const [dryRunReport, setDryRunReport] = useState<OperationDryRunReport | null>(null)
-  const [mode, setMode] = useState<CenterMode>('register')
+  const [mode, setMode] = useState<CenterMode>(() => (initialScope?.entityId ? 'queues' : 'register'))
+  const [composerAssetId, setComposerAssetId] = useState<string | null>(() => initialScope?.entityId ?? null)
   const [scope, setScope] = useState<ScopeNode>(() => {
     if (initialScope?.entityId) {
       return { kind: 'entity', entityId: initialScope.entityId, label: initialScope.label ?? initialScope.entityId }
@@ -135,6 +136,8 @@ export default function OperationsWorkspace({
       if (!alive) return
       if (initialScope.entityId) {
         setScope({ kind: 'entity', entityId: initialScope.entityId, label: initialScope.label ?? initialScope.entityId })
+        setComposerAssetId(initialScope.entityId)
+        setMode('queues')
       } else if (initialScope.systemId && initialScope.bodyId) {
         setScope({ kind: 'body', systemId: initialScope.systemId, bodyId: initialScope.bodyId })
       } else if (initialScope.systemId) {
@@ -345,13 +348,9 @@ export default function OperationsWorkspace({
             <button
               type="button"
               className="shell-btn primary"
-              disabled={busy || seededRunning || !instId}
-              title="Creates a complete Luna Industrial Operation with dependent Missions, Intermodal Relay, Repeating Queue, Conditional Rule, and Command Inbox proposals"
-              onClick={() =>
-                void runMutation(operationsApi.bootstrapDemo(observerMode, observerId, instId, rev))
-              }
+              onClick={() => setMode('queues')}
             >
-              ✦ Deploy Sample Luna Operation
+              + Issue Contextual Order
             </button>
             <button
               type="button"
@@ -658,9 +657,8 @@ export default function OperationsWorkspace({
                 <div className="shell-card" style={{ padding: '0.85rem' }}>
                   <p className="muted" style={{ margin: '0 0 0.55rem', fontSize: '0.84rem' }}>
                     No active operations, missions, or orders match this filter yet. Click{' '}
-                    <strong>✦ Deploy Sample Luna Operation</strong> above to launch a full multi-phase operation
-                    with dependent missions, intermodal relay, repeating rover queue, and Command Inbox proposals, or
-                    open <strong>Templates &amp; Create</strong>.
+                    <strong>+ Issue Contextual Order</strong> to command any spacecraft, rover, or facility based on its
+                    real capabilities, or open <strong>Templates &amp; Create</strong> to launch a delegated mission.
                   </p>
                 </div>
               ) : (
@@ -974,7 +972,7 @@ export default function OperationsWorkspace({
               selectedQueueId={selectedQueue?.queueId ?? null}
               defaultSystemId={defaultSystemId}
               defaultBodyId={defaultBodyId}
-              defaultAssetId={scope.kind === 'entity' ? scope.entityId : null}
+              defaultAssetId={composerAssetId ?? (scope.kind === 'entity' ? scope.entityId : null)}
               busy={busy || seededRunning}
               onSelectQueue={(id) => setSelectedId(id)}
               onMutate={(p) => runMutation(p)}
@@ -1652,8 +1650,21 @@ export default function OperationsWorkspace({
                 {selectedRegisterRow.tier} · {selectedRegisterRow.domainKind} · {selectedRegisterRow.organizationName}
               </div>
               <div style={{ fontSize: '0.8rem' }}>{selectedRegisterRow.statusSummary}</div>
-              {selectedRegisterRow.bodyId && (
-                <div>
+              <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                {selectedRegisterRow.entityId &&
+                  workspace?.catalog.assets.some((a) => a.assetId === selectedRegisterRow.entityId) && (
+                    <button
+                      type="button"
+                      className="shell-btn primary"
+                      onClick={() => {
+                        setComposerAssetId(selectedRegisterRow.entityId ?? null)
+                        setMode('queues')
+                      }}
+                    >
+                      Contextual Orders →
+                    </button>
+                  )}
+                {selectedRegisterRow.bodyId && (
                   <button
                     type="button"
                     className="shell-btn"
@@ -1667,8 +1678,8 @@ export default function OperationsWorkspace({
                   >
                     Open {formatBodyName(selectedRegisterRow.bodyId)} Workspace →
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           ) : (
             <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>

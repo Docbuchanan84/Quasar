@@ -24,6 +24,13 @@ internal static class UniverseOperationsEndpoints
                 return Results.Ok(session.RunOperationsDryRun(observer, operationId));
             }));
 
+        ops.MapGet("/capabilities", (string assetId, string? targetId, string? mode, string? observerId, HttpContext context, UniverseSession session) =>
+            handle(() =>
+            {
+                var observer = authorize(context, session, mode, observerId);
+                return Results.Ok(session.GetEntityCapabilities(observer, assetId, targetId));
+            }));
+
         ops.MapPost("/queue/preview", (PreviewOrderQueueRequest request, HttpContext context, UniverseSession session) =>
             handle(() =>
             {

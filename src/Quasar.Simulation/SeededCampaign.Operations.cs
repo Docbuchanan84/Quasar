@@ -1078,6 +1078,70 @@ public sealed partial class SeededCampaign
         {
             BindLogisticsSupplyMission(mission, surveyPacks);
         }
+
+        // Auto-launch Surface-to-Orbit ascent leg when pad buffer is staged and no shuttle is already in flight!
+        if (mission.AutonomyMode != CommandAutonomyMode.Manual
+            && !string.IsNullOrWhiteSpace(mission.DestinationFacilityId)
+            && !string.IsNullOrWhiteSpace(mission.OrbitalDestinationFacilityId))
+        {
+            double launchKg = 0.0;
+            string? surfBody = null;
+            string? orbBody = null;
+            lock (gate)
+            {
+                if (economicFacilities.TryGetValue(mission.DestinationFacilityId, out var padFac)
+                    && economicFacilities.TryGetValue(mission.OrbitalDestinationFacilityId, out var orbFac)
+                    && FacilityHasOperationalCapability(padFac, ProductionCatalog.CapSpaceportPad)
+                    && !surfaceToOrbitTransfers.Values.Any(t =>
+                        string.Equals(t.SurfaceFacilityId, padFac.FacilityId, StringComparison.Ordinal)
+                        && string.Equals(t.OrbitalFacilityId, orbFac.FacilityId, StringComparison.Ordinal)
+                        && string.Equals(t.CommodityId, mission.CommodityId, StringComparison.Ordinal)
+                        && t.State == SurfaceToOrbitTransferState.InTransit))
+                {
+                    var padAvail = padFac.Inventory.AvailableKg(mission.CommodityId);
+                    if (padAvail >= 1_000.0)
+                    {
+                        launchKg = Math.Min(padAvail, Math.Max(1_000.0, mission.TargetMassKg));
+                        surfBody = padFac.BodyId;
+                        orbBody = orbFac.BodyId;
+                    }
+                }
+            }
+
+            if (launchKg > 0 && surfBody is not null && orbBody is not null)
+            {
+                try
+                {
+                    var summary = ResolveSummary(SystemId.Parse(mission.SystemId));
+                    var transfer = LaunchSurfaceToOrbitTransfer(
+                        mission.OwnerId,
+                        summary,
+                        surfBody,
+                        mission.DestinationFacilityId,
+                        orbBody,
+                        mission.OrbitalDestinationFacilityId,
+                        isAscent: true,
+                        mission.CommodityId,
+                        launchKg,
+                        surveyPacks);
+                    lock (gate)
+                    {
+                        if (operationMissions.TryGetValue(mission.MissionId, out var latest))
+                        {
+                            operationMissions[mission.MissionId] = latest with
+                            {
+                                BoundOrderRefs = latest.BoundOrderRefs.Add($"sto:{transfer.TransferId}"),
+                                StatusMessage = $"Ascent shuttle {transfer.TransferId} launched ({transfer.MassKg / 1000.0:F1} t {transfer.CommodityId}).",
+                            };
+                        }
+                    }
+                }
+                catch
+                {
+                    // Insufficient pad propellant or capacity — bottleneck leg already surfaces why.
+                }
+            }
+        }
     }
 
     private void BindIndustrialProductionMission(OperationMission mission)
@@ -1796,13 +1860,14 @@ public sealed partial class SeededCampaign
             }
         }
         else if (step.Action == OrderStepActionKind.RunProductionBatch
-            && !string.IsNullOrWhiteSpace(step.DestinationFacilityId)
+            && !string.IsNullOrWhiteSpace(step.DestinationFacilityId ?? queue.AssetId)
             && !string.IsNullOrWhiteSpace(step.RecipeId))
         {
             try
             {
+                var targetFac = !string.IsNullOrWhiteSpace(step.DestinationFacilityId) ? step.DestinationFacilityId : queue.AssetId;
                 var batches = Math.Max(1.0, step.QuantityKg > 0 ? step.QuantityKg : 4.0);
-                UpsertProductionOrder(step.DestinationFacilityId, step.RecipeId, 4, ProductionOrderMode.FixedBatches, batches, true);
+                UpsertProductionOrder(targetFac, step.RecipeId, 4, ProductionOrderMode.FixedBatches, batches, true);
                 completesAt = checked(now + (long)(batches * TimeSpan.TicksPerHour));
                 statusMsg = $"Queued {batches:F0} batch(es) of {step.RecipeId}.";
             }
@@ -1811,6 +1876,26 @@ public sealed partial class SeededCampaign
                 completesAt = checked(now + TimeSpan.TicksPerHour);
                 statusMsg = $"Production deferred: {ex.Message}";
             }
+        }
+        else if (step.Action == OrderStepActionKind.OrbitalCourseTransit)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteOrbitalCourseStep(queue, step);
+        }
+        else if (step.Action == OrderStepActionKind.MoveToCoordinates)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecutePlanetaryMoveStep(queue, step, surveyPacks);
+        }
+        else if (step.Action == OrderStepActionKind.SurfaceToOrbitTransfer)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteSurfaceToOrbitStep(queue, step, surveyPacks);
+        }
+        else if (step.Action == OrderStepActionKind.LoadCargo)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteDirectCargoStep(queue, step, isLoad: true);
+        }
+        else if (step.Action == OrderStepActionKind.UnloadCargo)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteDirectCargoStep(queue, step, isLoad: false);
         }
         else
         {
@@ -1955,6 +2040,22 @@ public sealed partial class SeededCampaign
                     {
                         var sid = sref["survey:".Length..];
                         stepDone = !activeSurveyOrders.ContainsKey(sid);
+                    }
+                    else if (step.BoundDomainRef is { } stoRef && stoRef.StartsWith("sto:", StringComparison.Ordinal))
+                    {
+                        var tid = stoRef["sto:".Length..];
+                        stepDone = !surfaceToOrbitTransfers.TryGetValue(tid, out var tr)
+                            || tr.State is SurfaceToOrbitTransferState.Delivered or SurfaceToOrbitTransferState.Cancelled;
+                    }
+                    else if (step.BoundDomainRef is { } moveRef && moveRef.StartsWith("move:", StringComparison.Ordinal))
+                    {
+                        var eid = moveRef["move:".Length..];
+                        stepDone = !planetaryEntities.TryGetValue(eid, out var moved)
+                            || moved.OperationalState is PlanetaryOperationalState.Holding or PlanetaryOperationalState.Stationary or PlanetaryOperationalState.Loitering;
+                    }
+                    else if (step.BoundDomainRef is { } courseRef && courseRef.StartsWith("course:", StringComparison.Ordinal))
+                    {
+                        stepDone = step.CompletesAtTicks is { } cEnd && atTicks >= cEnd;
                     }
                     else if (step.CompletesAtTicks is { } endTicks && atTicks >= endTicks)
                     {
@@ -2995,6 +3096,22 @@ public sealed partial class SeededCampaign
                 CargoHoldSpec.IsPlanetaryCargoCarrier(e.Kind)));
         }
 
+        var seenAssetIds = new HashSet<string>(assetOptions.Select(a => a.AssetId), StringComparer.Ordinal);
+        foreach (var fac in facOptions)
+        {
+            if (seenAssetIds.Add(fac.FacilityId))
+            {
+                assetOptions.Add(new OperationsAssetOption(
+                    fac.FacilityId,
+                    fac.Name,
+                    $"Facility ({fac.EnvironmentKind})",
+                    fac.SystemId,
+                    fac.BodyId,
+                    fac.PrimaryBottleneck == "None" ? "Operational" : fac.PrimaryBottleneck,
+                    false));
+            }
+        }
+
         foreach (var sysId in simulation.ActiveSystemIds)
         {
             foreach (var shipId in simulation.SpacecraftIds(sysId))
@@ -3006,7 +3123,7 @@ public sealed partial class SeededCampaign
                     sysId.Value,
                     null,
                     "InSpace",
-                    true));
+                    spacecraftCargo.ContainsKey(shipId)));
             }
         }
 
@@ -3319,6 +3436,9 @@ public sealed partial class SeededCampaign
                 StatusSummary: ent.StatusReason ?? $"{ent.CurrentSpeedMps:F1} m/s.",
                 IsBlocked: ent.OperationalState == PlanetaryOperationalState.Blocked));
         }
+
+        // Native Spacecraft & Orbital Flight Plans
+        AppendSpacecraftToRegisterLocked(rows);
 
         return [.. rows
             .OrderBy(r => r.Tier switch { "Operation" => 0, "Mission" => 1, "OrderQueue" => 2, "StandingPolicy" => 3, _ => 4 })

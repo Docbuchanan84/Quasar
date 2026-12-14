@@ -229,4 +229,64 @@ public sealed class OperationsAndOrdersTests
         var snap = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
         Assert.Contains(snap.Templates, t => t.TemplateId == saved.TemplateId);
     }
+
+    [Fact]
+    public void EntityCapabilitiesAndContextualExecutorsMatchRealPhysicsAndModules()
+    {
+        var manifest = UniversePresets.CreateManifest(new UniverseSeed("c0fe0000000000000000000000000002"), UniversePresets.DevSmall);
+        var campaign = SeededCampaign.Create(manifest);
+        campaign.SeedSolIndustrializationLunaBootstrap();
+
+        var sol = GalacticSectorRegistry.AuthoredSol;
+        var lunaFacs = campaign.GetBodyFacilities(sol.Id, "moon-moon");
+        var hub = lunaFacs.Single(f => f.ProjectedFacility.Name == "Lunar Base Alpha").ProjectedFacility;
+        var mine = lunaFacs.Single(f => f.ProjectedFacility.Name == "Tranquillitatis Mine").ProjectedFacility;
+        var rover = campaign.GetPlanetaryEntities(sol.Id, "moon-moon")
+            .First(e => e.Kind == PlanetaryEntityKind.CargoRover);
+
+        // 1. Spacecraft capabilities: Pathfinder can plot orbital courses & surveys, cannot haul/load without cargo hold.
+        var initialWs = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        var shipAsset = initialWs.Catalog.Assets.First(a => a.Kind == "Spacecraft");
+        var shipCaps = campaign.GetEntityCapabilityProfile("civ-sol", false, shipAsset.AssetId);
+        Assert.Contains(shipCaps.ContextualActions, a => a.Action == OrderStepActionKind.OrbitalCourseTransit && a.Available);
+        Assert.Contains(shipCaps.ContextualActions, a => a.Action == OrderStepActionKind.SurveyBody && a.Available);
+        Assert.Contains(shipCaps.ContextualActions, a => a.Action == OrderStepActionKind.LoadCargo && !a.Available);
+
+        // 2. Cargo Rover capabilities: can Move and Haul between facilities.
+        var roverCaps = campaign.GetEntityCapabilityProfile("civ-sol", false, rover.Id);
+        Assert.Contains(roverCaps.ContextualActions, a => a.Action == OrderStepActionKind.HaulCommodity && a.Available);
+        Assert.Contains(roverCaps.ContextualActions, a => a.Action == OrderStepActionKind.MoveToCoordinates && a.Available);
+
+        // 3. Economic Facility capabilities: production recipes match installed operational modules.
+        var hubCaps = campaign.GetEntityCapabilityProfile("civ-sol", false, hub.FacilityId);
+        var prodAct = hubCaps.ContextualActions.Single(a => a.Action == OrderStepActionKind.RunProductionBatch);
+        Assert.True(prodAct.Available);
+        Assert.NotEmpty(prodAct.AllowedRecipeIds);
+
+        // 4. Real MoveToCoordinates execution routes the actual planetary entity onto terrain!
+        var queue = campaign.CreateOrderQueue(
+            ownerId: "civ-sol",
+            assetId: rover.Id,
+            systemId: sol.Id.Value,
+            bodyId: "moon-moon",
+            parentMissionId: null,
+            organizationName: "Surface Ops",
+            repeatQueue: false,
+            notificationPolicy: OperationNotificationPolicy.Notify,
+            steps:
+            [
+                new QueuedOrderStep(
+                    StepId: "",
+                    Action: OrderStepActionKind.MoveToCoordinates,
+                    Label: "Drive to Mine",
+                    SystemId: sol.Id.Value,
+                    BodyId: "moon-moon",
+                    DestinationFacilityId: mine.FacilityId),
+            ]);
+        Assert.StartsWith("move:", queue.Steps[0].BoundDomainRef);
+
+        // 5. Unified Register includes live spacecraft!
+        var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        Assert.Contains(ws.RegisterEntries, r => r.EntityId == shipAsset.AssetId);
+    }
 }

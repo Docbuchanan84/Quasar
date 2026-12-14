@@ -127,8 +127,8 @@ export function OperationsTimelineView({
 
         {report.timelineBars.length === 0 ? (
           <p className="muted" style={{ fontSize: '0.82rem', margin: '0.6rem 0 0' }}>
-            No scheduled missions or order queues yet. Deploy a template or click &ldquo;Deploy Sample Luna
-            Operation&rdquo; to populate the timeline.
+            No scheduled missions or order queues yet. Issue a contextual order or deploy a template to populate the
+            timeline.
           </p>
         ) : (
           report.timelineBars.map((bar) => {
