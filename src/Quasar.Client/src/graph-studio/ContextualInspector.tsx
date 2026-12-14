@@ -37,14 +37,27 @@ export type ContextualInspectorProps = {
   selection: StudioSelection
   onSelect: (sel: StudioSelection) => void
   onUpdateDocument: (updater: (doc: GraphProjectDocument) => GraphProjectDocument, label?: string) => void
-  onStartConnectFrom: (nodeId: string, referenceId?: string | null) => void
+  onStartConnectFrom: (
+    nodeId: string,
+    referenceId?: string | null,
+    direction?: 'outgoing' | 'incoming',
+    edgeTypeId?: string,
+  ) => void
   onCreateEdgeExplicit: (
     sourceNodeId: string,
     targetNodeId: string,
     edgeTypeId: string,
     sourceRefId?: string | null,
     targetRefId?: string | null,
+    keepSelection?: boolean,
   ) => void
+  onCreateConnectedNode: (
+    anchorNodeId: string,
+    direction: 'next' | 'prereq',
+    name?: string,
+    edgeTypeId?: string,
+  ) => void
+  onEnsureStarterEdgeTypes: () => void
   onPlaceReference: (canonicalNodeId: string, hostBoardId: string) => void
   onMoveNodeToBoard: (nodeId: string, targetBoardId: string) => void
   onReparentBoard: (boardId: string, targetLayerId: string) => void
@@ -79,6 +92,8 @@ export default function ContextualInspector({
   onUpdateDocument,
   onStartConnectFrom,
   onCreateEdgeExplicit,
+  onCreateConnectedNode,
+  onEnsureStarterEdgeTypes,
   onPlaceReference,
   onMoveNodeToBoard,
   onReparentBoard,
@@ -103,6 +118,9 @@ export default function ContextualInspector({
   const [refTargetBoard, setRefTargetBoard] = useState('')
   const [quickEdgeTarget, setQuickEdgeTarget] = useState('')
   const [quickEdgeType, setQuickEdgeType] = useState('')
+  const [quickEdgeDirection, setQuickEdgeDirection] = useState<'outgoing' | 'incoming'>('outgoing')
+  const [quickEdgeSearch, setQuickEdgeSearch] = useState('')
+  const [branchNodeName, setBranchNodeName] = useState('')
   const [bulkNodeType, setBulkNodeType] = useState('')
   const [bulkBoard, setBulkBoard] = useState('')
   const [bulkTag, setBulkTag] = useState('')
@@ -1084,6 +1102,267 @@ export default function ContextualInspector({
               </select>
             </label>
           </div>
+        </section>
+
+        {/* Top-Level Tree Builder & Connections (Plain-English Incoming & Outgoing) */}
+        <section className="gs-section">
+          <div className="gs-section-head">
+            <h3>Tree &amp; Connections ({incidentEdges.length})</h3>
+            {document.schema.edgeTypes.length > 0 && (
+              <button
+                type="button"
+                className="gs-btn small"
+                onClick={() =>
+                  onStartConnectFrom(
+                    node.id,
+                    null,
+                    quickEdgeDirection,
+                    quickEdgeType || document.schema.edgeTypes[0]?.id,
+                  )
+                }
+              >
+                Pick on Map
+              </button>
+            )}
+          </div>
+
+          {document.schema.edgeTypes.length === 0 ? (
+            <div className="gs-status-banner info">
+              No relationship (edge) types defined yet.
+              <div style={{ marginTop: '0.35rem' }}>
+                <button type="button" className="gs-btn small primary" onClick={onEnsureStarterEdgeTypes}>
+                  + Add “Requires” &amp; “Influences” Types
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="gs-subcard">
+              <span className="gs-field-label">Relationship Type</span>
+              <div className="gs-row-actions">
+                {document.schema.edgeTypes.map((et) => {
+                  const activeEtId = quickEdgeType || document.schema.edgeTypes[0]?.id || ''
+                  const isActive = activeEtId === et.id
+                  return (
+                    <button
+                      key={et.id}
+                      type="button"
+                      className={`gs-chip${isActive ? ' active' : ''}`}
+                      onClick={() => setQuickEdgeType(et.id)}
+                    >
+                      <span className="gs-color-dot small" style={{ backgroundColor: et.defaultStyle.color }} />
+                      {et.name}
+                    </button>
+                  )
+                })}
+              </div>
+
+              <span className="gs-field-label" style={{ marginTop: '0.3rem' }}>
+                Grow Tree Directly from “{node.name}”
+              </span>
+              <input
+                className="gs-input"
+                placeholder="New tech / node name…"
+                aria-label="New connected node name"
+                disabled={locked}
+                value={branchNodeName}
+                onChange={(e) => setBranchNodeName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !locked) {
+                    const etId = quickEdgeType || document.schema.edgeTypes[0]?.id
+                    onCreateConnectedNode(node.id, 'next', branchNodeName.trim() || undefined, etId)
+                    setBranchNodeName('')
+                  }
+                }}
+              />
+              <div className="gs-two-col">
+                <button
+                  type="button"
+                  className="gs-btn small primary"
+                  disabled={locked}
+                  onClick={() => {
+                    const etId = quickEdgeType || document.schema.edgeTypes[0]?.id
+                    onCreateConnectedNode(node.id, 'next', branchNodeName.trim() || undefined, etId)
+                    setBranchNodeName('')
+                  }}
+                >
+                  + Add Next (Unlocks →)
+                </button>
+                <button
+                  type="button"
+                  className="gs-btn small"
+                  disabled={locked}
+                  onClick={() => {
+                    const etId = quickEdgeType || document.schema.edgeTypes[0]?.id
+                    onCreateConnectedNode(node.id, 'prereq', branchNodeName.trim() || undefined, etId)
+                    setBranchNodeName('')
+                  }}
+                >
+                  + Add Prereq (← Requires)
+                </button>
+              </div>
+            </div>
+          )}
+
+          {document.schema.edgeTypes.length > 0 && graph.nodes.length > 1 && (
+            <div className="gs-subcard">
+              <span className="gs-field-label">Link to Existing Node (Any Board or Layer)</span>
+              <div className="gs-two-col">
+                <button
+                  type="button"
+                  className={`gs-btn small${quickEdgeDirection === 'incoming' ? ' primary' : ''}`}
+                  onClick={() => setQuickEdgeDirection('incoming')}
+                >
+                  ← Requires / In
+                </button>
+                <button
+                  type="button"
+                  className={`gs-btn small${quickEdgeDirection === 'outgoing' ? ' primary' : ''}`}
+                  onClick={() => setQuickEdgeDirection('outgoing')}
+                >
+                  → Unlocks / Out
+                </button>
+              </div>
+              <input
+                className="gs-input gs-input-compact"
+                placeholder="Filter nodes by name or board…"
+                value={quickEdgeSearch}
+                onChange={(e) => setQuickEdgeSearch(e.target.value)}
+              />
+              <select
+                className="gs-input"
+                aria-label="Target node for new edge"
+                value={quickEdgeTarget}
+                onChange={(e) => setQuickEdgeTarget(e.target.value)}
+              >
+                <option value="">
+                  {quickEdgeDirection === 'incoming'
+                    ? `Pick node that "${node.name}" requires / comes from…`
+                    : `Pick node that "${node.name}" unlocks / influences…`}
+                </option>
+                {graph.nodes
+                  .filter((n) => {
+                    if (n.id === node.id) return false
+                    const f = quickEdgeSearch.trim().toLowerCase()
+                    if (!f) return true
+                    return n.name.toLowerCase().includes(f) || boardBreadcrumb(n.homeBoardId).toLowerCase().includes(f)
+                  })
+                  .map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.name} ({boardBreadcrumb(n.homeBoardId)})
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                className="gs-btn small primary"
+                disabled={!quickEdgeTarget}
+                onClick={() => {
+                  const etId = quickEdgeType || document.schema.edgeTypes[0]?.id
+                  if (quickEdgeTarget && etId) {
+                    if (quickEdgeDirection === 'incoming') {
+                      onCreateEdgeExplicit(quickEdgeTarget, node.id, etId, null, null, true)
+                    } else {
+                      onCreateEdgeExplicit(node.id, quickEdgeTarget, etId, null, null, true)
+                    }
+                    setQuickEdgeTarget('')
+                  }
+                }}
+              >
+                + Connect Edge
+              </button>
+            </div>
+          )}
+
+          {(() => {
+            const incomingEdges = incidentEdges.filter((e) => e.targetNodeId === node.id && e.sourceNodeId !== node.id)
+            const outgoingEdges = incidentEdges.filter((e) => e.sourceNodeId === node.id)
+            return (
+              <>
+                <div className="gs-subcard">
+                  <strong>← Requires / Incoming ({incomingEdges.length})</strong>
+                  {incomingEdges.length === 0 && <p className="gs-muted">None yet — root / starting node.</p>}
+                  {incomingEdges.map((edge) => {
+                    const other = graph.nodes.find((n) => n.id === edge.sourceNodeId)
+                    const et = document.schema.edgeTypes.find((t) => t.id === edge.edgeTypeId)
+                    const loc = classifyEdgeLocation(graph, edge)
+                    return (
+                      <div key={edge.id} className="gs-view-row">
+                        <button
+                          type="button"
+                          className="gs-link-btn"
+                          onClick={() => onSelect({ kind: 'node', graphId: graph.id, nodeId: edge.sourceNodeId })}
+                        >
+                          ← [{et?.name ?? edge.edgeTypeId}] <strong>{other?.name ?? edge.sourceNodeId}</strong>
+                          <span className="gs-layer-meta"> · {formatEdgeLocationLabel(loc)}</span>
+                        </button>
+                        <div className="gs-row-actions">
+                          <button
+                            type="button"
+                            className="gs-mini-btn"
+                            title="Inspect edge properties"
+                            onClick={() => onSelect({ kind: 'edge', graphId: graph.id, edgeId: edge.id })}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-mini-btn danger"
+                            title="Disconnect edge"
+                            onClick={() => onDeleteEdge(edge.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="gs-subcard">
+                  <strong>→ Unlocks / Outgoing ({outgoingEdges.length})</strong>
+                  {outgoingEdges.length === 0 && <p className="gs-muted">None yet — use “+ Add Next” above to branch.</p>}
+                  {outgoingEdges.map((edge) => {
+                    const other = graph.nodes.find((n) => n.id === edge.targetNodeId)
+                    const et = document.schema.edgeTypes.find((t) => t.id === edge.edgeTypeId)
+                    const loc = classifyEdgeLocation(graph, edge)
+                    return (
+                      <div key={edge.id} className="gs-view-row">
+                        <button
+                          type="button"
+                          className="gs-link-btn"
+                          onClick={() => onSelect({ kind: 'node', graphId: graph.id, nodeId: edge.targetNodeId })}
+                        >
+                          → [{et?.name ?? edge.edgeTypeId}] <strong>{other?.name ?? edge.targetNodeId}</strong>
+                          <span className="gs-layer-meta"> · {formatEdgeLocationLabel(loc)}</span>
+                        </button>
+                        <div className="gs-row-actions">
+                          <button
+                            type="button"
+                            className="gs-mini-btn"
+                            title="Inspect edge properties"
+                            onClick={() => onSelect({ kind: 'edge', graphId: graph.id, edgeId: edge.id })}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="gs-mini-btn danger"
+                            title="Disconnect edge"
+                            onClick={() => onDeleteEdge(edge.id)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </>
+            )
+          })()}
+        </section>
+
+        <section className="gs-section">
+          <h3>Details &amp; Appearance</h3>
 
           <div className="gs-two-col">
             <label className="gs-field">
@@ -1192,82 +1471,6 @@ export default function ContextualInspector({
         <section className="gs-section">
           <h3>Typed Metadata</h3>
           {renderMetadataEditor('node', nodeType?.propertyIds ?? [], node.metadata, (meta) => updateNode({ metadata: meta }))}
-        </section>
-
-        {/* Touch-Safe Explicit Edge Creation */}
-        <section className="gs-section">
-          <div className="gs-section-head">
-            <h3>Edges ({incidentEdges.length})</h3>
-            <button type="button" className="gs-btn small primary" onClick={() => onStartConnectFrom(node.id, null)}>
-              Pick Target on Map
-            </button>
-          </div>
-          {document.schema.edgeTypes.length > 0 && graph.nodes.length > 1 && (
-            <div className="gs-subcard">
-              <span className="gs-field-label">Explicitly connect from this node → target (any board/layer)</span>
-              <select
-                className="gs-input"
-                aria-label="Target node for new edge"
-                value={quickEdgeTarget}
-                onChange={(e) => setQuickEdgeTarget(e.target.value)}
-              >
-                <option value="">Select target node…</option>
-                {graph.nodes
-                  .filter((n) => n.id !== node.id)
-                  .map((n) => (
-                    <option key={n.id} value={n.id}>
-                      {n.name} ({boardBreadcrumb(n.homeBoardId)})
-                    </option>
-                  ))}
-              </select>
-              <div className="gs-two-col">
-                <select
-                  className="gs-input"
-                  aria-label="Edge type for new edge"
-                  value={quickEdgeType || document.schema.edgeTypes[0]?.id || ''}
-                  onChange={(e) => setQuickEdgeType(e.target.value)}
-                >
-                  {document.schema.edgeTypes.map((et) => (
-                    <option key={et.id} value={et.id}>
-                      {et.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="gs-btn small primary"
-                  disabled={!quickEdgeTarget}
-                  onClick={() => {
-                    const etId = quickEdgeType || document.schema.edgeTypes[0]?.id
-                    if (quickEdgeTarget && etId) {
-                      onCreateEdgeExplicit(node.id, quickEdgeTarget, etId)
-                      setQuickEdgeTarget('')
-                    }
-                  }}
-                >
-                  + Connect Edge
-                </button>
-              </div>
-            </div>
-          )}
-          {incidentEdges.map((edge) => {
-            const otherId = edge.sourceNodeId === node.id ? edge.targetNodeId : edge.sourceNodeId
-            const other = graph.nodes.find((n) => n.id === otherId)
-            const dir = edge.sourceNodeId === node.id ? '→' : '←'
-            const et = document.schema.edgeTypes.find((t) => t.id === edge.edgeTypeId)
-            const loc = classifyEdgeLocation(graph, edge)
-            return (
-              <div key={edge.id} className="gs-view-row">
-                <button
-                  type="button"
-                  className="gs-link-btn"
-                  onClick={() => onSelect({ kind: 'edge', graphId: graph.id, edgeId: edge.id })}
-                >
-                  {dir} [{et?.name ?? edge.edgeTypeId}] {other?.name ?? otherId} · {formatEdgeLocationLabel(loc)}
-                </button>
-              </div>
-            )
-          })}
         </section>
 
         {/* Shortcut References on Other Boards */}

@@ -90,7 +90,11 @@ export default function GraphStudioApp() {
   const [activeLayerId, setActiveLayerId] = useState<string | null>(null)
   const [activeBoardId, setActiveBoardId] = useState<string | null>(null)
   const [toolMode, setToolMode] = useState<StudioToolMode>('select')
-  const [connectSource, setConnectSource] = useState<{ nodeId: string; referenceId?: string | null } | null>(null)
+  const [connectSource, setConnectSource] = useState<{
+    nodeId: string
+    referenceId?: string | null
+    direction?: 'outgoing' | 'incoming'
+  } | null>(null)
   const [connectEdgeTypeId, setConnectEdgeTypeId] = useState<string>('')
   const [selection, setSelection] = useState<StudioSelection>({ kind: 'project' })
   const [searchQuery, setSearchQuery] = useState('')
@@ -895,12 +899,149 @@ export default function GraphStudioApp() {
     handleAddNodeToBoard(targetBoard)
   }
 
+  const ensureStarterEdgeTypes = (baseDoc: GraphProjectDocument): { doc: GraphProjectDocument; defaultEdgeTypeId: string } => {
+    if (baseDoc.schema.edgeTypes.length > 0) {
+      return { doc: baseDoc, defaultEdgeTypeId: baseDoc.schema.edgeTypes[0].id }
+    }
+    const ids = collectAllDocumentIds(baseDoc)
+    const reqId = makeStableId('requires', ids, baseDoc.pack.tombstonedIds)
+    ids.add(reqId)
+    const infId = makeStableId('influences', ids, baseDoc.pack.tombstonedIds)
+    return {
+      defaultEdgeTypeId: reqId,
+      doc: {
+        ...baseDoc,
+        schema: {
+          ...baseDoc.schema,
+          edgeTypes: [
+            {
+              id: reqId,
+              name: 'Requires',
+              description: 'Prerequisite relationship in a progression tree.',
+              directionality: 'directed',
+              scope: 'both',
+              participatesInProgression: true,
+              allowCycles: false,
+              behaviorBinding: { kind: 'informational' },
+              defaultStyle: { color: '#38bdf8', lineStyle: 'solid', thickness: 2, arrowHead: 'arrow' },
+              allowedSourceNodeTypeIds: [],
+              allowedTargetNodeTypeIds: [],
+              propertyIds: [],
+            },
+            {
+              id: infId,
+              name: 'Influences',
+              description: 'Non-blocking influence or synergy between nodes.',
+              directionality: 'directed',
+              scope: 'both',
+              participatesInProgression: false,
+              allowCycles: true,
+              behaviorBinding: { kind: 'informational' },
+              defaultStyle: { color: '#f59e0b', lineStyle: 'dashed', thickness: 1.6, arrowHead: 'arrow' },
+              allowedSourceNodeTypeIds: [],
+              allowedTargetNodeTypeIds: [],
+              propertyIds: [],
+            },
+          ],
+        },
+      },
+    }
+  }
+
+  const handleEnsureStarterEdgeTypes = () => {
+    if (!doc) return
+    const { doc: withEdges } = ensureStarterEdgeTypes(doc)
+    commitDocEdit(() => withEdges)
+    setStatusMessage('Added "Requires" and "Influences" relationship types.')
+  }
+
+  const handleCreateConnectedNode = (
+    anchorNodeId: string,
+    direction: 'next' | 'prereq',
+    customName?: string,
+    edgeTypeId?: string,
+  ) => {
+    if (!doc || !activeGraph) return
+    const anchor = activeGraph.nodes.find((n) => n.id === anchorNodeId)
+    if (!anchor) return
+    if (isBoardEffectivelyLocked(doc, activeGraph, anchor.homeBoardId)) {
+      setStatusMessage('Board or parent layer is locked.')
+      return
+    }
+    const { doc: withNodeType, nodeTypeId } = ensureNodeType(doc)
+    const { doc: withEdgeType, defaultEdgeTypeId } = ensureStarterEdgeTypes(withNodeType)
+    const chosenEtId = edgeTypeId && withEdgeType.schema.edgeTypes.some((e) => e.id === edgeTypeId) ? edgeTypeId : defaultEdgeTypeId
+    const chosenEt = withEdgeType.schema.edgeTypes.find((e) => e.id === chosenEtId)
+
+    const usedIds = collectAllDocumentIds(withEdgeType)
+    const count = activeGraph.nodes.length + 1
+    const cleanName = customName?.trim() || `Node ${count}`
+    const newNodeId = makeStableId(customName?.trim() || 'node', usedIds, withEdgeType.pack.tombstonedIds)
+    usedIds.add(newNodeId)
+    const newEdgeId = makeStableId('edge', usedIds, withEdgeType.pack.tombstonedIds)
+
+    const anchorPos = withEdgeType.presentation.nodes[anchor.id] ?? { x: 0, y: 0 }
+    const bp = withEdgeType.presentation.boards[anchor.homeBoardId] ?? getDefaultBoardPresentation(0)
+    const existingBranchCount = activeGraph.edges.filter((e) =>
+      direction === 'next' ? e.sourceNodeId === anchor.id : e.targetNodeId === anchor.id,
+    ).length
+    const stepX = Math.min(4.0, Math.max(1.8, bp.width * 0.24))
+    const stepY = Math.min(2.4, Math.max(1.2, bp.height * 0.22))
+    const branchOffsetY = existingBranchCount === 0 ? 0 : (existingBranchCount % 2 === 1 ? 1 : -1) * Math.ceil(existingBranchCount / 2) * stepY
+    const maxX = Math.max(0.5, bp.width * 0.44)
+    const maxY = Math.max(0.5, bp.height * 0.4)
+    const nx = Math.round(Math.max(-maxX, Math.min(maxX, anchorPos.x + (direction === 'next' ? stepX : -stepX))) * 100) / 100
+    const ny = Math.round(Math.max(-maxY, Math.min(maxY, anchorPos.y + branchOffsetY)) * 100) / 100
+
+    const newNode: GraphNode = {
+      id: newNodeId,
+      homeBoardId: anchor.homeBoardId,
+      nodeTypeId,
+      name: cleanName,
+      summary: '',
+      description: '',
+      tags: [],
+      sources: [],
+      notes: '',
+    }
+    const rawEdge: GraphEdge = {
+      id: newEdgeId,
+      sourceNodeId: direction === 'next' ? anchor.id : newNodeId,
+      targetNodeId: direction === 'next' ? newNodeId : anchor.id,
+      edgeTypeId: chosenEtId,
+      label: null,
+      description: '',
+    }
+    const canonicalEdge = canonicalizeUndirectedEdge(rawEdge, chosenEt)
+
+    commitDocEdit(() => ({
+      ...withEdgeType,
+      graphs: withEdgeType.graphs.map((g) =>
+        g.id === activeGraph.id
+          ? { ...g, nodes: [...g.nodes, newNode], edges: [...g.edges, canonicalEdge] }
+          : g,
+      ),
+      presentation: {
+        ...withEdgeType.presentation,
+        nodes: { ...withEdgeType.presentation.nodes, [newNodeId]: { x: nx, y: ny } },
+      },
+    }))
+
+    if (direction === 'next') {
+      setSelection({ kind: 'node', graphId: activeGraph.id, nodeId: newNodeId })
+      setStatusMessage(`Added "${cleanName}" after "${anchor.name}" (${chosenEt?.name ?? chosenEtId}).`)
+    } else {
+      setStatusMessage(`Added prerequisite "${cleanName}" → "${anchor.name}" (${chosenEt?.name ?? chosenEtId}).`)
+    }
+  }
+
   const handleCreateEdgeExplicit = (
     sourceNodeId: string,
     targetNodeId: string,
     edgeTypeId: string,
     sourceRefId?: string | null,
     targetRefId?: string | null,
+    keepSelection = false,
   ) => {
     if (!doc || !activeGraph) return
     const et = doc.schema.edgeTypes.find((t) => t.id === edgeTypeId)
@@ -914,6 +1055,18 @@ export default function GraphStudioApp() {
       description: '',
     }
     const canonicalEdge = canonicalizeUndirectedEdge(rawEdge, et)
+    const alreadyExists = activeGraph.edges.some(
+      (e) =>
+        e.sourceNodeId === canonicalEdge.sourceNodeId &&
+        e.targetNodeId === canonicalEdge.targetNodeId &&
+        e.edgeTypeId === canonicalEdge.edgeTypeId,
+    )
+    if (alreadyExists) {
+      setConnectSource(null)
+      setToolMode('select')
+      setStatusMessage('That exact connection already exists.')
+      return
+    }
     const swapped = canonicalEdge.sourceNodeId !== rawEdge.sourceNodeId
     const nextAnchors = { ...doc.presentation.edgeAnchors }
     if (sourceRefId || targetRefId) {
@@ -927,16 +1080,20 @@ export default function GraphStudioApp() {
       graphs: d.graphs.map((g) => (g.id === activeGraph.id ? { ...g, edges: [...g.edges, canonicalEdge] } : g)),
       presentation: { ...d.presentation, edgeAnchors: nextAnchors },
     }))
-    setSelection({ kind: 'edge', graphId: activeGraph.id, edgeId: newId })
+    if (!keepSelection) {
+      setSelection({ kind: 'edge', graphId: activeGraph.id, edgeId: newId })
+    }
     setConnectSource(null)
     setToolMode('select')
-    setStatusMessage(`Connected ${canonicalEdge.sourceNodeId} → ${canonicalEdge.targetNodeId}.`)
+    const srcName = activeGraph.nodes.find((n) => n.id === canonicalEdge.sourceNodeId)?.name ?? canonicalEdge.sourceNodeId
+    const dstName = activeGraph.nodes.find((n) => n.id === canonicalEdge.targetNodeId)?.name ?? canonicalEdge.targetNodeId
+    setStatusMessage(`Connected "${srcName}" → "${dstName}".`)
   }
 
   const handleConnectPick = (nodeId: string, referenceId?: string | null) => {
     if (!doc) return
     if (!connectSource) {
-      setConnectSource({ nodeId, referenceId: referenceId ?? null })
+      setConnectSource({ nodeId, referenceId: referenceId ?? null, direction: 'outgoing' })
       setStatusMessage(`Connect source selected (${nodeId}). Switch boards/layers freely and tap target node or reference.`)
       return
     }
@@ -946,7 +1103,11 @@ export default function GraphStudioApp() {
       setConnectSource(null)
       return
     }
-    handleCreateEdgeExplicit(connectSource.nodeId, nodeId, etId, connectSource.referenceId, referenceId ?? null)
+    if (connectSource.direction === 'incoming') {
+      handleCreateEdgeExplicit(nodeId, connectSource.nodeId, etId, referenceId ?? null, connectSource.referenceId, true)
+    } else {
+      handleCreateEdgeExplicit(connectSource.nodeId, nodeId, etId, connectSource.referenceId, referenceId ?? null, true)
+    }
   }
 
   const handlePlaceReference = (canonicalNodeId: string, hostBoardId: string) => {
@@ -1572,6 +1733,14 @@ export default function GraphStudioApp() {
           >
             Save
           </button>
+          <button
+            type="button"
+            className="gs-btn small"
+            title="Reload Graph Studio app"
+            onClick={() => window.location.reload()}
+          >
+            ↻
+          </button>
         </div>
       </header>
 
@@ -1639,7 +1808,15 @@ export default function GraphStudioApp() {
       {toolMode === 'connect-edge' && connectSourceNode && (
         <div className="gs-connect-bar" role="status">
           <span>
-            Connecting from <strong>{connectSourceNode.name}</strong> — switch boards/layers or 2D/3D freely, then tap a target node or reference.
+            {connectSource?.direction === 'incoming' ? (
+              <>
+                Linking prerequisite / input into <strong>{connectSourceNode.name}</strong> — tap the node it requires or is influenced by (any board/layer).
+              </>
+            ) : (
+              <>
+                Linking from <strong>{connectSourceNode.name}</strong> → target — switch boards/layers freely and tap a target node or reference.
+              </>
+            )}
           </span>
           <button
             type="button"
@@ -1730,6 +1907,9 @@ export default function GraphStudioApp() {
                 onSelect={(sel) => {
                   setSelection(sel)
                   setRightTab('inspector')
+                  if (sel.kind === 'node' && mobileSheet === 'layers') {
+                    setMobileSheet('inspector')
+                  }
                 }}
                 onActivateLayer={(lid) => {
                   setActiveLayerId(lid)
@@ -1938,6 +2118,9 @@ export default function GraphStudioApp() {
                 onSelect={(sel) => {
                   setSelection(sel)
                   setRightTab('inspector')
+                  if (sel.kind === 'node' && mobileSheet === 'layers') {
+                    setMobileSheet('inspector')
+                  }
                 }}
                 onFocusSelection={() => viewportRef.current?.focusSelection()}
                 onRenameNode={(nodeId, name) =>
@@ -2030,13 +2213,20 @@ export default function GraphStudioApp() {
                 selection={selection}
                 onSelect={setSelection}
                 onUpdateDocument={(u) => commitDocEdit(u)}
-                onStartConnectFrom={(nodeId, refId) => {
+                onStartConnectFrom={(nodeId, refId, direction, edgeTypeId) => {
                   setToolMode('connect-edge')
-                  setConnectSource({ nodeId, referenceId: refId ?? null })
+                  if (edgeTypeId) setConnectEdgeTypeId(edgeTypeId)
+                  setConnectSource({ nodeId, referenceId: refId ?? null, direction: direction ?? 'outgoing' })
                   setMobileSheet('none')
-                  setStatusMessage(`Tap a target node or reference on any board/layer to connect from ${nodeId}.`)
+                  setStatusMessage(
+                    direction === 'incoming'
+                      ? `Tap a prerequisite/source node on any board/layer to link into ${nodeId}.`
+                      : `Tap a target node or reference on any board/layer to connect from ${nodeId}.`,
+                  )
                 }}
                 onCreateEdgeExplicit={handleCreateEdgeExplicit}
+                onCreateConnectedNode={handleCreateConnectedNode}
+                onEnsureStarterEdgeTypes={handleEnsureStarterEdgeTypes}
                 onPlaceReference={handlePlaceReference}
                 onMoveNodeToBoard={handleMoveNodeToBoard}
                 onReparentBoard={handleReparentBoard}

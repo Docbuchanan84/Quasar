@@ -435,7 +435,8 @@ export default function LayerNavigator({
                           if (rendered.has(board.id)) continue
                           rendered.add(board.id)
                           const bp = document.presentation.boards[board.id] ?? getDefaultBoardPresentation(bIdx, lp.color)
-                          const nodeCount = graph.nodes.filter((n) => n.homeBoardId === board.id).length
+                          const boardNodes = graph.nodes.filter((n) => n.homeBoardId === board.id)
+                          const nodeCount = boardNodes.length
                           const refCount = document.presentation.references.filter(
                             (r) => r.graphId === graph.id && r.hostBoardId === board.id,
                           ).length
@@ -585,6 +586,29 @@ export default function LayerNavigator({
                                   >
                                     Add &amp; Edit
                                   </button>
+                                </div>
+                              )}
+                              {boardNodes.length > 0 && (
+                                <div className="gs-row-actions" style={{ marginTop: '0.35rem' }}>
+                                  {boardNodes.slice(0, 12).map((n) => {
+                                    const isNodeSel = selection.kind === 'node' && selection.nodeId === n.id
+                                    return (
+                                      <button
+                                        key={n.id}
+                                        type="button"
+                                        className={`gs-chip${isNodeSel ? ' active' : ''}`}
+                                        onClick={() => {
+                                          onActivateBoard(board.id, layer.id)
+                                          onSelect({ kind: 'node', graphId: graph.id, nodeId: n.id })
+                                        }}
+                                      >
+                                        • {n.name}
+                                      </button>
+                                    )
+                                  })}
+                                  {boardNodes.length > 12 && (
+                                    <span className="gs-layer-meta">+{boardNodes.length - 12} more</span>
+                                  )}
                                 </div>
                               )}
                             </div>,
