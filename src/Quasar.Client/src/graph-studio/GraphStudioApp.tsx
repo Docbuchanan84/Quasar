@@ -81,7 +81,6 @@ export default function GraphStudioApp() {
   // Undo / redo stacks
   const [past, setPast] = useState<GraphProjectDocument[]>([])
   const [future, setFuture] = useState<GraphProjectDocument[]>([])
-  const [clipboardNodes, setClipboardNodes] = useState<Array<{ node: GraphNode; x: number; y: number }>>([])
 
   // Viewport & tool state
   const [mode, setMode] = useState<'3d' | '2d'>('3d')
@@ -960,6 +959,7 @@ export default function GraphStudioApp() {
     direction: 'next' | 'prereq',
     customName?: string,
     edgeTypeId?: string,
+    selectCreated?: boolean,
   ) => {
     if (!doc || !activeGraph) return
     const anchor = activeGraph.nodes.find((n) => n.id === anchorNodeId)
@@ -970,7 +970,9 @@ export default function GraphStudioApp() {
     }
     const { doc: withNodeType, nodeTypeId } = ensureNodeType(doc)
     const { doc: withEdgeType, defaultEdgeTypeId } = ensureStarterEdgeTypes(withNodeType)
-    const chosenEtId = edgeTypeId && withEdgeType.schema.edgeTypes.some((e) => e.id === edgeTypeId) ? edgeTypeId : defaultEdgeTypeId
+    const progEt = withEdgeType.schema.edgeTypes.find((e) => e.participatesInProgression)?.id ?? defaultEdgeTypeId
+    const chosenEtId =
+      edgeTypeId && withEdgeType.schema.edgeTypes.some((e) => e.id === edgeTypeId) ? edgeTypeId : progEt
     const chosenEt = withEdgeType.schema.edgeTypes.find((e) => e.id === chosenEtId)
 
     const usedIds = collectAllDocumentIds(withEdgeType)
@@ -1027,12 +1029,15 @@ export default function GraphStudioApp() {
       },
     }))
 
-    if (direction === 'next') {
+    const shouldSelect = selectCreated ?? direction === 'next'
+    if (shouldSelect) {
       setSelection({ kind: 'node', graphId: activeGraph.id, nodeId: newNodeId })
-      setStatusMessage(`Added "${cleanName}" after "${anchor.name}" (${chosenEt?.name ?? chosenEtId}).`)
-    } else {
-      setStatusMessage(`Added prerequisite "${cleanName}" → "${anchor.name}" (${chosenEt?.name ?? chosenEtId}).`)
     }
+    setStatusMessage(
+      direction === 'next'
+        ? `Added "${cleanName}" requiring "${anchor.name}".`
+        : `Added prerequisite "${cleanName}" → "${anchor.name}".`,
+    )
   }
 
   const handleCreateEdgeExplicit = (
@@ -1513,57 +1518,6 @@ export default function GraphStudioApp() {
     setPendingDelete(null)
   }
 
-  const handleCopySelection = () => {
-    if (!doc || !activeGraph) return
-    const ids =
-      selection.kind === 'multi-nodes'
-        ? selection.nodeIds
-        : selection.kind === 'node'
-          ? [selection.nodeId]
-          : []
-    if (ids.length === 0) return
-    const copied = ids
-      .map((id) => {
-        const node = activeGraph.nodes.find((n) => n.id === id)
-        if (!node) return null
-        const np = doc.presentation.nodes[id] ?? { x: 0, y: 0 }
-        return { node, x: np.x, y: np.y }
-      })
-      .filter((x): x is { node: GraphNode; x: number; y: number } => x !== null)
-    setClipboardNodes(copied)
-    setStatusMessage(`Copied ${copied.length} node(s).`)
-  }
-
-  const handlePasteClipboard = () => {
-    if (!doc || !activeGraph || clipboardNodes.length === 0) return
-    const targetBoard = isolatedBoardId ?? activeBoardId ?? activeGraph.boards[0]?.id
-    if (!targetBoard) return
-    if (isBoardEffectivelyLocked(doc, activeGraph, targetBoard)) {
-      setStatusMessage('Active board or its layer is locked; unlock before pasting.')
-      return
-    }
-    const ids = collectAllDocumentIds(doc)
-    const newNodes: GraphNode[] = []
-    const newPres = { ...doc.presentation.nodes }
-    for (const item of clipboardNodes) {
-      const nid = makeStableId(`${item.node.name}-copy`, ids, doc.pack.tombstonedIds)
-      ids.add(nid)
-      newNodes.push({ ...item.node, id: nid, name: `${item.node.name} Copy`, homeBoardId: targetBoard })
-      newPres[nid] = { x: Math.round((item.x + 2) * 100) / 100, y: Math.round((item.y - 1.5) * 100) / 100 }
-    }
-    commitDocEdit((d) => ({
-      ...d,
-      graphs: d.graphs.map((g) => (g.id === activeGraph.id ? { ...g, nodes: [...g.nodes, ...newNodes] } : g)),
-      presentation: { ...d.presentation, nodes: newPres },
-    }))
-    setSelection(
-      newNodes.length > 1
-        ? { kind: 'multi-nodes', graphId: activeGraph.id, nodeIds: newNodes.map((n) => n.id) }
-        : { kind: 'node', graphId: activeGraph.id, nodeId: newNodes[0].id },
-    )
-    setStatusMessage(`Pasted ${newNodes.length} node(s) onto active board.`)
-  }
-
   const handleSelectIssueTarget = (entityId: string | null | undefined) => {
     if (!entityId || !doc || !activeGraph) return
     if (activeGraph.nodes.some((n) => n.id === entityId)) {
@@ -1705,25 +1659,6 @@ export default function GraphStudioApp() {
           </button>
           <button type="button" className="gs-btn small" disabled={future.length === 0} onClick={handleRedo} title="Redo (Ctrl+Y)">
             Redo
-          </button>
-          <button type="button" className="gs-btn small" onClick={handleCopySelection} title="Copy selected node(s)">
-            Copy
-          </button>
-          <button type="button" className="gs-btn small" disabled={clipboardNodes.length === 0} onClick={handlePasteClipboard}>
-            Paste
-          </button>
-          <button
-            type="button"
-            className="gs-btn small"
-            onClick={() => {
-              const target = isolatedBoardId ?? activeBoardId ?? activeGraph.boards[0]?.id
-              if (target) commitDocEdit((d) => applyAssistedBoardLayout(d, activeGraph.id, target))
-            }}
-          >
-            Auto-Layout
-          </button>
-          <button type="button" className="gs-btn small" onClick={() => viewportRef.current?.focusSelection()}>
-            Focus
           </button>
           <button
             type="button"
@@ -1924,6 +1859,8 @@ export default function GraphStudioApp() {
                 onAddBoard={handleAddBoard}
                 onAddChildBoard={handleAddChildBoard}
                 onAddNodeToBoard={handleAddNodeToBoard}
+                onAddChildNode={(parentNodeId, name) => handleCreateConnectedNode(parentNodeId, 'next', name, undefined, false)}
+                onRequestDeleteNode={(nid) => void requestDeleteNode(nid)}
                 onDuplicateLayer={handleRequestDuplicateLayer}
                 onDuplicateBoard={handleRequestDuplicateBoard}
                 onRequestDeleteLayer={(lid) => void requestDeleteLayer(lid)}

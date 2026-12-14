@@ -1059,3 +1059,83 @@ body,
   white-space: nowrap;
   pointer-events: none;
 }
+
+.gs-node-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+  margin-top: 0.35rem;
+  padding-top: 0.3rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.gs-node-tree-row {
+  border-radius: 6px;
+  padding: 0.18rem 0.25rem;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.gs-node-tree-row.active {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(14, 38, 66, 0.6);
+}
+
+.gs-node-title-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  background: transparent;
+  border: none;
+  color: var(--gs-text);
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  padding: 0.14rem 0;
+}
+
+.gs-node-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gs-node-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+.gs-tree-leaf-spacer {
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.gs-collapsible {
+  cursor: default;
+}
+
+.gs-summary-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--gs-muted);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.gs-summary-head::-webkit-details-marker {
+  display: none;
+}
+
+.gs-summary-head::before {
+  content: '▸ ';
+}
+
+details[open] > .gs-summary-head::before {
+  content: '▾ ';
+}

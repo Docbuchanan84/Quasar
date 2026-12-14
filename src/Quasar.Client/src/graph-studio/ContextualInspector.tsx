@@ -754,18 +754,18 @@ export default function ContextualInspector({
       <div className="gs-panel-stack">
         <section className="gs-section">
           <div className="gs-section-head">
-            <h3>Board</h3>
+            <h3>{board.name}</h3>
             <div className="gs-row-actions">
               <button type="button" className="gs-btn small" onClick={onFocusSelection}>
                 Fit
               </button>
               <button type="button" className="gs-btn small primary" onClick={() => onIsolateBoard2d(board.id)}>
-                2D Board
+                2D
               </button>
             </div>
           </div>
           <p className="gs-muted">
-            Path: <strong>{parentLayer?.name ?? board.layerId}</strong> → {breadcrumbs.join(' → ')} (Z = {lp.stackZ})
+            {parentLayer?.name ?? board.layerId} → {breadcrumbs.join(' → ')}
           </p>
           {effectiveLocked && !bp.locked && (
             <div className="gs-status-banner warn">An ancestor layer or parent board is locked. Unlock it to edit this board.</div>
@@ -833,46 +833,44 @@ export default function ContextualInspector({
           )}
 
           <label className="gs-field">
-            <span className="gs-field-label">Stable Board ID</span>
-            <input className="gs-input" value={board.id} disabled />
-          </label>
-          <label className="gs-field">
             <span className="gs-field-label">Name</span>
             <input className="gs-input" value={board.name} disabled={effectiveLocked} onChange={(e) => updateBoard({ name: e.target.value })} />
           </label>
-          <label className="gs-field">
-            <span className="gs-field-label">Parent Layer (Moves Subtree)</span>
-            <select
-              className="gs-input"
-              aria-label="Parent layer for board"
-              disabled={effectiveLocked}
-              value={board.layerId}
-              onChange={(e) => onReparentBoard(board.id, e.target.value)}
-            >
-              {graph.layers.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name} (Z={document.presentation.layers[l.id]?.stackZ ?? 0})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="gs-field">
-            <span className="gs-field-label">Parent Board (Nesting — Preserves Position)</span>
-            <select
-              className="gs-input"
-              aria-label="Parent board for nesting"
-              disabled={effectiveLocked}
-              value={board.parentBoardId ?? ''}
-              onChange={(e) => onSetBoardParent(board.id, e.target.value || null)}
-            >
-              <option value="">Top-level on layer (no parent board)</option>
-              {validParentCandidates.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {getBoardBreadcrumbNames(c.id, graph).join(' → ')}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="gs-two-col">
+            <label className="gs-field">
+              <span className="gs-field-label">Layer</span>
+              <select
+                className="gs-input"
+                aria-label="Parent layer for board"
+                disabled={effectiveLocked}
+                value={board.layerId}
+                onChange={(e) => onReparentBoard(board.id, e.target.value)}
+              >
+                {graph.layers.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="gs-field">
+              <span className="gs-field-label">Parent Board</span>
+              <select
+                className="gs-input"
+                aria-label="Parent board for nesting"
+                disabled={effectiveLocked}
+                value={board.parentBoardId ?? ''}
+                onChange={(e) => onSetBoardParent(board.id, e.target.value || null)}
+              >
+                <option value="">None (Top-level)</option>
+                {validParentCandidates.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {getBoardBreadcrumbNames(c.id, graph).join(' → ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
           <div className="gs-row-actions">
             <button
               type="button"
@@ -880,7 +878,7 @@ export default function ContextualInspector({
               disabled={effectiveLocked}
               onClick={() => onAddChildBoard(board.id)}
             >
-              + Add Child Board
+              + Child Board
             </button>
             {board.parentBoardId && (
               <button
@@ -899,7 +897,7 @@ export default function ContextualInspector({
                 disabled={effectiveLocked}
                 onClick={() => onGrowParentToFit(board.id)}
               >
-                Grow to Fit Children ({directChildren.length})
+                Fit Children
               </button>
             )}
           </div>
@@ -1177,7 +1175,7 @@ export default function ContextualInspector({
       <div className="gs-panel-stack">
         <section className="gs-section">
           <div className="gs-section-head">
-            <h3>Canonical Node</h3>
+            <h3>{node.name}</h3>
             <div className="gs-row-actions">
               <button type="button" className="gs-btn small" onClick={onFocusSelection}>
                 Focus
@@ -1188,14 +1186,10 @@ export default function ContextualInspector({
             </div>
           </div>
           <p className="gs-muted">
-            Location: <strong>{boardBreadcrumb(node.homeBoardId)}</strong>
+            {boardBreadcrumb(node.homeBoardId)}
           </p>
-          {locked && <div className="gs-status-banner warn">Board or parent layer is locked.</div>}
+          {locked && <div className="gs-status-banner warn">Locked.</div>}
 
-          <label className="gs-field">
-            <span className="gs-field-label">Stable Canonical ID</span>
-            <input className="gs-input" value={node.id} disabled />
-          </label>
           <label className="gs-field">
             <span className="gs-field-label">Name</span>
             <input className="gs-input" value={node.name} disabled={locked} onChange={(e) => updateNode({ name: e.target.value })} />
@@ -1677,51 +1671,56 @@ export default function ContextualInspector({
             </div>
           </div>
 
-          <label className="gs-field">
-            <span className="gs-field-label">Summary</span>
-            <input className="gs-input" disabled={locked} value={node.summary} onChange={(e) => updateNode({ summary: e.target.value })} />
-          </label>
-          <label className="gs-field">
-            <span className="gs-field-label">Description &amp; Rationale</span>
-            <textarea
-              className="gs-input"
-              rows={2}
-              disabled={locked}
-              value={node.description}
-              onChange={(e) => updateNode({ description: e.target.value })}
-            />
-          </label>
-          <label className="gs-field">
-            <span className="gs-field-label">Tags (comma-separated)</span>
-            <input
-              className="gs-input"
-              disabled={locked}
-              value={node.tags.join(', ')}
-              onChange={(e) =>
-                updateNode({ tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })
-              }
-            />
-          </label>
-          <label className="gs-field">
-            <span className="gs-field-label">Notes</span>
-            <textarea
-              className="gs-input"
-              rows={2}
-              disabled={locked}
-              value={node.notes}
-              onChange={(e) => updateNode({ notes: e.target.value })}
-            />
-          </label>
+          <details className="gs-collapsible" style={{ marginTop: '0.35rem' }}>
+            <summary className="gs-summary-head">Details, Notes &amp; Metadata</summary>
+            <div className="gs-panel-stack" style={{ marginTop: '0.45rem' }}>
+              <label className="gs-field">
+                <span className="gs-field-label">ID</span>
+                <input className="gs-input" value={node.id} disabled />
+              </label>
+              <label className="gs-field">
+                <span className="gs-field-label">Summary</span>
+                <input className="gs-input" disabled={locked} value={node.summary} onChange={(e) => updateNode({ summary: e.target.value })} />
+              </label>
+              <label className="gs-field">
+                <span className="gs-field-label">Description</span>
+                <textarea
+                  className="gs-input"
+                  rows={2}
+                  disabled={locked}
+                  value={node.description}
+                  onChange={(e) => updateNode({ description: e.target.value })}
+                />
+              </label>
+              <label className="gs-field">
+                <span className="gs-field-label">Tags</span>
+                <input
+                  className="gs-input"
+                  disabled={locked}
+                  value={node.tags.join(', ')}
+                  onChange={(e) =>
+                    updateNode({ tags: e.target.value.split(',').map((t) => t.trim()).filter(Boolean) })
+                  }
+                />
+              </label>
+              <label className="gs-field">
+                <span className="gs-field-label">Notes</span>
+                <textarea
+                  className="gs-input"
+                  rows={2}
+                  disabled={locked}
+                  value={node.notes}
+                  onChange={(e) => updateNode({ notes: e.target.value })}
+                />
+              </label>
+              {renderMetadataEditor('node', nodeType?.propertyIds ?? [], node.metadata, (meta) => updateNode({ metadata: meta }))}
+            </div>
+          </details>
         </section>
 
-        <section className="gs-section">
-          <h3>Typed Metadata</h3>
-          {renderMetadataEditor('node', nodeType?.propertyIds ?? [], node.metadata, (meta) => updateNode({ metadata: meta }))}
-        </section>
-
-        {/* Shortcut References on Other Boards */}
-        <section className="gs-section">
-          <h3>Shortcut References ({refsForNode.length})</h3>
+        {/* Shortcut References on Other Boards (Compact collapsible) */}
+        <details className="gs-section gs-collapsible">
+          <summary className="gs-summary-head">Shortcut References ({refsForNode.length})</summary>
           {otherBoards.length > 0 && (
             <div className="gs-inline-add">
               <select
@@ -1758,7 +1757,7 @@ export default function ContextualInspector({
               </button>
             </div>
           ))}
-        </section>
+        </details>
       </div>
     )
   }
