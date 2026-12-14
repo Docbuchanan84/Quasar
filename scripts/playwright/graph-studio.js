@@ -44,7 +44,7 @@ async (page) => {
   await page.waitForTimeout(200)
 
   // Add a node on the newly authored displaced board and connect it across boards via explicit Inspector connect
-  await page.getByRole('button', { name: '+ Node', exact: true }).click()
+  await page.getByRole('banner').getByRole('button', { name: '+ Node', exact: true }).click()
   await page.waitForTimeout(150)
   await page.getByLabel('Target node for new edge').selectOption('mb-mag-nozzles')
   await page.getByRole('button', { name: '+ Connect Edge' }).click()
@@ -107,7 +107,7 @@ async (page) => {
   await page.getByRole('button', { name: '+ Add Property Definition' }).click()
 
   await page.getByRole('button', { name: 'Layers', exact: true }).click()
-  await page.getByRole('button', { name: '+ Node', exact: true }).click()
+  await page.getByRole('banner').getByRole('button', { name: '+ Node', exact: true }).click()
   await page.getByRole('banner').getByRole('button', { name: 'Save', exact: true }).click()
   await page.waitForTimeout(700)
 
