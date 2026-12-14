@@ -163,9 +163,11 @@ public sealed record EconomyStateDelta(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     ImmutableArray<AssemblyDesignRecord> AssemblyDesigns = default,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-    ImmutableArray<ManufacturedHardwareItem> ManufacturedHardware = default)
+    ImmutableArray<ManufacturedHardwareItem> ManufacturedHardware = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    OperationsStateDelta? Operations = null)
 {
-    public static EconomyStateDelta Empty { get; } = new([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []);
+    public static EconomyStateDelta Empty { get; } = new([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], null);
 
     public bool IsEmpty =>
         ResourceSurveys.IsDefaultOrEmpty
@@ -185,7 +187,8 @@ public sealed record EconomyStateDelta(
         && ResearchOrders.IsDefaultOrEmpty
         && ComponentDesigns.IsDefaultOrEmpty
         && AssemblyDesigns.IsDefaultOrEmpty
-        && ManufacturedHardware.IsDefaultOrEmpty;
+        && ManufacturedHardware.IsDefaultOrEmpty
+        && (Operations is null || Operations.IsEmpty);
 }
 
 /// <summary>Observer-gated view of one finite deposit after applying survey knowledge and depletion.</summary>

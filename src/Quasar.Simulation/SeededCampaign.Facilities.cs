@@ -17,6 +17,7 @@ public sealed partial class SeededCampaign
         ResupplyCheck = 8,
         PassengerTransfer = 9,
         ResearchOrder = 10,
+        OperationsCheck = 11,
     }
 
     private readonly record struct BoundaryKey(ScheduledBoundaryDomain Domain, string Id);
@@ -77,6 +78,7 @@ public sealed partial class SeededCampaign
         ScheduleAllLogisticsBoundariesLocked();
         ScheduleAllPopulationBoundariesLocked();
         ScheduleAllEngineeringBoundariesLocked();
+        ScheduleAllOperationsBoundariesLocked();
     }
 
     private bool HasScheduledBoundariesLocked() => activeBoundaries.Count > 0;
@@ -539,6 +541,7 @@ public sealed partial class SeededCampaign
         var dueResupply = new HashSet<string>(StringComparer.Ordinal);
         var duePax = new HashSet<string>(StringComparer.Ordinal);
         var dueResearch = new HashSet<string>(StringComparer.Ordinal);
+        var dueOperations = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var key in dueKeys)
         {
@@ -555,6 +558,7 @@ public sealed partial class SeededCampaign
                 case ScheduledBoundaryDomain.ResupplyCheck: dueResupply.Add(key.Id); break;
                 case ScheduledBoundaryDomain.PassengerTransfer: duePax.Add(key.Id); break;
                 case ScheduledBoundaryDomain.ResearchOrder: dueResearch.Add(key.Id); break;
+                case ScheduledBoundaryDomain.OperationsCheck: dueOperations.Add(key.Id); break;
             }
         }
 
@@ -601,6 +605,13 @@ public sealed partial class SeededCampaign
         // 11. Due technology research orders.
         if (dueResearch.Count > 0)
             AdvanceDueResearchOrders(dueResearch, atTicks, pendingEvents);
+
+        // 12. Event-driven Operations, Missions, Order Queues, and Conditional Interrupt rules.
+        if (dueOperations.Count > 0 || dueEntities.Count > 0 || dueFacilities.Count > 0
+            || dueTransport.Count > 0 || dueSto.Count > 0 || dueCorridors.Count > 0 || dueSurveys.Count > 0)
+        {
+            AdvanceOperationsAt(atTicks, dueOperations, surveyPacks, worldCache, pendingEvents);
+        }
 
         if (pendingEvents.Count == 0)
             return false;

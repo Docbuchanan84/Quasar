@@ -758,6 +758,8 @@ internal static class UniverseEndpoints
                 return Results.Ok(session.RefitSeededSpacecraftTorch(request.Version, observer, request.SystemId, request.ShipId,
                     request.Design, SectorHint(request.SectorX, request.SectorY, request.SectorZ)));
             }));
+
+        api.MapOperationsEndpoints(Authorize, Handle);
     }
 
     private static UniverseObserver Authorize(HttpContext context, UniverseSession session, string? mode, string? observerId)

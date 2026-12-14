@@ -83,6 +83,7 @@ export type UniversalInspectorProps = {
   readonly onFocus: (ref: GlobalObjectRef) => void
   readonly onToggleTrack: (ref: GlobalObjectRef) => void
   readonly onOpenDetails: (ref: GlobalObjectRef) => void
+  readonly onOpenOrders?: (ref: GlobalObjectRef, label?: string) => void
   readonly onCloseMobile?: () => void
 }
 
@@ -100,6 +101,7 @@ export default function UniversalInspector({
   onFocus,
   onToggleTrack,
   onOpenDetails,
+  onOpenOrders,
   onCloseMobile,
 }: UniversalInspectorProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -146,6 +148,11 @@ export default function UniversalInspector({
             <button type="button" className="shell-btn" onClick={() => onOpenDetails(selectedRef)}>
               Open Details
             </button>
+            {onOpenOrders && (
+              <button type="button" className="shell-btn" onClick={() => onOpenOrders(selectedRef, sysName)}>
+                Orders
+              </button>
+            )}
           </div>
         </div>
 
@@ -345,6 +352,11 @@ export default function UniversalInspector({
           <button type="button" className="shell-btn primary" onClick={() => onOpenDetails(selectedRef)}>
             Open Details
           </button>
+          {onOpenOrders && (
+            <button type="button" className="shell-btn" onClick={() => onOpenOrders(selectedRef, displayName)}>
+              Orders
+            </button>
+          )}
           {atmosphereInfo?.hasAtmosphere && onToggleAtmospheres && (
             <button
               type="button"
