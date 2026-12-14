@@ -26,7 +26,11 @@ public sealed record ContextualOrderAction(
     bool RequiresCoordinates = false,
     bool RequiresDuration = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<string> AllowedRecipeIds = default,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<string> SuggestedDestinationIds = default);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<string> SuggestedDestinationIds = default,
+    bool RequiresRoutePreference = false,
+    bool RequiresTech = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<string> AllowedTechIds = default,
+    bool UnlockedByShadowState = false);
 
 /// <summary>Authoritative capability profile and valid contextual actions for one entity in the campaign.</summary>
 public sealed record EntityCapabilityProfile(
@@ -39,4 +43,9 @@ public sealed record EntityCapabilityProfile(
     double MaxCargoMassKg,
     double CurrentCargoMassKg,
     ImmutableArray<EntityCapabilityTag> Capabilities,
-    ImmutableArray<ContextualOrderAction> ContextualActions);
+    ImmutableArray<ContextualOrderAction> ContextualActions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProjectedLocationLabel = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProjectedDockedFacilityId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ProjectedPropellantKg = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ProjectedPropellantCapacityKg = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<OrderStepShadowProjection> StepProjections = default);

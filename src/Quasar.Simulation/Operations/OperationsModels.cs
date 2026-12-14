@@ -48,6 +48,17 @@ public enum OperationMissionKind
     PlanetaryPatrol = 5,
     OrbitalTransit = 6,
     SupportAndRescue = 7,
+    OrbitalFreight = 8,
+    SystemSurveySweep = 9,
+}
+
+/// <summary>Preferred orbital trajectory optimization profile for spacecraft orders.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CourseRoutePreference>))]
+public enum CourseRoutePreference
+{
+    Fastest = 0,
+    Efficient = 1,
+    Direct = 2,
 }
 
 /// <summary>Execution fidelity gear for recurring missions (discrete entities vs analytical corridors).</summary>
@@ -88,6 +99,9 @@ public enum OrderStepActionKind
     RefuelAndService = 8,
     HoldStandby = 9,
     OrbitalCourseTransit = 10,
+    DockAtFacility = 11,
+    UndockFromFacility = 12,
+    StartResearchProject = 13,
 }
 
 /// <summary>Execution status of one step in an asset order queue.</summary>
@@ -122,6 +136,7 @@ public enum ConditionalRuleMetric
     CarrierBlocked = 3,
     PowerDeficitPercent = 4,
     DistressInSystem = 5,
+    PropellantLowPercent = 6,
 }
 
 /// <summary>Cross-domain demand / assistance ticket kind.</summary>
@@ -232,7 +247,11 @@ public sealed record OrderStepShadowProjection(
     double ProjectedCargoMassKg,
     bool Feasible,
     string ForecastSummary,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Warning = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Warning = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProjectedBodyId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProjectedDockedFacilityId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ProjectedPropellantKg = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? ProjectedPropellantCapacityKg = null);
 
 /// <summary>Single step in an Aurora-style asset order sequence.</summary>
 public sealed record QueuedOrderStep(
@@ -255,7 +274,9 @@ public sealed record QueuedOrderStep(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BoundDomainRef = null,
     long? StartedAtTicks = null,
     long? CompletesAtTicks = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StatusMessage = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? StatusMessage = null,
+    CourseRoutePreference RoutePreference = CourseRoutePreference.Fastest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TechId = null);
 
 /// <summary>Asset-level Aurora order queue with repeat cycles, lossless interrupt stack, and conditional rules.</summary>
 public sealed record AssetOrderQueue(
@@ -323,7 +344,8 @@ public sealed record OperationMission(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BoundCorridorServiceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BoundResupplyPolicyId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OrbitalDestinationBodyId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OrbitalDestinationFacilityId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OrbitalDestinationFacilityId = null,
+    CourseRoutePreference RoutePreference = CourseRoutePreference.Fastest);
 
 /// <summary>Top-level CMO Operations Planner campaign coordinating multiple dependent missions.</summary>
 public sealed record CampaignOperation(

@@ -5,11 +5,14 @@ import {
   type AssetOrderQueue,
   type ConditionalRuleMetric,
   type ContextualOrderAction,
+  type CourseRoutePreference,
   type EntityCapabilityProfile,
+  type OperationsAssetOption,
   type OperationsCatalogSnapshot,
   type OrderStepActionKind,
-  type OrderStepShadowProjection,
 } from './operationsApi.ts'
+
+type EntityCategory = 'ship' | 'vehicle' | 'facility'
 
 type DraftStep = {
   readonly action: OrderStepActionKind
@@ -21,7 +24,9 @@ type DraftStep = {
   readonly quantityKg: number
   readonly waitDurationSeconds: number
   readonly recipeId: string
+  readonly techId: string
   readonly arrivalKind: string
+  readonly routePreference: CourseRoutePreference
   readonly targetLatitudeDegrees: string
   readonly targetLongitudeDegrees: string
 }
@@ -42,6 +47,24 @@ export type OrderQueueBuilderProps = {
   readonly onMutate: (promise: Promise<{ readonly message?: string | null }>) => Promise<void>
 }
 
+function classifyAsset(asset: OperationsAssetOption): EntityCategory {
+  const k = asset.kind.toLowerCase()
+  if (k.includes('spacecraft') || k.includes('ship')) return 'ship'
+  if (k.includes('facility') || k.includes('station') || k.includes('dock')) return 'facility'
+  return 'vehicle'
+}
+
+function formatBodyLabel(catalog: OperationsCatalogSnapshot, bodyId?: string | null): string {
+  if (!bodyId) return 'Deep Space'
+  const found = catalog.bodies?.find((b) => b.bodyId === bodyId)
+  if (found) return found.name
+  return bodyId
+    .replace(/^(planet|moon|station|dwarf|asteroid)-/, '')
+    .split('-')
+    .map((p) => (p ? p[0].toUpperCase() + p.slice(1) : p))
+    .join(' ')
+}
+
 export default function OrderQueueBuilder({
   mode,
   observerId,
@@ -57,46 +80,91 @@ export default function OrderQueueBuilder({
   onSelectQueue,
   onMutate,
 }: OrderQueueBuilderProps) {
-  const firstAsset = defaultAssetId ?? catalog.assets[0]?.assetId ?? ''
-  const [assetId, setAssetId] = useState(firstAsset)
+  const initialAsset =
+    catalog.assets.find((a) => a.assetId === defaultAssetId) ??
+    catalog.assets.find((a) => classifyAsset(a) === 'ship') ??
+    catalog.assets[0] ??
+    null
+
+  const [category, setCategory] = useState<EntityCategory>(() =>
+    initialAsset ? classifyAsset(initialAsset) : 'ship',
+  )
+  const [assetId, setAssetId] = useState(initialAsset?.assetId ?? '')
   const [repeatQueue, setRepeatQueue] = useState(false)
   const [draftSteps, setDraftSteps] = useState<readonly DraftStep[]>([])
+  const [showLockedActions, setShowLockedActions] = useState(false)
   const [capabilityProfile, setCapabilityProfile] = useState<EntityCapabilityProfile | null>(null)
   const [capError, setCapError] = useState<string | null>(null)
-  const [shadowPreview, setShadowPreview] = useState<readonly OrderStepShadowProjection[]>([])
 
-  const [divertReason, setDivertReason] = useState('Maintenance diversion')
-  const [ruleName, setRuleName] = useState('Divert when Destination Full (>90%)')
-  const [ruleMetric, setRuleMetric] = useState<ConditionalRuleMetric>('DestinationStorageFullPercent')
-  const [ruleEnter, setRuleEnter] = useState(90)
-  const [ruleExit, setRuleExit] = useState(70)
+  const [divertReason, setDivertReason] = useState('Maintenance / Refuel diversion')
+  const [ruleName, setRuleName] = useState('Auto-Divert on Low Propellant (<25%)')
+  const [ruleMetric, setRuleMetric] = useState<ConditionalRuleMetric>('PropellantLowPercent')
+  const [ruleEnter, setRuleEnter] = useState(25)
+  const [ruleExit, setRuleExit] = useState(80)
   const [ruleCooldown, setRuleCooldown] = useState(3600)
 
-  // Keep selected asset synced when parent passes a contextual entity target
+  // Keep selected asset + category synced when opened contextually from Map / Register / Domain panel
   useEffect(() => {
     if (!defaultAssetId) return
     let alive = true
     queueMicrotask(() => {
-      if (alive) {
-        setAssetId(defaultAssetId)
-        setDraftSteps([])
-      }
+      if (!alive) return
+      const found = catalog.assets.find((a) => a.assetId === defaultAssetId)
+      if (found) setCategory(classifyAsset(found))
+      setAssetId(defaultAssetId)
+      setDraftSteps([])
     })
     return () => {
       alive = false
     }
-  }, [defaultAssetId])
+  }, [defaultAssetId, catalog.assets])
 
-  const selectedAsset = catalog.assets.find((a) => a.assetId === assetId)
+  const groupedAssets = useMemo(() => {
+    const ships: OperationsAssetOption[] = []
+    const vehicles: OperationsAssetOption[] = []
+    const facilities: OperationsAssetOption[] = []
+    for (const a of catalog.assets) {
+      const c = classifyAsset(a)
+      if (c === 'ship') ships.push(a)
+      else if (c === 'facility') facilities.push(a)
+      else vehicles.push(a)
+    }
+    return { ship: ships, vehicle: vehicles, facility: facilities }
+  }, [catalog.assets])
+
+  const visibleAssets = groupedAssets[category]
+  const effectiveAssetId =
+    catalog.assets.some((a) => a.assetId === assetId) ? assetId : (visibleAssets[0]?.assetId ?? catalog.assets[0]?.assetId ?? '')
+
+  const selectedAsset = catalog.assets.find((a) => a.assetId === effectiveAssetId)
   const activeSystem = capabilityProfile?.systemId ?? selectedAsset?.systemId ?? defaultSystemId
   const activeBody = capabilityProfile?.bodyId ?? selectedAsset?.bodyId ?? defaultBodyId
 
-  // Fetch authoritative C# entity capabilities & context-sensitive actions whenever actor changes!
+  // Single authoritative C# round-trip for BOTH live capabilities AND Future Shadow-State unlocking!
   useEffect(() => {
-    if (!assetId) return
+    if (!effectiveAssetId) return
     const controller = new AbortController()
+    const payloadSteps = draftSteps.map((s, idx) => ({
+      stepId: `draft-${idx + 1}`,
+      action: s.action,
+      label: s.label,
+      systemId: activeSystem,
+      bodyId: s.bodyId || activeBody,
+      originFacilityId: s.originFacilityId || null,
+      destinationFacilityId: s.destinationFacilityId || null,
+      commodityId: s.commodityId || null,
+      quantityKg: s.quantityKg,
+      waitDurationSeconds: s.waitDurationSeconds,
+      recipeId: s.recipeId || null,
+      techId: s.techId || null,
+      arrivalKind: s.arrivalKind || null,
+      routePreference: s.routePreference,
+      targetLatitudeDegrees: s.targetLatitudeDegrees ? Number(s.targetLatitudeDegrees) : null,
+      targetLongitudeDegrees: s.targetLongitudeDegrees ? Number(s.targetLongitudeDegrees) : null,
+    }))
+
     void operationsApi
-      .getEntityCapabilities(mode, observerId, assetId, null, controller.signal)
+      .getEntityCapabilitiesWithShadow(mode, observerId, effectiveAssetId, payloadSteps, null, controller.signal)
       .then(
         (profile) => {
           if (!controller.signal.aborted) {
@@ -112,48 +180,8 @@ export default function OrderQueueBuilder({
         },
       )
     return () => controller.abort()
-  }, [mode, observerId, assetId, revision])
+  }, [mode, observerId, effectiveAssetId, activeSystem, activeBody, draftSteps, revision])
 
-  // Live Aurora Future-State ("Shadow State") projection whenever draft steps or asset change!
-  useEffect(() => {
-    if (!assetId || draftSteps.length === 0) return
-    let alive = true
-    void operationsApi
-      .previewQueueShadow(
-        mode,
-        observerId,
-        activeSystem,
-        activeBody,
-        assetId,
-        draftSteps.map((s, idx) => ({
-          stepId: `draft-${idx + 1}`,
-          action: s.action,
-          label: s.label,
-          systemId: activeSystem,
-          bodyId: s.bodyId || activeBody,
-          originFacilityId: s.originFacilityId || null,
-          destinationFacilityId: s.destinationFacilityId || null,
-          commodityId: s.commodityId || null,
-          quantityKg: s.quantityKg,
-          waitDurationSeconds: s.waitDurationSeconds,
-          recipeId: s.recipeId || null,
-          arrivalKind: s.arrivalKind || null,
-          targetLatitudeDegrees: s.targetLatitudeDegrees ? Number(s.targetLatitudeDegrees) : null,
-          targetLongitudeDegrees: s.targetLongitudeDegrees ? Number(s.targetLongitudeDegrees) : null,
-        })),
-      )
-      .then((res) => {
-        if (alive) setShadowPreview(res.projections)
-      })
-      .catch(() => {
-        if (alive) setShadowPreview([])
-      })
-    return () => {
-      alive = false
-    }
-  }, [mode, observerId, activeSystem, activeBody, assetId, draftSteps])
-
-  const effectiveShadowPreview = !assetId || draftSteps.length === 0 ? [] : shadowPreview
   const actionMetaByKind = useMemo(() => {
     const map = new Map<OrderStepActionKind, ContextualOrderAction>()
     for (const act of capabilityProfile?.contextualActions ?? []) {
@@ -162,23 +190,39 @@ export default function OrderQueueBuilder({
     return map
   }, [capabilityProfile])
 
+  const availableActions = useMemo(
+    () => (capabilityProfile?.contextualActions ?? []).filter((a) => a.available),
+    [capabilityProfile],
+  )
+  const lockedActions = useMemo(
+    () => (capabilityProfile?.contextualActions ?? []).filter((a) => !a.available),
+    [capabilityProfile],
+  )
+
+  const stepProjections = capabilityProfile?.stepProjections ?? []
   const selectedQueue = queues.find((q) => q.queueId === selectedQueueId) ?? queues[0] ?? null
+  const facilityName = (id: string) => catalog.facilities.find((f) => f.facilityId === id)?.name ?? id
 
   const addContextualStep = (spec: ContextualOrderAction) => {
     if (!spec.available) return
     const suggested = spec.suggestedDestinationIds ?? []
     const defaultOrigin =
       spec.action === 'SurfaceToOrbitTransfer'
-        ? assetId
+        ? effectiveAssetId
         : (suggested[0] ?? catalog.facilities[0]?.facilityId ?? '')
     const defaultDest =
-      suggested.find((id) => id !== defaultOrigin) ??
-      suggested[0] ??
-      catalog.facilities[1]?.facilityId ??
-      catalog.facilities[0]?.facilityId ??
-      ''
-    const defaultBodyDest = spec.requiresDestinationBody ? (suggested[0] ?? activeBody ?? 'moon-moon') : (activeBody ?? '')
+      spec.action === 'DockAtFacility'
+        ? (suggested[0] ?? catalog.facilities.find((f) => f.environmentKind === 'Orbital')?.facilityId ?? '')
+        : (suggested.find((id) => id !== defaultOrigin) ??
+          suggested[0] ??
+          catalog.facilities[1]?.facilityId ??
+          catalog.facilities[0]?.facilityId ??
+          '')
+    const defaultBodyDest = spec.requiresDestinationBody
+      ? (suggested.find((id) => id === 'planet-mars') ?? suggested[0] ?? activeBody ?? 'moon-moon')
+      : (activeBody ?? '')
     const defaultRecipe = spec.allowedRecipeIds?.[0] ?? catalog.recipes[0]?.recipeId ?? ''
+    const defaultTech = spec.allowedTechIds?.[0] ?? catalog.technologies?.find((t) => t.unlocked && !t.researched)?.techId ?? ''
 
     setDraftSteps((prev) => [
       ...prev,
@@ -187,12 +231,19 @@ export default function OrderQueueBuilder({
         label: spec.label,
         bodyId: defaultBodyDest,
         originFacilityId: spec.requiresOriginFacility || spec.action === 'SurfaceToOrbitTransfer' ? defaultOrigin : '',
-        destinationFacilityId: spec.requiresDestinationFacility ? defaultDest : spec.action === 'RunProductionBatch' ? assetId : '',
+        destinationFacilityId:
+          spec.requiresDestinationFacility
+            ? defaultDest
+            : spec.action === 'RunProductionBatch' || spec.action === 'StartResearchProject'
+              ? effectiveAssetId
+              : '',
         commodityId: spec.requiresCommodity ? (catalog.commodities[0]?.id ?? 'water-ice') : '',
         quantityKg: spec.action === 'RunProductionBatch' ? 4 : spec.requiresQuantity ? 5000 : 0,
         waitDurationSeconds: spec.requiresDuration ? 1800 : 0,
         recipeId: spec.requiresRecipe ? defaultRecipe : '',
+        techId: spec.requiresTech ? defaultTech : '',
         arrivalKind: 'approach',
+        routePreference: 'Fastest',
         targetLatitudeDegrees: '',
         targetLongitudeDegrees: '',
       },
@@ -203,15 +254,26 @@ export default function OrderQueueBuilder({
     setDraftSteps((prev) => prev.map((s, i) => (i === index ? { ...s, ...patch } : s)))
   }
 
+  const moveDraftStep = (index: number, delta: number) => {
+    setDraftSteps((prev) => {
+      const target = index + delta
+      if (target < 0 || target >= prev.length) return prev
+      const copy = [...prev]
+      const [item] = copy.splice(index, 1)
+      copy.splice(target, 0, item)
+      return copy
+    })
+  }
+
   const commitQueue = () => {
-    if (!assetId || draftSteps.length === 0) return
+    if (!effectiveAssetId || draftSteps.length === 0) return
     void onMutate(
       operationsApi.postQueue(mode, {
         instanceId,
         revision,
         observerId,
         action: 'create',
-        assetId,
+        assetId: effectiveAssetId,
         systemId: activeSystem,
         bodyId: activeBody,
         repeatQueue,
@@ -226,7 +288,9 @@ export default function OrderQueueBuilder({
           quantityKg: s.quantityKg,
           waitDurationSeconds: s.waitDurationSeconds,
           recipeId: s.recipeId || null,
+          techId: s.techId || null,
           arrivalKind: s.arrivalKind || null,
+          routePreference: s.routePreference,
           targetLatitudeDegrees: s.targetLatitudeDegrees ? Number(s.targetLatitudeDegrees) : null,
           targetLongitudeDegrees: s.targetLongitudeDegrees ? Number(s.targetLongitudeDegrees) : null,
         })),
@@ -235,48 +299,117 @@ export default function OrderQueueBuilder({
     setDraftSteps([])
   }
 
-  const facilityName = (id: string) => catalog.facilities.find((f) => f.facilityId === id)?.name ?? id
+  const propKg = capabilityProfile?.projectedPropellantKg
+  const propCapKg = capabilityProfile?.projectedPropellantCapacityKg
+  const propPct =
+    propKg != null && propCapKg != null && propCapKg > 0 ? Math.round((propKg / propCapKg) * 100) : null
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-      {/* Context-Sensitive Capability-Driven Order Composer */}
+      {/* 1. ENTITY PICKER (iPhone-First Segmented Category + Tappable Cards) */}
       <div className="shell-card" style={{ padding: '0.7rem', display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
         <div className="ops-row-head">
           <div>
-            <div className="ops-pane-title">Contextual Capability-Driven Order Composer</div>
-            <div className="muted" style={{ fontSize: '0.76rem' }}>
-              Select any spacecraft, vehicle, or facility. C# resolves its physical capabilities and exposes only valid
-              context-sensitive actions.
+            <div className="ops-pane-title">1. Choose Unit or Facility</div>
+            <div className="muted" style={{ fontSize: '0.74rem' }}>
+              Tap any ship, rover, or installation to inspect its physical capabilities and build a multi-leg sequence.
             </div>
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.8rem' }}>
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.8rem',
+              padding: '0.28rem 0.55rem',
+              border: '1px solid #264359',
+              borderRadius: '999px',
+              background: repeatQueue ? '#153a52' : '#0a1824',
+              cursor: 'pointer',
+            }}
+          >
             <input
               type="checkbox"
               checked={repeatQueue}
               onChange={(e) => setRepeatQueue(e.target.checked)}
             />
-            Repeat Queue
+            Repeat Loop
           </label>
         </div>
 
-        <label className="ops-field">
-          Target Entity to Command
-          <select
-            className="ops-select"
-            value={assetId}
-            onChange={(e) => {
-              setAssetId(e.target.value)
-              setDraftSteps([])
+        <div className="ops-seg-group" role="tablist" aria-label="Entity type filter">
+          <button
+            type="button"
+            className={`ops-seg-btn${category === 'ship' ? ' active' : ''}`}
+            onClick={() => {
+              setCategory('ship')
+              if (groupedAssets.ship[0]) {
+                setAssetId(groupedAssets.ship[0].assetId)
+                setDraftSteps([])
+              }
             }}
           >
-            {catalog.assets.map((a) => (
-              <option key={a.assetId} value={a.assetId}>
-                {a.name} — {a.kind} ({a.bodyId ?? a.systemId})
-              </option>
-            ))}
-            {catalog.assets.length === 0 && <option value="">No controllable entities in campaign</option>}
-          </select>
-        </label>
+            Ships <span className="ops-pill-count">{groupedAssets.ship.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`ops-seg-btn${category === 'vehicle' ? ' active' : ''}`}
+            onClick={() => {
+              setCategory('vehicle')
+              if (groupedAssets.vehicle[0]) {
+                setAssetId(groupedAssets.vehicle[0].assetId)
+                setDraftSteps([])
+              }
+            }}
+          >
+            Vehicles <span className="ops-pill-count">{groupedAssets.vehicle.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`ops-seg-btn${category === 'facility' ? ' active' : ''}`}
+            onClick={() => {
+              setCategory('facility')
+              if (groupedAssets.facility[0]) {
+                setAssetId(groupedAssets.facility[0].assetId)
+                setDraftSteps([])
+              }
+            }}
+          >
+            Facilities <span className="ops-pill-count">{groupedAssets.facility.length}</span>
+          </button>
+        </div>
+
+        <div className="ops-entity-deck">
+          {visibleAssets.length === 0 ? (
+            <div className="muted" style={{ fontSize: '0.8rem', padding: '0.4rem' }}>
+              No controllable {category}s in this campaign yet.
+            </div>
+          ) : (
+            visibleAssets.map((a) => (
+              <button
+                key={a.assetId}
+                type="button"
+                className={`ops-entity-card${effectiveAssetId === a.assetId ? ' selected' : ''}`}
+                onClick={() => {
+                  if (a.assetId !== effectiveAssetId) {
+                    setAssetId(a.assetId)
+                    setDraftSteps([])
+                  }
+                }}
+              >
+                <div className="ops-entity-card-name">
+                  <span>{a.name}</span>
+                  <span className="ops-tag active" style={{ fontSize: '0.64rem' }}>
+                    {a.state}
+                  </span>
+                </div>
+                <div className="ops-entity-card-meta">
+                  {a.kind} · {formatBodyLabel(catalog, a.bodyId)}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
 
         {capError && (
           <div className="shell-error" role="alert">
@@ -284,144 +417,229 @@ export default function OrderQueueBuilder({
           </div>
         )}
 
-        {/* Live C# Entity Capability Profile */}
+        {/* 2. LIVE SHADOW-STATE & CAPABILITIES BANNER */}
         {capabilityProfile && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-            <div
-              style={{
-                border: '1px solid #24455d',
-                background: '#091825',
-                borderRadius: '5px',
-                padding: '0.55rem 0.65rem',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '0.35rem',
-              }}
-            >
+          <>
+            <div className="ops-shadow-banner">
               <div className="ops-row-head">
                 <strong style={{ fontSize: '0.88rem' }}>
                   {capabilityProfile.assetName}{' '}
-                  <span className="muted">({capabilityProfile.assetKind})</span>
+                  <span className="muted" style={{ fontWeight: 400 }}>
+                    ({capabilityProfile.assetKind})
+                  </span>
                 </strong>
-                <span className="ops-tag active">{capabilityProfile.currentStatus}</span>
+                <span className="ops-tag shadow">
+                  {draftSteps.length > 0 ? `After Step #${draftSteps.length}` : 'Current State'}
+                </span>
               </div>
-              <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
-                {capabilityProfile.capabilities.length === 0 ? (
-                  <span className="ops-tag">Basic Command Only</span>
-                ) : (
-                  capabilityProfile.capabilities.map((cap) => (
-                    <span key={cap.tag} className="ops-tag" title={cap.detail}>
-                      {cap.label}: {cap.detail}
-                    </span>
-                  ))
+              <div className="ops-shadow-metrics">
+                <span>
+                  Location:{' '}
+                  <strong>
+                    {capabilityProfile.projectedLocationLabel ?? formatBodyLabel(catalog, capabilityProfile.bodyId)}
+                  </strong>
+                </span>
+                {capabilityProfile.projectedDockedFacilityId && (
+                  <span style={{ color: '#79efc0' }}>
+                    Docked: <strong>{facilityName(capabilityProfile.projectedDockedFacilityId)}</strong>
+                  </span>
+                )}
+                {capabilityProfile.maxCargoMassKg > 0 && (
+                  <span>
+                    Hold:{' '}
+                    <strong>
+                      {((stepProjections[stepProjections.length - 1]?.projectedCargoMassKg ??
+                        capabilityProfile.currentCargoMassKg) /
+                        1000).toFixed(1)}{' '}
+                      / {(capabilityProfile.maxCargoMassKg / 1000).toFixed(0)} t
+                    </strong>
+                  </span>
+                )}
+                {propPct !== null && propKg != null && (
+                  <span>
+                    Propellant:{' '}
+                    <strong style={{ color: propPct < 25 ? '#ff9ea9' : '#7de8ff' }}>
+                      {(propKg / 1000).toFixed(1)} t ({propPct}%)
+                    </strong>
+                  </span>
                 )}
               </div>
-            </div>
-
-            {/* Context-Sensitive Actions derived from Actor Capabilities */}
-            <div>
-              <div className="muted" style={{ fontSize: '0.72rem', textTransform: 'uppercase', marginBottom: '0.3rem' }}>
-                Available Contextual Actions (Click to Append Step)
-              </div>
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-                  gap: '0.4rem',
-                }}
-              >
-                {capabilityProfile.contextualActions.map((act) => (
-                  <button
-                    key={act.action}
-                    type="button"
-                    disabled={!act.available}
-                    className="menu-action-btn"
-                    style={{
-                      padding: '0.5rem 0.65rem',
-                      opacity: act.available ? 1 : 0.48,
-                      borderColor: act.available ? '#356a8c' : '#253441',
-                    }}
-                    onClick={() => addContextualStep(act)}
-                  >
-                    <span style={{ fontSize: '0.82rem', fontWeight: 600 }}>
-                      {act.available ? '+ ' : '🔒 '}
-                      {act.label}
-                    </span>
-                    <span className="menu-action-sub" style={{ fontSize: '0.71rem' }}>
-                      {act.available ? act.description : (act.unavailableReason ?? 'Capability missing.')}
-                    </span>
-                  </button>
+              <div style={{ display: 'flex', gap: '0.28rem', flexWrap: 'wrap' }}>
+                {capabilityProfile.capabilities.map((cap) => (
+                  <span key={cap.tag} className="ops-tag" title={cap.detail}>
+                    {cap.label}
+                  </span>
                 ))}
               </div>
             </div>
-          </div>
+
+            {/* 3. CONTEXTUAL ACTIONS (Tap to Append Leg) */}
+            <div>
+              <div className="ops-row-head" style={{ marginBottom: '0.32rem' }}>
+                <span className="ops-pane-title">
+                  2. Tap Action to Add {draftSteps.length > 0 ? `Step #${draftSteps.length + 1}` : 'First Step'}
+                </span>
+                {lockedActions.length > 0 && (
+                  <button
+                    type="button"
+                    className="nav-tree-focus"
+                    onClick={() => setShowLockedActions((v) => !v)}
+                  >
+                    {showLockedActions ? 'Hide locked' : `Show ${lockedActions.length} locked`}
+                  </button>
+                )}
+              </div>
+              <div className="ops-action-grid">
+                {availableActions.map((act) => (
+                  <button
+                    key={act.action}
+                    type="button"
+                    className={`ops-action-btn${act.unlockedByShadowState ? ' shadow-unlocked' : ''}`}
+                    onClick={() => addContextualStep(act)}
+                  >
+                    <span className="ops-action-title">
+                      <span>+ {act.label}</span>
+                      {act.unlockedByShadowState && <span className="ops-tag shadow">Shadow Unlocked</span>}
+                    </span>
+                    <span className="ops-action-sub">{act.description}</span>
+                  </button>
+                ))}
+                {showLockedActions &&
+                  lockedActions.map((act) => (
+                    <button key={act.action} type="button" disabled className="ops-action-btn locked">
+                      <span className="ops-action-title">
+                        <span>🔒 {act.label}</span>
+                      </span>
+                      <span className="ops-action-sub">{act.unavailableReason ?? 'Prerequisite not met.'}</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </>
         )}
 
-        {/* Draft Order Steps with Dynamic Parameters & Live Shadow-State Projection */}
+        {/* 4. DRAFT MULTI-LEG SEQUENCE WITH REORDER & SHADOW FORECAST */}
         {draftSteps.length > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-            <div className="muted" style={{ fontSize: '0.72rem', textTransform: 'uppercase' }}>
-              Queued Sequence ({draftSteps.length} step{draftSteps.length === 1 ? '' : 's'}) — Future Shadow State
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem', marginTop: '0.2rem' }}>
+            <div className="ops-row-head">
+              <span className="ops-pane-title">
+                3. Queued Multi-Leg Sequence ({draftSteps.length} Step{draftSteps.length === 1 ? '' : 's'})
+              </span>
+              <button type="button" className="nav-tree-focus" onClick={() => setDraftSteps([])}>
+                Clear Draft
+              </button>
             </div>
+
             {draftSteps.map((step, idx) => {
-              const proj = effectiveShadowPreview[idx]
+              const proj = stepProjections[idx]
               const meta = actionMetaByKind.get(step.action)
               const allowedRecipes =
                 meta?.allowedRecipeIds && meta.allowedRecipeIds.length > 0
                   ? catalog.recipes.filter((r) => meta.allowedRecipeIds!.includes(r.recipeId))
                   : catalog.recipes
+              const allowedTechs =
+                meta?.allowedTechIds && meta.allowedTechIds.length > 0
+                  ? (catalog.technologies ?? []).filter((t) => meta.allowedTechIds!.includes(t.techId))
+                  : (catalog.technologies ?? []).filter((t) => t.unlocked && !t.researched)
 
               return (
                 <div
-                  key={idx}
+                  key={`${step.action}-${idx}`}
                   className={`ops-step-card${
                     proj && !proj.feasible ? ' shadow-err' : proj?.warning ? ' shadow-warn' : ''
                   }`}
                 >
                   <div className="ops-row-head">
-                    <strong style={{ fontSize: '0.82rem' }}>
-                      Step #{idx + 1}: {step.label}
+                    <strong style={{ fontSize: '0.86rem' }}>
+                      Step {idx + 1}: {step.label}
                     </strong>
-                    <button
-                      type="button"
-                      className="nav-tree-focus"
-                      onClick={() => setDraftSteps((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      Remove
-                    </button>
+                    <div className="ops-step-controls">
+                      <button
+                        type="button"
+                        className="ops-icon-btn"
+                        disabled={idx === 0}
+                        aria-label="Move step up"
+                        onClick={() => moveDraftStep(idx, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="ops-icon-btn"
+                        disabled={idx === draftSteps.length - 1}
+                        aria-label="Move step down"
+                        onClick={() => moveDraftStep(idx, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="ops-icon-btn danger"
+                        aria-label="Remove step"
+                        onClick={() => setDraftSteps((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        ✕
+                      </button>
+                    </div>
                   </div>
 
                   <div className="ops-form-grid">
                     {meta?.requiresDestinationBody && (
-                      <>
-                        <label className="ops-field">
-                          Destination Body / Station
-                          <select
-                            className="ops-select"
-                            value={step.bodyId}
-                            onChange={(e) => updateStep(idx, { bodyId: e.target.value })}
-                          >
-                            {(meta.suggestedDestinationIds ?? []).map((id) => (
+                      <label className="ops-field">
+                        Destination World / Station
+                        <select
+                          className="ops-select"
+                          value={step.bodyId}
+                          onChange={(e) => updateStep(idx, { bodyId: e.target.value })}
+                        >
+                          {(meta.suggestedDestinationIds?.length
+                            ? meta.suggestedDestinationIds
+                            : (catalog.bodies ?? []).map((b) => b.bodyId)
+                          ).map((id) => {
+                            const b = catalog.bodies?.find((x) => x.bodyId === id)
+                            const surveyHint =
+                              step.action === 'SurveyBody' && b ? ` — ${b.surveyLevel}` : b ? ` (${b.kind})` : ''
+                            return (
                               <option key={id} value={id}>
-                                {id}
+                                {formatBodyLabel(catalog, id)}
+                                {surveyHint}
                               </option>
-                            ))}
-                          </select>
-                        </label>
-                        {step.action === 'OrbitalCourseTransit' && (
-                          <label className="ops-field">
-                            Arrival Mode
-                            <select
-                              className="ops-select"
-                              value={step.arrivalKind}
-                              onChange={(e) => updateStep(idx, { arrivalKind: e.target.value })}
+                            )
+                          })}
+                        </select>
+                      </label>
+                    )}
+
+                    {meta?.requiresRoutePreference && (
+                      <div className="ops-field">
+                        <span>Trajectory Speed Profile</span>
+                        <div className="ops-seg-group">
+                          {(['Fastest', 'Efficient', 'Direct'] as const).map((pref) => (
+                            <button
+                              key={pref}
+                              type="button"
+                              className={`ops-seg-btn${step.routePreference === pref ? ' active' : ''}`}
+                              onClick={() => updateStep(idx, { routePreference: pref })}
                             >
-                              <option value="approach">Approach (Match Velocity)</option>
-                              <option value="orbit">Capture Orbit</option>
-                            </select>
-                          </label>
-                        )}
-                      </>
+                              {pref}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {step.action === 'OrbitalCourseTransit' && (
+                      <label className="ops-field">
+                        Arrival Mode
+                        <select
+                          className="ops-select"
+                          value={step.arrivalKind}
+                          onChange={(e) => updateStep(idx, { arrivalKind: e.target.value })}
+                        >
+                          <option value="approach">Approach (Match Velocity)</option>
+                          <option value="orbit">Capture Orbit</option>
+                        </select>
+                      </label>
                     )}
 
                     {meta?.requiresOriginFacility && (
@@ -446,13 +664,13 @@ export default function OrderQueueBuilder({
 
                     {meta?.requiresDestinationFacility && (
                       <label className="ops-field">
-                        Destination Facility
+                        {step.action === 'DockAtFacility' ? 'Orbital Station Dock' : 'Destination Facility'}
                         <select
                           className="ops-select"
                           value={step.destinationFacilityId}
                           onChange={(e) => updateStep(idx, { destinationFacilityId: e.target.value })}
                         >
-                          <option value="">(Use Coordinates Below)</option>
+                          {meta.requiresCoordinates && <option value="">(Use Coordinates Below)</option>}
                           {(meta.suggestedDestinationIds?.length
                             ? meta.suggestedDestinationIds
                             : catalog.facilities.map((f) => f.facilityId)
@@ -526,28 +744,89 @@ export default function OrderQueueBuilder({
                       </label>
                     )}
 
-                    {meta?.requiresQuantity && (
+                    {meta?.requiresTech && (
                       <label className="ops-field">
-                        {step.action === 'RunProductionBatch' ? 'Batch Count' : 'Quantity (kg)'}
-                        <input
-                          type="number"
-                          className="ops-input"
-                          value={step.quantityKg}
-                          onChange={(e) => updateStep(idx, { quantityKg: Number(e.target.value) })}
-                        />
+                        Research Technology
+                        <select
+                          className="ops-select"
+                          value={step.techId}
+                          onChange={(e) => updateStep(idx, { techId: e.target.value })}
+                        >
+                          {allowedTechs.map((t) => (
+                            <option key={t.techId} value={t.techId}>
+                              {t.name} ({t.costPoints} RP · {t.branch})
+                            </option>
+                          ))}
+                        </select>
                       </label>
                     )}
 
+                    {meta?.requiresQuantity && (
+                      <div className="ops-field">
+                        <label>
+                          {step.action === 'RunProductionBatch' ? 'Batch Count' : 'Quantity (kg)'}
+                          <input
+                            type="number"
+                            className="ops-input"
+                            value={step.quantityKg}
+                            onChange={(e) => updateStep(idx, { quantityKg: Number(e.target.value) })}
+                          />
+                        </label>
+                        <div className="ops-preset-row">
+                          {step.action === 'RunProductionBatch'
+                            ? [1, 4, 10, 25].map((b) => (
+                                <button
+                                  key={b}
+                                  type="button"
+                                  className={`ops-preset-chip${step.quantityKg === b ? ' active' : ''}`}
+                                  onClick={() => updateStep(idx, { quantityKg: b })}
+                                >
+                                  {b}×
+                                </button>
+                              ))
+                            : [1000, 5000, 10000, 25000].map((kg) => (
+                                <button
+                                  key={kg}
+                                  type="button"
+                                  className={`ops-preset-chip${step.quantityKg === kg ? ' active' : ''}`}
+                                  onClick={() => updateStep(idx, { quantityKg: kg })}
+                                >
+                                  {kg / 1000} t
+                                </button>
+                              ))}
+                        </div>
+                      </div>
+                    )}
+
                     {meta?.requiresDuration && (
-                      <label className="ops-field">
-                        Duration (seconds)
-                        <input
-                          type="number"
-                          className="ops-input"
-                          value={step.waitDurationSeconds}
-                          onChange={(e) => updateStep(idx, { waitDurationSeconds: Number(e.target.value) })}
-                        />
-                      </label>
+                      <div className="ops-field">
+                        <label>
+                          Duration (seconds)
+                          <input
+                            type="number"
+                            className="ops-input"
+                            value={step.waitDurationSeconds}
+                            onChange={(e) => updateStep(idx, { waitDurationSeconds: Number(e.target.value) })}
+                          />
+                        </label>
+                        <div className="ops-preset-row">
+                          {[
+                            { s: 1800, l: '30m' },
+                            { s: 7200, l: '2h' },
+                            { s: 43200, l: '12h' },
+                            { s: 86400, l: '24h' },
+                          ].map((p) => (
+                            <button
+                              key={p.s}
+                              type="button"
+                              className={`ops-preset-chip${step.waitDurationSeconds === p.s ? ' active' : ''}`}
+                              onClick={() => updateStep(idx, { waitDurationSeconds: p.s })}
+                            >
+                              {p.l}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
 
@@ -555,15 +834,16 @@ export default function OrderQueueBuilder({
                     <div
                       style={{
                         fontSize: '0.75rem',
-                        padding: '0.32rem 0.48rem',
-                        borderRadius: '4px',
+                        padding: '0.35rem 0.52rem',
+                        borderRadius: '5px',
                         background: !proj.feasible ? '#33141a' : proj.warning ? '#2a200e' : '#0b2232',
                         color: !proj.feasible ? '#ff99a7' : proj.warning ? '#ffd57a' : '#9ee5ff',
                       }}
                     >
-                      <strong>Shadow State:</strong> {proj.forecastSummary} · Loc: {proj.projectedLocationLabel} ·
-                      Aboard: {(proj.projectedCargoMassKg / 1000).toFixed(1)} t · Est:{' '}
-                      {(proj.projectedDurationSeconds / 60).toFixed(0)} min
+                      <strong>Projected:</strong> {proj.forecastSummary} · Loc: {proj.projectedLocationLabel} · Est:{' '}
+                      {proj.projectedDurationSeconds >= 7200
+                        ? `${(proj.projectedDurationSeconds / 3600).toFixed(1)} h`
+                        : `${Math.round(proj.projectedDurationSeconds / 60)} min`}
                       {proj.warning ? ` — ⚠ ${proj.warning}` : ''}
                     </div>
                   )}
@@ -571,30 +851,26 @@ export default function OrderQueueBuilder({
               )
             })}
 
-            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="shell-btn primary"
-                disabled={busy || !assetId || draftSteps.length === 0}
-                onClick={commitQueue}
-              >
-                Issue Order Sequence ({draftSteps.length} Step{draftSteps.length === 1 ? '' : 's'})
-              </button>
-              <button type="button" className="shell-btn" onClick={() => setDraftSteps([])}>
-                Clear Draft
-              </button>
-            </div>
+            <button
+              type="button"
+              className="shell-btn primary"
+              style={{ minHeight: '46px', fontSize: '0.92rem', fontWeight: 700 }}
+              disabled={busy || !effectiveAssetId || draftSteps.length === 0}
+              onClick={commitQueue}
+            >
+              ✓ Issue Order Sequence ({draftSteps.length} Step{draftSteps.length === 1 ? '' : 's'})
+              {repeatQueue ? ' · Repeat' : ''}
+            </button>
           </div>
         )}
       </div>
 
-      {/* Active Queues + 3-Slot Lossless Interrupt Stack */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-        <div className="ops-pane-title">Active Asset Order Queues &amp; 3-Slot Interrupt Stack ({queues.length})</div>
+      {/* ACTIVE ORDER QUEUES + LIVE REORDER + 3-SLOT INTERRUPT STACK */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.48rem' }}>
+        <div className="ops-pane-title">Active Order Sequences &amp; Interrupt Stack ({queues.length})</div>
         {queues.length === 0 ? (
           <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>
-            No committed order sequences yet. Pick any entity above and click its available contextual actions to build
-            one.
+            No committed order sequences yet. Select a ship, rover, or facility above to compose one.
           </p>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
@@ -610,7 +886,7 @@ export default function OrderQueueBuilder({
                     <span className="ops-row-title">
                       {q.assetName} <span className="muted">({q.assetKind})</span>
                     </span>
-                    <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: '0.28rem', flexWrap: 'wrap' }}>
                       {q.repeatQueue && <span className="ops-tag">Repeat ×{q.completedCycles}</span>}
                       {q.activeInterrupt ? (
                         <span className="ops-tag diverted">Diverted ({q.activeInterrupt.slot})</span>
@@ -622,22 +898,107 @@ export default function OrderQueueBuilder({
                   <div className="muted" style={{ fontSize: '0.76rem' }}>
                     {q.statusMessage}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.3rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
                     {q.steps.map((s, idx) => (
-                      <span
+                      <div
                         key={s.stepId}
-                        className={`ops-tag ${
-                          s.state === 'InProgress'
-                            ? 'active'
-                            : s.state === 'Interrupted'
-                              ? 'diverted'
-                              : s.state === 'Blocked'
-                                ? 'blocked'
-                                : ''
-                        }`}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.35rem',
+                          padding: '0.24rem 0.42rem',
+                          borderRadius: '4px',
+                          background: s.state === 'InProgress' ? '#123147' : '#091622',
+                          border: '1px solid #1d3548',
+                        }}
                       >
-                        {idx + 1}. {s.label} ({s.state})
-                      </span>
+                        <span style={{ fontSize: '0.77rem' }}>
+                          <strong>{idx + 1}.</strong> {s.label}{' '}
+                          <span
+                            className={`ops-tag ${
+                              s.state === 'InProgress'
+                                ? 'active'
+                                : s.state === 'Interrupted'
+                                  ? 'diverted'
+                                  : s.state === 'Blocked'
+                                    ? 'blocked'
+                                    : ''
+                            }`}
+                          >
+                            {s.state}
+                          </span>
+                        </span>
+                        {s.state === 'Pending' && (
+                          <div
+                            className="ops-step-controls"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className="ops-icon-btn"
+                              disabled={busy || idx <= q.activeStepIndex + 1}
+                              aria-label="Move queued step up"
+                              onClick={() =>
+                                void onMutate(
+                                  operationsApi.postQueue(mode, {
+                                    instanceId,
+                                    revision,
+                                    observerId,
+                                    action: 'reorder-step',
+                                    queueId: q.queueId,
+                                    stepId: s.stepId,
+                                    delta: -1,
+                                  }),
+                                )
+                              }
+                            >
+                              ↑
+                            </button>
+                            <button
+                              type="button"
+                              className="ops-icon-btn"
+                              disabled={busy || idx >= q.steps.length - 1}
+                              aria-label="Move queued step down"
+                              onClick={() =>
+                                void onMutate(
+                                  operationsApi.postQueue(mode, {
+                                    instanceId,
+                                    revision,
+                                    observerId,
+                                    action: 'reorder-step',
+                                    queueId: q.queueId,
+                                    stepId: s.stepId,
+                                    delta: 1,
+                                  }),
+                                )
+                              }
+                            >
+                              ↓
+                            </button>
+                            <button
+                              type="button"
+                              className="ops-icon-btn danger"
+                              disabled={busy}
+                              aria-label="Remove queued step"
+                              onClick={() =>
+                                void onMutate(
+                                  operationsApi.postQueue(mode, {
+                                    instanceId,
+                                    revision,
+                                    observerId,
+                                    action: 'remove-step',
+                                    queueId: q.queueId,
+                                    stepId: s.stepId,
+                                  }),
+                                )
+                              }
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -647,9 +1008,11 @@ export default function OrderQueueBuilder({
         )}
 
         {selectedQueue && (
-          <div className="shell-card" style={{ padding: '0.65rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+          <div className="shell-card" style={{ padding: '0.68rem', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             <div className="ops-row-head">
-              <strong>Interrupt Stack &amp; Conditional Rules — {selectedQueue.assetName}</strong>
+              <strong style={{ fontSize: '0.86rem' }}>
+                Interrupt Stack &amp; Standing Rules — {selectedQueue.assetName}
+              </strong>
               <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"
@@ -719,7 +1082,7 @@ export default function OrderQueueBuilder({
             {selectedQueue.activeInterrupt ? (
               <div className="ops-blocker-chain" style={{ borderColor: '#9b7328', background: '#241b0c' }}>
                 <strong style={{ fontSize: '0.8rem', color: '#ffd57a' }}>
-                  Active Interrupt Stack Slot: {selectedQueue.activeInterrupt.slot}
+                  Active Interrupt Slot: {selectedQueue.activeInterrupt.slot}
                 </strong>
                 <div style={{ fontSize: '0.78rem' }}>
                   Reason: {selectedQueue.activeInterrupt.reason} — Original Step #
@@ -773,12 +1136,13 @@ export default function OrderQueueBuilder({
                   <input className="ops-input" value={ruleName} onChange={(e) => setRuleName(e.target.value)} />
                 </label>
                 <label className="ops-field">
-                  Metric
+                  Trigger Metric
                   <select
                     className="ops-select"
                     value={ruleMetric}
                     onChange={(e) => setRuleMetric(e.target.value as ConditionalRuleMetric)}
                   >
+                    <option value="PropellantLowPercent">Ship Propellant Low (%)</option>
                     <option value="DestinationStorageFullPercent">Destination Storage Full (%)</option>
                     <option value="OriginStockLowPercent">Origin Stock Low (%)</option>
                     <option value="DestinationStockLowKg">Destination Stock Low (kg)</option>
@@ -787,7 +1151,7 @@ export default function OrderQueueBuilder({
                   </select>
                 </label>
                 <label className="ops-field">
-                  Enter / Exit Hysteresis
+                  Enter / Exit Threshold
                   <div style={{ display: 'flex', gap: '0.3rem' }}>
                     <input
                       type="number"
@@ -832,14 +1196,14 @@ export default function OrderQueueBuilder({
                           enterThreshold: ruleEnter,
                           exitThreshold: ruleExit,
                           cooldownSeconds: ruleCooldown,
-                          diversionAction: 'HoldStandby',
+                          diversionAction: ruleMetric === 'PropellantLowPercent' ? 'RefuelAndService' : 'HoldStandby',
                           diversionTargetId: catalog.facilities[0]?.facilityId ?? null,
                         },
                       }),
                     )
                   }
                 >
-                  + Attach Conditional Interrupt Rule
+                  + Attach Conditional Rule
                 </button>
               </div>
             </div>

@@ -93,7 +93,8 @@ public sealed partial class UniverseSession
     public EntityCapabilityProfile GetEntityCapabilities(
         UniverseObserver observer,
         string assetId,
-        string? targetId)
+        string? targetId,
+        IReadOnlyList<QueuedOrderStep>? draftSteps = null)
     {
         SeededCampaign current;
         lock (gate)
@@ -107,7 +108,8 @@ public sealed partial class UniverseSession
             observer.ObserverId,
             observer.Mode == UniverseViewMode.Omniscient,
             assetId,
-            targetId);
+            targetId,
+            draftSteps);
     }
 
     public OperationsMutationView MutateOperations(

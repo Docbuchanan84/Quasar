@@ -31,6 +31,14 @@ internal static class UniverseOperationsEndpoints
                 return Results.Ok(session.GetEntityCapabilities(observer, assetId, targetId));
             }));
 
+        ops.MapPost("/capabilities", (CapabilitiesPreviewRequest request, HttpContext context, UniverseSession session) =>
+            handle(() =>
+            {
+                var observer = authorize(context, session, request.Mode, request.ObserverId);
+                var steps = (request.Steps ?? []).Select(ToQueuedStep).ToList();
+                return Results.Ok(session.GetEntityCapabilities(observer, request.AssetId, request.TargetId, steps));
+            }));
+
         ops.MapPost("/queue/preview", (PreviewOrderQueueRequest request, HttpContext context, UniverseSession session) =>
             handle(() =>
             {
@@ -139,6 +147,7 @@ internal static class UniverseOperationsEndpoints
                                 recipeId: request.RecipeId,
                                 orbitalDestinationBodyId: request.OrbitalDestinationBodyId,
                                 orbitalDestinationFacilityId: request.OrbitalDestinationFacilityId,
+                                routePreference: ParseEnum(request.RoutePreference, CourseRoutePreference.Fastest),
                                 surveyPacks: surveyPacks);
                             return $"Created mission '{m.Name}'.";
 
@@ -207,6 +216,12 @@ internal static class UniverseOperationsEndpoints
                                 throw new ArgumentException("queueId and stepId are required.");
                             camp.RemoveQueueStep(request.QueueId, request.StepId);
                             return "Step removed.";
+
+                        case "reorder-step":
+                            if (string.IsNullOrWhiteSpace(request.QueueId) || string.IsNullOrWhiteSpace(request.StepId))
+                                throw new ArgumentException("queueId and stepId are required.");
+                            camp.ReorderQueueStep(request.QueueId, request.StepId, request.Delta ?? 0);
+                            return "Queue step reordered.";
 
                         case "update":
                             if (string.IsNullOrWhiteSpace(request.QueueId))
@@ -391,7 +406,9 @@ internal static class UniverseOperationsEndpoints
             RecipeId: dto.RecipeId,
             TargetLatitudeDegrees: dto.TargetLatitudeDegrees,
             TargetLongitudeDegrees: dto.TargetLongitudeDegrees,
-            ArrivalKind: dto.ArrivalKind);
+            ArrivalKind: dto.ArrivalKind,
+            RoutePreference: ParseEnum(dto.RoutePreference, CourseRoutePreference.Fastest),
+            TechId: dto.TechId);
 
     private static ConditionalInterruptRule ToConditionalRule(RuleInputDto dto) =>
         new(
@@ -421,7 +438,16 @@ internal static class UniverseOperationsEndpoints
         string? RecipeId = null,
         double? TargetLatitudeDegrees = null,
         double? TargetLongitudeDegrees = null,
-        string? ArrivalKind = null);
+        string? ArrivalKind = null,
+        string? RoutePreference = null,
+        string? TechId = null);
+
+    private sealed record CapabilitiesPreviewRequest(
+        string AssetId,
+        string? TargetId = null,
+        IReadOnlyList<StepInputDto>? Steps = null,
+        string? Mode = null,
+        string? ObserverId = null);
 
     private sealed record RuleInputDto(
         string? RuleId = null,
@@ -503,6 +529,7 @@ internal static class UniverseOperationsEndpoints
         IReadOnlyList<string>? DependsOnMissionIds = null,
         IReadOnlyList<string>? AssignedAssetIds = null,
         int? CorridorVehicleCount = null,
+        string? RoutePreference = null,
         string? Mode = null,
         string? ObserverId = null)
     {
@@ -526,6 +553,7 @@ internal static class UniverseOperationsEndpoints
         IReadOnlyList<RuleInputDto>? Rules = null,
         StepInputDto? Step = null,
         string? StepId = null,
+        int? Delta = null,
         RuleInputDto? Rule = null,
         string? RuleId = null,
         string? DiversionReason = null,

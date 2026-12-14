@@ -26,12 +26,28 @@ public sealed record OperationsCommodityOption(string Id, string Name, string Ti
 
 public sealed record OperationsRecipeOption(string RecipeId, string Name, string RequiredCapability);
 
+public sealed record OperationsBodyOption(
+    string SystemId,
+    string BodyId,
+    string DisplayName,
+    string Kind,
+    string SurveyLevel,
+    bool HasFacilities);
+
+public sealed record OperationsTechOption(
+    string TechId,
+    string Name,
+    bool Unlocked,
+    bool PrereqsMet);
+
 public sealed record OperationsCatalogSnapshot(
     ImmutableArray<string> ActiveSystemIds,
     ImmutableArray<OperationsFacilityOption> Facilities,
     ImmutableArray<OperationsAssetOption> Assets,
     ImmutableArray<OperationsCommodityOption> Commodities,
-    ImmutableArray<OperationsRecipeOption> Recipes);
+    ImmutableArray<OperationsRecipeOption> Recipes,
+    ImmutableArray<OperationsBodyOption> Bodies,
+    ImmutableArray<OperationsTechOption> Technologies);
 
 /// <summary>Snapshot of all Operations, Missions, Order Queues, Inbox Proposals, Service Requests, Templates, and live native orders.</summary>
 public sealed record OperationsWorkspaceSnapshot(
@@ -418,7 +434,8 @@ public sealed partial class SeededCampaign
         string? recipeId = null,
         string? orbitalDestinationBodyId = null,
         string? orbitalDestinationFacilityId = null,
-        PlanetarySurveyPacks? surveyPacks = null)
+        PlanetarySurveyPacks? surveyPacks = null,
+        CourseRoutePreference routePreference = CourseRoutePreference.Fastest)
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Mission name is required.");
@@ -495,7 +512,8 @@ public sealed partial class SeededCampaign
                     : $"Scheduled ({cond.Description ?? cond.Kind.ToString()}).",
                 RecipeId: string.IsNullOrWhiteSpace(recipeId) ? null : recipeId.Trim(),
                 OrbitalDestinationBodyId: string.IsNullOrWhiteSpace(orbitalDestinationBodyId) ? null : orbitalDestinationBodyId.Trim(),
-                OrbitalDestinationFacilityId: string.IsNullOrWhiteSpace(orbitalDestinationFacilityId) ? null : orbitalDestinationFacilityId.Trim());
+                OrbitalDestinationFacilityId: string.IsNullOrWhiteSpace(orbitalDestinationFacilityId) ? null : orbitalDestinationFacilityId.Trim(),
+                RoutePreference: routePreference);
 
             operationMissions[missionId] = mission;
 
@@ -821,6 +839,12 @@ public sealed partial class SeededCampaign
                 break;
             case OperationMissionKind.SupportAndRescue:
                 EvaluateSupportMission(mission);
+                break;
+            case OperationMissionKind.SystemSurveySweep:
+                BindSystemSurveySweepMission(mission, surveyPacks);
+                break;
+            case OperationMissionKind.OrbitalFreight:
+                BindOrbitalFreightMission(mission, surveyPacks);
                 break;
         }
     }
@@ -1457,6 +1481,33 @@ public sealed partial class SeededCampaign
         }
     }
 
+    public AssetOrderQueue ReorderQueueStep(string queueId, string stepId, int delta)
+    {
+        lock (gate)
+        {
+            if (!assetOrderQueues.TryGetValue(queueId, out var q))
+                throw new KeyNotFoundException($"Order queue '{queueId}' was not found.");
+            var idx = -1;
+            for (var i = 0; i < q.Steps.Length; i++)
+            {
+                if (string.Equals(q.Steps[i].StepId, stepId, StringComparison.Ordinal))
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            var target = idx + delta;
+            if (idx < 0 || target < 0 || target >= q.Steps.Length || idx == target)
+                return q;
+            var item = q.Steps[idx];
+            var nextSteps = q.Steps.RemoveAt(idx).Insert(target, item);
+            var updated = q with { Steps = nextSteps, LastUpdatedTicks = simulation.AtTicks };
+            assetOrderQueues[queueId] = updated;
+            ScheduleOrderQueueBoundaryLocked(updated);
+            return updated;
+        }
+    }
+
     public AssetOrderQueue UpdateOrderQueueSettings(
         string queueId,
         bool? repeatQueue = null,
@@ -1664,131 +1715,222 @@ public sealed partial class SeededCampaign
         IReadOnlyList<QueuedOrderStep> steps)
     {
         lock (gate)
+            return PreviewOrderQueueShadowStateLocked(systemId, bodyId, assetId, steps);
+    }
+
+    private ImmutableArray<OrderStepShadowProjection> PreviewOrderQueueShadowStateLocked(
+        string systemId,
+        string? bodyId,
+        string assetId,
+        IReadOnlyList<QueuedOrderStep> steps)
+    {
+        var cursorTicks = simulation.AtTicks;
+        var currentLocation = bodyId ?? systemId;
+        string? projectedBodyId = bodyId;
+        string? projectedDockedFacId = null;
+        double projectedCargoKg = 0.0;
+        double maxHoldKg = 15_000.0;
+        double? projectedPropKg = null;
+        double? projectedPropCapKg = null;
+
+        if (planetaryEntities.TryGetValue(assetId, out var ent))
         {
-            var cursorTicks = simulation.AtTicks;
-            var currentLocation = bodyId ?? systemId;
-            double projectedCargoKg = 0.0;
-            double maxHoldKg = 15_000.0;
-
-            if (planetaryEntities.TryGetValue(assetId, out var ent))
-            {
-                currentLocation = $"{ent.BodyId} ({double.RadiansToDegrees(ent.Location.LatitudeRadians):F1}°, {double.RadiansToDegrees(ent.Location.LongitudeRadians):F1}°)";
-                if (ent.CargoHold is not null)
-                    projectedCargoKg = ent.CargoHold.Stocks.Sum(s => s.StoredKg);
-                if (CargoHoldSpec.TryForPlanetaryEntity(ent.Kind) is { } holdSpec)
-                    maxHoldKg = holdSpec.MaxMassKg;
-            }
-            else if (economicFacilities.TryGetValue(assetId, out var fac))
-            {
-                currentLocation = fac.Name;
-                maxHoldKg = 120_000.0;
-            }
-
-            var results = ImmutableArray.CreateBuilder<OrderStepShadowProjection>(steps.Count);
-            foreach (var step in steps)
-            {
-                cursorTicks = checked(cursorTicks + Math.Max(0, step.DelayBeforeStartSeconds) * TimeSpan.TicksPerSecond);
-                var startTicks = cursorTicks;
-                double durationSec;
-                bool feasible = true;
-                string? warning = null;
-                string summary;
-
-                switch (step.Action)
-                {
-                    case OrderStepActionKind.WaitDuration:
-                    case OrderStepActionKind.HoldStandby:
-                        durationSec = Math.Max(60, step.WaitDurationSeconds > 0 ? step.WaitDurationSeconds : 1800);
-                        summary = $"Hold at {currentLocation} for {durationSec / 60.0:F0} min.";
-                        break;
-
-                    case OrderStepActionKind.HaulCommodity:
-                        durationSec = 5_400; // 90 min nominal surface leg estimate
-                        var destName = step.DestinationFacilityId is not null ? FacilityNameLocked(step.DestinationFacilityId) : (step.BodyId ?? currentLocation);
-                        var origName = step.OriginFacilityId is not null ? FacilityNameLocked(step.OriginFacilityId) : currentLocation;
-                        if (step.QuantityKg > maxHoldKg)
-                        {
-                            warning = $"Requested {step.QuantityKg / 1000.0:F1} t exceeds single-trip hold ({maxHoldKg / 1000.0:F1} t); will clamp or multi-trip.";
-                        }
-                        if (step.OriginFacilityId is not null && step.CommodityId is not null
-                            && economicFacilities.TryGetValue(step.OriginFacilityId, out var origFac)
-                            && origFac.Inventory.AvailableKg(step.CommodityId) < Math.Min(step.QuantityKg, 100.0))
-                        {
-                            warning = $"Origin '{origFac.Name}' currently holds {origFac.Inventory.AvailableKg(step.CommodityId) / 1000.0:F1} t {step.CommodityId} (may wait for production).";
-                        }
-                        currentLocation = destName;
-                        projectedCargoKg = 0.0;
-                        summary = $"Haul {Math.Min(step.QuantityKg, maxHoldKg) / 1000.0:F1} t {step.CommodityId ?? "cargo"} from {origName} -> {destName}.";
-                        break;
-
-                    case OrderStepActionKind.LoadCargo:
-                        durationSec = Math.Max(120, step.QuantityKg / 15.0);
-                        if (projectedCargoKg + step.QuantityKg > maxHoldKg)
-                        {
-                            feasible = false;
-                            warning = $"Projected cargo {(projectedCargoKg + step.QuantityKg) / 1000.0:F1} t exceeds capacity {maxHoldKg / 1000.0:F1} t.";
-                        }
-                        projectedCargoKg = Math.Min(maxHoldKg, projectedCargoKg + Math.Max(0, step.QuantityKg));
-                        summary = $"Load {step.QuantityKg / 1000.0:F1} t {step.CommodityId ?? "cargo"}; projected aboard: {projectedCargoKg / 1000.0:F1} t.";
-                        break;
-
-                    case OrderStepActionKind.UnloadCargo:
-                        durationSec = Math.Max(120, Math.Max(step.QuantityKg, projectedCargoKg) / 15.0);
-                        if (projectedCargoKg <= 1e-3 && step.QuantityKg > 0)
-                            warning = "Shadow state predicts hold will already be empty at this step.";
-                        projectedCargoKg = Math.Max(0.0, projectedCargoKg - (step.QuantityKg > 0 ? step.QuantityKg : projectedCargoKg));
-                        summary = $"Unload at {currentLocation}; projected remaining aboard: {projectedCargoKg / 1000.0:F1} t.";
-                        break;
-
-                    case OrderStepActionKind.MoveToCoordinates:
-                        durationSec = 3_600;
-                        if (step.TargetLatitudeDegrees.HasValue && step.TargetLongitudeDegrees.HasValue)
-                            currentLocation = $"{step.BodyId ?? bodyId} ({step.TargetLatitudeDegrees:F1}°, {step.TargetLongitudeDegrees:F1}°)";
-                        summary = $"Transit to {currentLocation} carrying {projectedCargoKg / 1000.0:F1} t.";
-                        break;
-
-                    case OrderStepActionKind.SurfaceToOrbitTransfer:
-                        durationSec = 2_400;
-                        currentLocation = step.DestinationFacilityId is not null ? FacilityNameLocked(step.DestinationFacilityId) : "Orbital Dock";
-                        summary = $"Ascent/descent transfer {step.QuantityKg / 1000.0:F1} t {step.CommodityId ?? "cargo"} -> {currentLocation}.";
-                        break;
-
-                    case OrderStepActionKind.SurveyBody:
-                        durationSec = 24 * 3_600;
-                        summary = $"Detailed orbital survey of {step.BodyId ?? bodyId ?? systemId}.";
-                        break;
-
-                    case OrderStepActionKind.RunProductionBatch:
-                        durationSec = 3_600 * Math.Max(1.0, step.QuantityKg > 0 ? step.QuantityKg : 4.0);
-                        summary = $"Execute production recipe '{step.RecipeId ?? "configured"}' at {currentLocation}.";
-                        break;
-
-                    case OrderStepActionKind.RefuelAndService:
-                        durationSec = 1_800;
-                        summary = $"Refuel, recharge, and inspect at {currentLocation}.";
-                        break;
-
-                    default:
-                        durationSec = 7_200;
-                        summary = $"Execute {step.Action} at {currentLocation}.";
-                        break;
-                }
-
-                var endTicks = checked(startTicks + (long)(durationSec * TimeSpan.TicksPerSecond));
-                cursorTicks = endTicks;
-                results.Add(new OrderStepShadowProjection(
-                    StepId: string.IsNullOrWhiteSpace(step.StepId) ? $"preview-{results.Count + 1}" : step.StepId,
-                    ProjectedStartTicks: startTicks,
-                    ProjectedEndTicks: endTicks,
-                    ProjectedDurationSeconds: durationSec,
-                    ProjectedLocationLabel: currentLocation,
-                    ProjectedCargoMassKg: Math.Round(projectedCargoKg, 1),
-                    Feasible: feasible,
-                    ForecastSummary: summary,
-                    Warning: warning));
-            }
-            return results.ToImmutable();
+            currentLocation = $"{ent.BodyId} ({double.RadiansToDegrees(ent.Location.LatitudeRadians):F1}°, {double.RadiansToDegrees(ent.Location.LongitudeRadians):F1}°)";
+            projectedBodyId = ent.BodyId;
+            if (ent.CargoHold is not null)
+                projectedCargoKg = ent.CargoHold.Stocks.Sum(s => s.StoredKg);
+            if (CargoHoldSpec.TryForPlanetaryEntity(ent.Kind) is { } holdSpec)
+                maxHoldKg = holdSpec.MaxMassKg;
         }
+        else if (economicFacilities.TryGetValue(assetId, out var fac))
+        {
+            currentLocation = fac.Name;
+            projectedBodyId = fac.BodyId;
+            maxHoldKg = 120_000.0;
+        }
+        else
+        {
+            // Check live spacecraft telemetry & cargo hold for orbital shadow-state!
+            if (spacecraftCargo.TryGetValue(assetId, out var shipCargo))
+            {
+                projectedDockedFacId = shipCargo.DockedFacilityId;
+                projectedCargoKg = shipCargo.CargoHold.Stocks.Sum(s => s.StoredKg);
+                maxHoldKg = Math.Max(1.0, shipCargo.CargoHold.Capacities.Sum(c => c.MaxMassKg));
+                if (!string.IsNullOrWhiteSpace(projectedDockedFacId))
+                    currentLocation = FacilityNameLocked(projectedDockedFacId);
+            }
+            else if (assetId.Contains("freighter", StringComparison.OrdinalIgnoreCase)
+                || assetId.Contains("shuttle", StringComparison.OrdinalIgnoreCase))
+            {
+                maxHoldKg = CargoHoldSpec.OrbitalFreighterDefault.MaxMassKg;
+            }
+
+            foreach (var sys in simulation.ActiveSystemIds)
+            {
+                var tel = simulation.CaptureSystemSpacecraftTelemetry(sys)
+                    .FirstOrDefault(t => string.Equals(t.Id, assetId, StringComparison.Ordinal));
+                if (tel?.ShipStatus?.Propulsion is { } p)
+                {
+                    projectedPropKg = p.AvailablePropellantKg;
+                    projectedPropCapKg = Math.Max(p.AvailablePropellantKg, 20_000.0);
+                    break;
+                }
+            }
+        }
+
+        var results = ImmutableArray.CreateBuilder<OrderStepShadowProjection>(steps.Count);
+        foreach (var step in steps)
+        {
+            cursorTicks = checked(cursorTicks + Math.Max(0, step.DelayBeforeStartSeconds) * TimeSpan.TicksPerSecond);
+            var startTicks = cursorTicks;
+            double durationSec;
+            bool feasible = true;
+            string? warning = null;
+            string summary;
+
+            switch (step.Action)
+            {
+                case OrderStepActionKind.WaitDuration:
+                case OrderStepActionKind.HoldStandby:
+                    durationSec = Math.Max(60, step.WaitDurationSeconds > 0 ? step.WaitDurationSeconds : 1800);
+                    summary = $"Hold at {currentLocation} for {durationSec / 60.0:F0} min.";
+                    break;
+
+                case OrderStepActionKind.OrbitalCourseTransit:
+                    projectedDockedFacId = null; // Auto-undocks on departure
+                    var destBody = step.BodyId ?? step.DestinationFacilityId ?? "destination";
+                    projectedBodyId = destBody;
+                    currentLocation = $"Orbit of {destBody}";
+                    durationSec = step.RoutePreference switch
+                    {
+                        CourseRoutePreference.Efficient => 96 * 3_600,
+                        CourseRoutePreference.Direct => 36 * 3_600,
+                        _ => 24 * 3_600,
+                    };
+                    if (projectedPropKg.HasValue)
+                    {
+                        var estBurn = step.RoutePreference == CourseRoutePreference.Fastest ? 4_500.0 : 1_800.0;
+                        if (projectedPropKg.Value < estBurn * 0.5)
+                            warning = $"Low projected propellant ({projectedPropKg.Value:F0} kg); queue a Dock -> Refuel stopover first.";
+                        projectedPropKg = Math.Max(0.0, projectedPropKg.Value - estBurn);
+                    }
+                    summary = $"{step.RoutePreference} orbital course to {destBody} ({step.ArrivalKind ?? "approach"}).";
+                    break;
+
+                case OrderStepActionKind.DockAtFacility:
+                    durationSec = 600;
+                    var dockId = step.DestinationFacilityId;
+                    projectedDockedFacId = dockId;
+                    currentLocation = dockId is not null ? FacilityNameLocked(dockId) : "Orbital Dock";
+                    summary = $"Dock at {currentLocation} (unlocks Refuel & Orbital Cargo for subsequent steps).";
+                    break;
+
+                case OrderStepActionKind.UndockFromFacility:
+                    durationSec = 300;
+                    projectedDockedFacId = null;
+                    summary = "Undock into free orbital flight.";
+                    break;
+
+                case OrderStepActionKind.HaulCommodity:
+                    durationSec = 5_400;
+                    var destName = step.DestinationFacilityId is not null ? FacilityNameLocked(step.DestinationFacilityId) : (step.BodyId ?? currentLocation);
+                    var origName = step.OriginFacilityId is not null ? FacilityNameLocked(step.OriginFacilityId) : currentLocation;
+                    if (step.QuantityKg > maxHoldKg)
+                        warning = $"Requested {step.QuantityKg / 1000.0:F1} t exceeds single-trip hold ({maxHoldKg / 1000.0:F1} t).";
+                    if (step.OriginFacilityId is not null && step.CommodityId is not null
+                        && economicFacilities.TryGetValue(step.OriginFacilityId, out var origFac)
+                        && origFac.Inventory.AvailableKg(step.CommodityId) < Math.Min(step.QuantityKg, 100.0))
+                    {
+                        warning = $"Origin '{origFac.Name}' currently holds {origFac.Inventory.AvailableKg(step.CommodityId) / 1000.0:F1} t {step.CommodityId}.";
+                    }
+                    currentLocation = destName;
+                    projectedCargoKg = 0.0;
+                    summary = $"Haul {Math.Min(step.QuantityKg, maxHoldKg) / 1000.0:F1} t {step.CommodityId ?? "cargo"} from {origName} -> {destName}.";
+                    break;
+
+                case OrderStepActionKind.LoadCargo:
+                    durationSec = Math.Max(120, step.QuantityKg / 15.0);
+                    if (projectedCargoKg + step.QuantityKg > maxHoldKg)
+                    {
+                        feasible = false;
+                        warning = $"Projected cargo {(projectedCargoKg + step.QuantityKg) / 1000.0:F1} t exceeds capacity {maxHoldKg / 1000.0:F1} t.";
+                    }
+                    projectedCargoKg = Math.Min(maxHoldKg, projectedCargoKg + Math.Max(0, step.QuantityKg));
+                    summary = $"Load {step.QuantityKg / 1000.0:F1} t {step.CommodityId ?? "cargo"}; projected aboard: {projectedCargoKg / 1000.0:F1} t.";
+                    break;
+
+                case OrderStepActionKind.UnloadCargo:
+                    durationSec = Math.Max(120, Math.Max(step.QuantityKg, projectedCargoKg) / 15.0);
+                    if (projectedCargoKg <= 1e-3 && step.QuantityKg > 0)
+                        warning = "Shadow state predicts hold will already be empty at this step.";
+                    projectedCargoKg = Math.Max(0.0, projectedCargoKg - (step.QuantityKg > 0 ? step.QuantityKg : projectedCargoKg));
+                    summary = $"Unload at {currentLocation}; projected remaining aboard: {projectedCargoKg / 1000.0:F1} t.";
+                    break;
+
+                case OrderStepActionKind.MoveToCoordinates:
+                    durationSec = 3_600;
+                    if (!string.IsNullOrWhiteSpace(step.DestinationFacilityId))
+                        currentLocation = FacilityNameLocked(step.DestinationFacilityId);
+                    else if (step.TargetLatitudeDegrees.HasValue && step.TargetLongitudeDegrees.HasValue)
+                        currentLocation = $"{step.BodyId ?? bodyId} ({step.TargetLatitudeDegrees:F1}°, {step.TargetLongitudeDegrees:F1}°)";
+                    summary = $"Transit to {currentLocation} carrying {projectedCargoKg / 1000.0:F1} t.";
+                    break;
+
+                case OrderStepActionKind.SurfaceToOrbitTransfer:
+                    durationSec = 2_400;
+                    currentLocation = step.DestinationFacilityId is not null ? FacilityNameLocked(step.DestinationFacilityId) : "Orbital Dock";
+                    summary = $"Spaceport transfer {step.QuantityKg / 1000.0:F1} t {step.CommodityId ?? "cargo"} -> {currentLocation}.";
+                    break;
+
+                case OrderStepActionKind.SurveyBody:
+                    durationSec = 24 * 3_600;
+                    var surveyTarget = step.BodyId ?? projectedBodyId ?? systemId;
+                    summary = $"24h Orbital Detailed Resource Survey of {surveyTarget}.";
+                    break;
+
+                case OrderStepActionKind.RunProductionBatch:
+                    durationSec = 3_600 * Math.Max(1.0, step.QuantityKg > 0 ? step.QuantityKg : 4.0);
+                    summary = $"Produce {Math.Max(1.0, step.QuantityKg > 0 ? step.QuantityKg : 4.0):F0} batch(es) of '{step.RecipeId ?? "recipe"}' at {currentLocation}.";
+                    break;
+
+                case OrderStepActionKind.StartResearchProject:
+                    durationSec = 24 * 3_600;
+                    summary = $"Start research on '{step.TechId ?? "technology"}' at {currentLocation}.";
+                    break;
+
+                case OrderStepActionKind.RefuelAndService:
+                    durationSec = 900;
+                    if (projectedPropCapKg.HasValue)
+                        projectedPropKg = projectedPropCapKg.Value;
+                    summary = projectedDockedFacId is not null
+                        ? $"Refuel reaction mass from {FacilityNameLocked(projectedDockedFacId)} (tank restored to 100%)."
+                        : $"Service & standby check at {currentLocation}.";
+                    break;
+
+                default:
+                    durationSec = 3_600;
+                    summary = $"Execute {step.Action} at {currentLocation}.";
+                    break;
+            }
+
+            var endTicks = checked(startTicks + (long)(durationSec * TimeSpan.TicksPerSecond));
+            cursorTicks = endTicks;
+            results.Add(new OrderStepShadowProjection(
+                StepId: string.IsNullOrWhiteSpace(step.StepId) ? $"preview-{results.Count + 1}" : step.StepId,
+                ProjectedStartTicks: startTicks,
+                ProjectedEndTicks: endTicks,
+                ProjectedDurationSeconds: durationSec,
+                ProjectedLocationLabel: currentLocation,
+                ProjectedCargoMassKg: Math.Round(projectedCargoKg, 1),
+                Feasible: feasible,
+                ForecastSummary: summary,
+                Warning: warning,
+                ProjectedBodyId: projectedBodyId,
+                ProjectedDockedFacilityId: projectedDockedFacId,
+                ProjectedPropellantKg: projectedPropKg is { } pVal ? Math.Round(pVal, 1) : null,
+                ProjectedPropellantCapacityKg: projectedPropCapKg is { } pCap ? Math.Round(pCap, 1) : null));
+        }
+        return results.ToImmutable();
     }
 
     private void StartActiveQueueStep(string queueId, PlanetarySurveyPacks? surveyPacks)
@@ -1867,9 +2009,11 @@ public sealed partial class SeededCampaign
             {
                 var targetFac = !string.IsNullOrWhiteSpace(step.DestinationFacilityId) ? step.DestinationFacilityId : queue.AssetId;
                 var batches = Math.Max(1.0, step.QuantityKg > 0 ? step.QuantityKg : 4.0);
-                UpsertProductionOrder(targetFac, step.RecipeId, 4, ProductionOrderMode.FixedBatches, batches, true);
+                var updatedFac = UpsertProductionOrder(targetFac, step.RecipeId, 4, ProductionOrderMode.FixedBatches, batches, true);
+                var createdOrder = updatedFac.Orders.LastOrDefault(o => string.Equals(o.RecipeId, step.RecipeId, StringComparison.Ordinal));
+                boundRef = createdOrder is not null ? $"prod:{targetFac}:{createdOrder.OrderId}" : null;
                 completesAt = checked(now + (long)(batches * TimeSpan.TicksPerHour));
-                statusMsg = $"Queued {batches:F0} batch(es) of {step.RecipeId}.";
+                statusMsg = $"Queued {batches:F0} batch(es) of {step.RecipeId} on {updatedFac.Name}.";
             }
             catch (Exception ex)
             {
@@ -1880,6 +2024,23 @@ public sealed partial class SeededCampaign
         else if (step.Action == OrderStepActionKind.OrbitalCourseTransit)
         {
             (boundRef, completesAt, statusMsg) = TryExecuteOrbitalCourseStep(queue, step);
+        }
+        else if (step.Action == OrderStepActionKind.DockAtFacility)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteDockStep(queue, step);
+        }
+        else if (step.Action == OrderStepActionKind.UndockFromFacility)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteUndockStep(queue);
+        }
+        else if (step.Action == OrderStepActionKind.StartResearchProject)
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteStartResearchStep(queue, step);
+        }
+        else if (step.Action == OrderStepActionKind.RefuelAndService
+            && string.Equals(queue.AssetKind, "Spacecraft", StringComparison.OrdinalIgnoreCase))
+        {
+            (boundRef, completesAt, statusMsg) = TryExecuteSpacecraftRefuelStep(queue, step);
         }
         else if (step.Action == OrderStepActionKind.MoveToCoordinates)
         {
@@ -2056,6 +2217,24 @@ public sealed partial class SeededCampaign
                     else if (step.BoundDomainRef is { } courseRef && courseRef.StartsWith("course:", StringComparison.Ordinal))
                     {
                         stepDone = step.CompletesAtTicks is { } cEnd && atTicks >= cEnd;
+                    }
+                    else if (step.BoundDomainRef is { } prodRef && prodRef.StartsWith("prod:", StringComparison.Ordinal))
+                    {
+                        var parts = prodRef.Split(':');
+                        if (parts.Length >= 3 && economicFacilities.TryGetValue(parts[1], out var pFac))
+                        {
+                            var po = pFac.Orders.FirstOrDefault(o => string.Equals(o.OrderId, parts[2], StringComparison.Ordinal));
+                            stepDone = po is null || (po.Mode == ProductionOrderMode.FixedBatches && (po.RemainingBatches ?? 0.0) <= 1e-6);
+                        }
+                        else
+                        {
+                            stepDone = true;
+                        }
+                    }
+                    else if (step.BoundDomainRef is { } resRef && resRef.StartsWith("research:", StringComparison.Ordinal))
+                    {
+                        var rid = resRef["research:".Length..];
+                        stepDone = !researchOrders.TryGetValue(rid, out var ro) || ro.Completed;
                     }
                     else if (step.CompletesAtTicks is { } endTicks && atTicks >= endTicks)
                     {
@@ -2239,8 +2418,33 @@ public sealed partial class SeededCampaign
                 && economicFacilities.TryGetValue(fid, out var fac) => Math.Min(100.0, fac.Inventory.StoredKg(cid) / 200.0),
             ConditionalRuleMetric.DestinationStorageFullPercent when rule.DiversionTargetId is { } fid
                 && economicFacilities.TryGetValue(fid, out var fac) => ComputeMaxStorageFillPercent(fac),
+            ConditionalRuleMetric.PropellantLowPercent => EvaluateSpacecraftPropellantPercentLocked(queue.SystemId, queue.AssetId),
             _ => 50.0,
         };
+    }
+
+    private double EvaluateSpacecraftPropellantPercentLocked(string systemId, string shipId)
+    {
+        SystemId sysId;
+        try
+        {
+            sysId = SystemId.Parse(systemId);
+        }
+        catch
+        {
+            return 100.0;
+        }
+        if (!simulation.ContainsContext(sysId))
+            return 100.0;
+        return simulation.MutateSystem(sysId, (_, movement) =>
+        {
+            if (!movement.ContainsSpacecraft(shipId))
+                return 100.0;
+            var prop = movement.PropulsionOf(shipId);
+            if (prop is null || prop.Tank.CapacityKg <= 1e-3)
+                return 100.0;
+            return Math.Clamp((prop.Tank.QuantityKg / prop.Tank.CapacityKg) * 100.0, 0.0, 100.0);
+        });
     }
 
     private static double ComputeMaxStorageFillPercent(EconomicFacility fac)
@@ -3116,14 +3320,20 @@ public sealed partial class SeededCampaign
         {
             foreach (var shipId in simulation.SpacecraftIds(sysId))
             {
+                var shipName = simulation.SpacecraftDisplayName(sysId, shipId);
+                var isCargoShip = spacecraftCargo.ContainsKey(shipId)
+                    || shipId.Contains("freighter", StringComparison.OrdinalIgnoreCase)
+                    || shipId.Contains("shuttle", StringComparison.OrdinalIgnoreCase)
+                    || shipName.Contains("Clipper", StringComparison.OrdinalIgnoreCase)
+                    || shipName.Contains("Freighter", StringComparison.OrdinalIgnoreCase);
                 assetOptions.Add(new OperationsAssetOption(
                     shipId,
-                    simulation.SpacecraftDisplayName(sysId, shipId),
+                    shipName,
                     "Spacecraft",
                     sysId.Value,
                     null,
                     "InSpace",
-                    spacecraftCargo.ContainsKey(shipId)));
+                    isCargoShip));
             }
         }
 
@@ -3135,12 +3345,49 @@ public sealed partial class SeededCampaign
             .Select(r => new OperationsRecipeOption(r.RecipeId, r.Name, r.RequiredCapability))
             .ToImmutableArray();
 
+        var bodyOptions = ImmutableArray.CreateBuilder<OperationsBodyOption>();
+        var surveyState = GetOrCreateSurveyLocked(observerId);
+        var bodiesWithFacs = economicFacilities.Values
+            .Select(f => $"{f.SystemId}/{f.BodyId}")
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var sysId in simulation.ActiveSystemIds.OrderBy(s => s.Value, StringComparer.Ordinal))
+        {
+            if (!simulation.TryGetDefinition(sysId, out var def) || def is null)
+                continue;
+            foreach (var body in def.Catalogue.Bodies.Values
+                .Where(b => b.Kind != CelestialBodyKind.Star)
+                .OrderBy(b => b.Kind == CelestialBodyKind.Station ? 1 : 0)
+                .ThenBy(b => b.Name, StringComparer.Ordinal))
+            {
+                var key = $"{sysId.Value}/{body.Id}";
+                var lvl = surveyState.BodyLevels.TryGetValue(key, out var l) ? l.ToString() : "None";
+                bodyOptions.Add(new OperationsBodyOption(
+                    sysId.Value,
+                    body.Id,
+                    body.Name,
+                    body.Kind.ToString(),
+                    lvl,
+                    bodiesWithFacs.Contains(key)));
+            }
+        }
+
+        var unlocked = GetOrCreateUnlockedTechSetLocked(observerId);
+        var techOptions = TechnologyCatalog.Nodes
+            .Select(t => new OperationsTechOption(
+                t.TechId,
+                t.Name,
+                unlocked.Contains(t.TechId),
+                t.PrerequisiteTechIds.All(p => unlocked.Contains(p))))
+            .ToImmutableArray();
+
         return new OperationsCatalogSnapshot(
             ActiveSystemIds: [.. simulation.ActiveSystemIds.Select(s => s.Value).OrderBy(s => s, StringComparer.Ordinal)],
             Facilities: facOptions,
             Assets: assetOptions.ToImmutable(),
             Commodities: commodities,
-            Recipes: recipes);
+            Recipes: recipes,
+            Bodies: bodyOptions.ToImmutable(),
+            Technologies: techOptions);
     }
 
     private ImmutableArray<UnifiedRegisterEntry> BuildUnifiedRegisterLocked(

@@ -289,4 +289,133 @@ public sealed class OperationsAndOrdersTests
         var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
         Assert.Contains(ws.RegisterEntries, r => r.EntityId == shipAsset.AssetId);
     }
+
+    [Fact]
+    public void FutureShadowStateUnlocksDockedSpacecraftActionsAndMultiLegReorderWorks()
+    {
+        var manifest = UniversePresets.CreateManifest(new UniverseSeed("c0fe0000000000000000000000000003"), UniversePresets.DevSmall);
+        var campaign = SeededCampaign.Create(manifest);
+        campaign.SeedSolIndustrializationLunaBootstrap();
+
+        var sol = GalacticSectorRegistry.AuthoredSol;
+        var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        var freighter = ws.Catalog.Assets.First(a => a.Kind == "Spacecraft" && a.IsCargoCarrier);
+        var staryard = ws.Catalog.Facilities.First(f => string.Equals(f.EnvironmentKind, "Orbital", StringComparison.OrdinalIgnoreCase));
+
+        // Initially undocked: Refuel, LoadCargo, and Undock are locked.
+        var initialProfile = campaign.GetEntityCapabilityProfile("civ-sol", false, freighter.AssetId);
+        Assert.Contains(initialProfile.ContextualActions, a => a.Action == OrderStepActionKind.DockAtFacility && a.Available);
+        Assert.Contains(initialProfile.ContextualActions, a => a.Action == OrderStepActionKind.RefuelAndService && !a.Available);
+        Assert.Contains(initialProfile.ContextualActions, a => a.Action == OrderStepActionKind.LoadCargo && !a.Available);
+
+        // Pass Aurora Future Shadow-State draft: Step 1 Fly -> Staryard, Step 2 Dock at Staryard.
+        var draft = new List<QueuedOrderStep>
+        {
+            new("", OrderStepActionKind.OrbitalCourseTransit, "Fly to Staryard", sol.Id.Value, BodyId: staryard.BodyId, RoutePreference: CourseRoutePreference.Fastest),
+            new("", OrderStepActionKind.DockAtFacility, "Dock at Staryard", sol.Id.Value, DestinationFacilityId: staryard.FacilityId),
+        };
+        var shadowProfile = campaign.GetEntityCapabilityProfile("civ-sol", false, freighter.AssetId, draftSteps: draft);
+        Assert.Equal(staryard.FacilityId, shadowProfile.ProjectedDockedFacilityId);
+        Assert.Equal(2, shadowProfile.StepProjections.Length);
+        Assert.Contains(shadowProfile.ContextualActions, a => a.Action == OrderStepActionKind.RefuelAndService && a.Available && a.UnlockedByShadowState);
+        Assert.Contains(shadowProfile.ContextualActions, a => a.Action == OrderStepActionKind.LoadCargo && a.Available && a.UnlockedByShadowState);
+        Assert.Contains(shadowProfile.ContextualActions, a => a.Action == OrderStepActionKind.UndockFromFacility && a.Available && a.UnlockedByShadowState);
+
+        // Commit a 3-step sequence and verify ReorderQueueStep swaps pending steps cleanly.
+        var queue = campaign.CreateOrderQueue(
+            ownerId: "civ-sol",
+            assetId: freighter.AssetId,
+            systemId: sol.Id.Value,
+            bodyId: null,
+            parentMissionId: null,
+            organizationName: "Orbital Fleet",
+            repeatQueue: false,
+            notificationPolicy: OperationNotificationPolicy.Notify,
+            steps:
+            [
+                new("", OrderStepActionKind.WaitDuration, "Standby 1", sol.Id.Value, WaitDurationSeconds: 1_800),
+                new("", OrderStepActionKind.WaitDuration, "Standby 2", sol.Id.Value, WaitDurationSeconds: 1_800),
+                new("", OrderStepActionKind.WaitDuration, "Standby 3", sol.Id.Value, WaitDurationSeconds: 1_800),
+            ]);
+        var step2Id = queue.Steps[1].StepId;
+        var reordered = campaign.ReorderQueueStep(queue.QueueId, step2Id, +1);
+        Assert.Equal(step2Id, reordered.Steps[2].StepId);
+    }
+
+    [Fact]
+    public void SystemSurveySweepAndFastestRouteAndV2CheckpointRoundTripWork()
+    {
+        var manifest = UniversePresets.CreateManifest(new UniverseSeed("c0fe0000000000000000000000000004"), UniversePresets.DevSmall);
+        var campaign = SeededCampaign.Create(manifest);
+        campaign.SeedSolIndustrializationLunaBootstrap();
+
+        var sol = GalacticSectorRegistry.AuthoredSol;
+        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "planet-earth", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
+        var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        Assert.NotEmpty(ws.Catalog.Bodies);
+        Assert.NotEmpty(ws.Catalog.Technologies);
+        Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-system-survey-sweep");
+        Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-orbital-freight-line");
+
+        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer ship (over the cislunar freighter) to Mars!
+        var sweep = campaign.InstantiateTemplate(
+            ownerId: "civ-sol",
+            templateId: "tpl-system-survey-sweep",
+            customName: "Sol Deep Survey Sweep",
+            systemId: sol.Id.Value,
+            bodyId: "planet-mars",
+            operationId: null,
+            originFacilityId: null,
+            destinationFacilityId: null,
+            orbitalDestinationFacilityId: null,
+            commodityId: null,
+            recipeId: null);
+        Assert.Equal(OperationMissionKind.SystemSurveySweep, sweep.Kind);
+
+        var afterSweep = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        var sweepQueue = afterSweep.OrderQueues.FirstOrDefault(q => q.ParentMissionId == sweep.MissionId);
+        Assert.NotNull(sweepQueue);
+        Assert.Equal(explorer.ShipId, sweepQueue.AssetId);
+        Assert.Equal(2, sweepQueue.Steps.Length);
+        Assert.Equal(OrderStepActionKind.OrbitalCourseTransit, sweepQueue.Steps[0].Action);
+        Assert.Equal(OrderStepActionKind.SurveyBody, sweepQueue.Steps[1].Action);
+        Assert.True(
+            sweepQueue.Steps[0].BoundDomainRef?.StartsWith("course:", StringComparison.Ordinal) == true,
+            $"Expected course ref; got ref='{sweepQueue.Steps[0].BoundDomainRef}' status='{sweepQueue.Steps[0].StatusMessage}' ship='{sweepQueue.AssetId}' body='{sweepQueue.Steps[0].BodyId}'");
+
+        // 2. Facility production & research queue steps bind real domain refs + PropellantLowPercent rule persists cleanly.
+        var alpha = ws.Catalog.Facilities.First(f => f.Name == "Lunar Base Alpha");
+        var alphaCaps = campaign.GetEntityCapabilityProfile("civ-sol", false, alpha.FacilityId);
+        var researchAct = alphaCaps.ContextualActions.Single(a => a.Action == OrderStepActionKind.StartResearchProject);
+        Assert.True(researchAct.Available);
+        Assert.NotEmpty(researchAct.AllowedTechIds);
+
+        var facQueue = campaign.CreateOrderQueue(
+            ownerId: "civ-sol",
+            assetId: alpha.FacilityId,
+            systemId: sol.Id.Value,
+            bodyId: "moon-moon",
+            parentMissionId: null,
+            organizationName: "Lunar R&D",
+            repeatQueue: false,
+            notificationPolicy: OperationNotificationPolicy.Notify,
+            steps:
+            [
+                new("", OrderStepActionKind.StartResearchProject, "Research Tech", sol.Id.Value, BodyId: "moon-moon", DestinationFacilityId: alpha.FacilityId, TechId: researchAct.AllowedTechIds[0]),
+            ],
+            rules:
+            [
+                new("", "Low Propellant Guard", ConditionalRuleMetric.PropellantLowPercent, 25, 80, 3_600, OrderStepActionKind.RefuelAndService),
+            ]);
+        Assert.StartsWith("research:", facQueue.Steps[0].BoundDomainRef);
+
+        // 3. Strict Checkpoint JSON round-trip preserves all V2 fields with zero unmapped/missing parameter errors!
+        var checkpoint = campaign.ExportCheckpoint();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(checkpoint, SimulationStateJson.Options);
+        var restoredCheckpoint = SeededCampaign.ParseCheckpoint(bytes);
+        var restored = SeededCampaign.RestoreCheckpoint(restoredCheckpoint);
+        var restoredWs = restored.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        Assert.Contains(restoredWs.Missions, m => m.MissionId == sweep.MissionId && m.Kind == OperationMissionKind.SystemSurveySweep);
+        Assert.Contains(restoredWs.OrderQueues, q => q.QueueId == facQueue.QueueId && q.ConditionalRules.Any(r => r.Metric == ConditionalRuleMetric.PropellantLowPercent));
+    }
 }

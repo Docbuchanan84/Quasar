@@ -20,6 +20,9 @@ export type OperationMissionKind =
   | 'PlanetaryPatrol'
   | 'OrbitalTransit'
   | 'SupportAndRescue'
+  | 'OrbitalFreight'
+  | 'SystemSurveySweep'
+export type CourseRoutePreference = 'Fastest' | 'Efficient' | 'Direct'
 export type MissionFidelityMode = 'Discrete' | 'CorridorBatch' | 'AutoEscalate'
 export type OrderStepActionKind =
   | 'MoveToCoordinates'
@@ -33,6 +36,9 @@ export type OrderStepActionKind =
   | 'RefuelAndService'
   | 'HoldStandby'
   | 'OrbitalCourseTransit'
+  | 'DockAtFacility'
+  | 'UndockFromFacility'
+  | 'StartResearchProject'
 export type ConditionalRuleMetric =
   | 'OriginStockLowPercent'
   | 'DestinationStorageFullPercent'
@@ -40,6 +46,7 @@ export type ConditionalRuleMetric =
   | 'CarrierBlocked'
   | 'PowerDeficitPercent'
   | 'DistressInSystem'
+  | 'PropellantLowPercent'
 export type ServiceRequestKind =
   | 'MaterialShortage'
   | 'PowerSupport'
@@ -121,6 +128,8 @@ export type QueuedOrderStep = {
   readonly startedAtTicks?: number | null
   readonly completesAtTicks?: number | null
   readonly statusMessage?: string | null
+  readonly routePreference?: CourseRoutePreference
+  readonly techId?: string | null
 }
 
 export type OrderStepShadowProjection = {
@@ -133,6 +142,10 @@ export type OrderStepShadowProjection = {
   readonly feasible: boolean
   readonly forecastSummary: string
   readonly warning?: string | null
+  readonly projectedBodyId?: string | null
+  readonly projectedDockedFacilityId?: string | null
+  readonly projectedPropellantKg?: number | null
+  readonly projectedPropellantCapacityKg?: number | null
 }
 
 export type AssetOrderQueue = {
@@ -201,6 +214,7 @@ export type OperationMission = {
   readonly boundResupplyPolicyId?: string | null
   readonly orbitalDestinationBodyId?: string | null
   readonly orbitalDestinationFacilityId?: string | null
+  readonly routePreference?: CourseRoutePreference
 }
 
 export type CampaignOperation = {
@@ -400,12 +414,32 @@ export type OperationsFacilityOption = {
   readonly primaryBottleneck: string
 }
 
+export type OperationsBodyOption = {
+  readonly systemId: string
+  readonly bodyId: string
+  readonly name: string
+  readonly kind: string
+  readonly surveyLevel: string
+  readonly hasFacilities: boolean
+}
+
+export type OperationsTechOption = {
+  readonly techId: string
+  readonly name: string
+  readonly branch: string
+  readonly costPoints: number
+  readonly researched: boolean
+  readonly unlocked: boolean
+}
+
 export type OperationsCatalogSnapshot = {
   readonly activeSystemIds: readonly string[]
   readonly facilities: readonly OperationsFacilityOption[]
   readonly assets: readonly OperationsAssetOption[]
   readonly commodities: readonly { readonly id: string; readonly name: string; readonly tier: string }[]
   readonly recipes: readonly { readonly recipeId: string; readonly name: string; readonly requiredCapability: string }[]
+  readonly bodies?: readonly OperationsBodyOption[]
+  readonly technologies?: readonly OperationsTechOption[]
 }
 
 export type OperationsWorkspaceView = {
@@ -454,8 +488,12 @@ export type ContextualOrderAction = {
   readonly requiresRecipe: boolean
   readonly requiresCoordinates: boolean
   readonly requiresDuration: boolean
+  readonly requiresRoutePreference?: boolean
+  readonly requiresTech?: boolean
   readonly allowedRecipeIds?: readonly string[]
+  readonly allowedTechIds?: readonly string[]
   readonly suggestedDestinationIds?: readonly string[]
+  readonly unlockedByShadowState?: boolean
 }
 
 export type EntityCapabilityProfile = {
@@ -469,6 +507,11 @@ export type EntityCapabilityProfile = {
   readonly currentCargoMassKg: number
   readonly capabilities: readonly EntityCapabilityTag[]
   readonly contextualActions: readonly ContextualOrderAction[]
+  readonly projectedLocationLabel?: string | null
+  readonly projectedDockedFacilityId?: string | null
+  readonly projectedPropellantKg?: number | null
+  readonly projectedPropellantCapacityKg?: number | null
+  readonly stepProjections?: readonly OrderStepShadowProjection[]
 }
 
 export type OperationsMutationView = {
@@ -530,6 +573,28 @@ export const operationsApi = {
     return opsRequest<EntityCapabilityProfile>(`/api/universe/operations/capabilities?${qs.toString()}`, {
       signal,
       headers: observerHeaders(mode),
+    })
+  },
+
+  getEntityCapabilitiesWithShadow(
+    mode: UniverseMode,
+    observerId: string,
+    assetId: string,
+    steps: readonly Record<string, unknown>[],
+    targetId?: string | null,
+    signal?: AbortSignal,
+  ): Promise<EntityCapabilityProfile> {
+    return opsRequest<EntityCapabilityProfile>('/api/universe/operations/capabilities', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', ...observerHeaders(mode) },
+      body: JSON.stringify({
+        mode,
+        observerId,
+        assetId,
+        targetId: targetId ?? null,
+        steps,
+      }),
     })
   },
 

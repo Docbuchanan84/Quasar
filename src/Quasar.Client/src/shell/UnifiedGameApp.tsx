@@ -1880,6 +1880,21 @@ export default function UnifiedGameApp() {
             goMap()
           }}
           onOpenTarget={openDetails}
+          onOpenOrdersScope={
+            activeFamily === 'seeded'
+              ? (scope) =>
+                  goOperations(
+                    scope
+                      ? {
+                          systemId: scope.systemId ?? undefined,
+                          bodyId: scope.bodyId ?? undefined,
+                          entityId: scope.entityId ?? undefined,
+                          label: scope.label ?? undefined,
+                        }
+                      : undefined,
+                  )
+              : undefined
+          }
         />
       )}
 

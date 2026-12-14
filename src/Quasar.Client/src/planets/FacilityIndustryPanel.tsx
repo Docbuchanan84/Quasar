@@ -26,6 +26,7 @@ export default function FacilityIndustryPanel({
   entities = [],
   selectedEntityId = '',
   onRevisionBump,
+  onOpenOrders,
 }: {
   readonly systemId: string
   readonly sectorHint: { readonly x: number; readonly y: number; readonly z: number }
@@ -41,6 +42,7 @@ export default function FacilityIndustryPanel({
   readonly entities?: readonly ScopedPlanetaryEntityView[]
   readonly selectedEntityId?: string
   readonly onRevisionBump?: (nextRevision: number) => void
+  readonly onOpenOrders?: (facilityId?: string, label?: string) => void
 }) {
   const [catalog, setCatalog] = useState<EconomyCatalogView | null>(null)
   const [bodyFacilities, setBodyFacilities] = useState<BodyFacilitiesView | null>(null)
@@ -231,6 +233,18 @@ export default function FacilityIndustryPanel({
       </summary>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', marginTop: '0.5rem' }}>
+        {onOpenOrders && activeFacility && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              className="shell-btn primary"
+              style={{ fontSize: '0.78rem' }}
+              onClick={() => onOpenOrders(activeFacility.facilityId, activeFacility.name)}
+            >
+              Manage {activeFacility.name} in Ops →
+            </button>
+          </div>
+        )}
         {isOrbitalStation && facilities.length === 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
             <span className="muted" style={{ fontSize: '0.82rem' }}>

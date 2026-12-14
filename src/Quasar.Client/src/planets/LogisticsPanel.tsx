@@ -25,6 +25,7 @@ export default function LogisticsPanel({
   materials,
   selectedEntityId,
   onRevisionBump,
+  onOpenOrders,
 }: {
   readonly systemId: string
   readonly sectorHint: { readonly x: number; readonly y: number; readonly z: number }
@@ -40,6 +41,7 @@ export default function LogisticsPanel({
   readonly materials: readonly EconomyCommodityView[]
   readonly selectedEntityId: string
   readonly onRevisionBump?: (nextRevision: number) => void
+  readonly onOpenOrders?: (entityId?: string, label?: string) => void
 }) {
   const [tab, setTab] = useState<LogisticsTab>(isOrbitalStation ? 'orbital' : 'carriers')
   const [logistics, setLogistics] = useState<BodyLogisticsView | null>(null)
@@ -153,6 +155,15 @@ export default function LogisticsPanel({
           <h4 style={{ margin: '0.1rem 0 0', fontSize: '0.95rem' }}>{bodyName} Logistics Network</h4>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem' }}>
+          {onOpenOrders && (
+            <button
+              type="button"
+              className="shell-btn primary"
+              onClick={() => onOpenOrders(activeCarrierId || undefined, activeCarrierId ? carrierName(activeCarrierId) : bodyName)}
+            >
+              Manage in Ops →
+            </button>
+          )}
           {!isOrbitalStation && (
             <>
               <button type="button" className="shell-btn" onClick={() => setTab('carriers')} aria-pressed={tab === 'carriers'}>
