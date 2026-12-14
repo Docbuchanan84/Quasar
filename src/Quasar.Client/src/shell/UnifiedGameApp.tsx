@@ -1996,6 +1996,13 @@ export default function UnifiedGameApp() {
         </button>
         <button
           type="button"
+          className={route.view === 'campaign-operations' ? 'active' : ''}
+          onClick={() => goOperations()}
+        >
+          Ops
+        </button>
+        <button
+          type="button"
           className={route.view === 'campaign-economy' ? 'active' : ''}
           onClick={goEconomy}
         >
@@ -2006,7 +2013,7 @@ export default function UnifiedGameApp() {
           className={route.view === 'campaign-engineering' ? 'active' : ''}
           onClick={() => goEngineering('components')}
         >
-          Engineering
+          Eng
         </button>
         <button
           type="button"

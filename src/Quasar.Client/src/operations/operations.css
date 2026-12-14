@@ -452,7 +452,7 @@
 
 @media (max-width: 780px) {
   .ops-workspace {
-    padding: 0.45rem 0.45rem 2.2rem;
+    padding: 0.45rem 0.45rem calc(5.5rem + env(safe-area-inset-bottom, 0));
   }
   .ops-three-pane {
     grid-template-columns: minmax(0, 1fr);
