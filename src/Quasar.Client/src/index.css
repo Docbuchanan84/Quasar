@@ -11,13 +11,48 @@
   font-weight: 400;
   color-scheme: dark;
   line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
 }
 * {
   box-sizing: border-box;
 }
+html,
 body {
   margin: 0;
   min-width: 320px;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: none;
+}
+button,
+a,
+label,
+summary,
+[role='button'],
+[role='tab'] {
+  touch-action: manipulation;
+}
+/* Map surfaces & floating map HUD overlays own touch gestures exclusively */
+.map-canvas,
+.map-canvas canvas,
+.planet-map-frame,
+.planet-camera-controls,
+.multiscale-map-shell,
+.multiscale-canvas-host,
+.multiscale-top-hud,
+.multiscale-top-hud *,
+.galaxy-viewport,
+.gs-viewport-wrap {
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+/* Prevent iOS Safari from auto-zooming the whole UI when focusing inputs/dropdowns (< 16px triggers Safari zoom) */
+@media (max-width: 960px), (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 button,
 select,
