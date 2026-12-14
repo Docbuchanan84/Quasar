@@ -347,24 +347,16 @@ public sealed class OperationsAndOrdersTests
     {
         var manifest = UniversePresets.CreateManifest(new UniverseSeed("c0fe0000000000000000000000000004"), UniversePresets.DevSmall);
         var campaign = SeededCampaign.Create(manifest);
-        campaign.SeedSolIndustrializationLunaBootstrap();
-
         var sol = GalacticSectorRegistry.AuthoredSol;
-        // Anchor explorer at Luna and target nearby unsurveyed Earth so Lambert search resolves in <100ms even on slow CI runners.
-        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "moon-moon", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
-        var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
-        Assert.NotEmpty(ws.Catalog.Bodies);
-        Assert.NotEmpty(ws.Catalog.Technologies);
-        Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-system-survey-sweep");
-        Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-orbital-freight-line");
 
-        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer ship (over the cislunar freighter) to the target world!
+        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer to unsurveyed Luna (cislunar arc resolves in <100ms on CI).
+        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "planet-earth", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
         var sweep = campaign.InstantiateTemplate(
             ownerId: "civ-sol",
             templateId: "tpl-system-survey-sweep",
             customName: "Sol Deep Survey Sweep",
             systemId: sol.Id.Value,
-            bodyId: "planet-earth",
+            bodyId: "moon-moon",
             operationId: null,
             originFacilityId: null,
             destinationFacilityId: null,
@@ -378,13 +370,21 @@ public sealed class OperationsAndOrdersTests
         Assert.NotNull(sweepQueue);
         Assert.Equal(explorer.ShipId, sweepQueue.AssetId);
         Assert.Equal(2, sweepQueue.Steps.Length);
+        Assert.Equal("moon-moon", sweepQueue.Steps[0].BodyId);
         Assert.Equal(OrderStepActionKind.OrbitalCourseTransit, sweepQueue.Steps[0].Action);
         Assert.Equal(OrderStepActionKind.SurveyBody, sweepQueue.Steps[1].Action);
         Assert.True(
             sweepQueue.Steps[0].BoundDomainRef?.StartsWith("course:", StringComparison.Ordinal) == true,
             $"Expected course ref; got ref='{sweepQueue.Steps[0].BoundDomainRef}' status='{sweepQueue.Steps[0].StatusMessage}' ship='{sweepQueue.AssetId}' body='{sweepQueue.Steps[0].BodyId}'");
 
-        // 2. Facility production & research queue steps bind real domain refs + PropellantLowPercent rule persists cleanly.
+        // 2. Seed Luna facilities and verify catalog, research action, and PropellantLowPercent rule.
+        campaign.SeedSolIndustrializationLunaBootstrap();
+        var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        Assert.NotEmpty(ws.Catalog.Bodies);
+        Assert.NotEmpty(ws.Catalog.Technologies);
+        Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-system-survey-sweep");
+        Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-orbital-freight-line");
+
         var alpha = ws.Catalog.Facilities.First(f => f.Name == "Lunar Base Alpha");
         var alphaCaps = campaign.GetEntityCapabilityProfile("civ-sol", false, alpha.FacilityId);
         var researchAct = alphaCaps.ContextualActions.Single(a => a.Action == OrderStepActionKind.StartResearchProject);
