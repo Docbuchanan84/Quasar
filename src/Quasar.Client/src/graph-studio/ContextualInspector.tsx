@@ -935,7 +935,7 @@ export default function ContextualInspector({
           </div>
 
           <div className="gs-two-col">
-            <label className="gs-field">
+            <div className="gs-field">
               <span className="gs-field-label">Width (Nodes stay local)</span>
               <div className="gs-stepper-row">
                 <button
@@ -962,8 +962,8 @@ export default function ContextualInspector({
                   +
                 </button>
               </div>
-            </label>
-            <label className="gs-field">
+            </div>
+            <div className="gs-field">
               <span className="gs-field-label">Height (Nodes stay local)</span>
               <div className="gs-stepper-row">
                 <button
@@ -990,7 +990,7 @@ export default function ContextualInspector({
                   +
                 </button>
               </div>
-            </label>
+            </div>
           </div>
 
           {/* Touch-Friendly Exact Placement Controls */}
