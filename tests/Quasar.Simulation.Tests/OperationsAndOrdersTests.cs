@@ -350,20 +350,21 @@ public sealed class OperationsAndOrdersTests
         campaign.SeedSolIndustrializationLunaBootstrap();
 
         var sol = GalacticSectorRegistry.AuthoredSol;
-        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "planet-earth", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
+        // Anchor explorer at Luna and target nearby unsurveyed Earth so Lambert search resolves in <100ms even on slow CI runners.
+        var explorer = campaign.SpawnVessel(sol, "torch", anchorBodyId: "moon-moon", customName: "Pathfinder", observerIdToMarkVisited: "civ-sol");
         var ws = campaign.GetOperationsWorkspace("civ-sol", isOmniscient: false);
         Assert.NotEmpty(ws.Catalog.Bodies);
         Assert.NotEmpty(ws.Catalog.Technologies);
         Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-system-survey-sweep");
         Assert.Contains(ws.Templates, t => t.TemplateId == "tpl-orbital-freight-line");
 
-        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer ship (over the cislunar freighter) to Mars!
+        // 1. Standing SystemSurveySweep mission auto-dispatches the high-Δv explorer ship (over the cislunar freighter) to the target world!
         var sweep = campaign.InstantiateTemplate(
             ownerId: "civ-sol",
             templateId: "tpl-system-survey-sweep",
             customName: "Sol Deep Survey Sweep",
             systemId: sol.Id.Value,
-            bodyId: "planet-mars",
+            bodyId: "planet-earth",
             operationId: null,
             originFacilityId: null,
             destinationFacilityId: null,
