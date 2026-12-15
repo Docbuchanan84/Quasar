@@ -106,6 +106,16 @@ public sealed partial class SeededCampaign
         if (delta is null || delta.IsEmpty)
             return;
 
+        int maxSeq = 0;
+        void ObserveId(string? id)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+                return;
+            var dash = id.LastIndexOf('-');
+            if (dash >= 0 && dash + 1 < id.Length && int.TryParse(id[(dash + 1)..], out var num) && num > maxSeq)
+                maxSeq = num;
+        }
+
         if (!delta.Operations.IsDefaultOrEmpty)
         {
             foreach (var op in delta.Operations)
@@ -113,7 +123,7 @@ public sealed partial class SeededCampaign
                 if (op is null || string.IsNullOrWhiteSpace(op.OperationId))
                     continue;
                 operations[op.OperationId] = op;
-                nextOperationsSeq++;
+                ObserveId(op.OperationId);
             }
         }
 
@@ -124,7 +134,7 @@ public sealed partial class SeededCampaign
                 if (m is null || string.IsNullOrWhiteSpace(m.MissionId))
                     continue;
                 operationMissions[m.MissionId] = m;
-                nextOperationsSeq++;
+                ObserveId(m.MissionId);
             }
         }
 
@@ -135,7 +145,18 @@ public sealed partial class SeededCampaign
                 if (q is null || string.IsNullOrWhiteSpace(q.QueueId))
                     continue;
                 assetOrderQueues[q.QueueId] = q;
-                nextOperationsSeq++;
+                ObserveId(q.QueueId);
+                if (!q.Steps.IsDefaultOrEmpty)
+                {
+                    foreach (var s in q.Steps)
+                        ObserveId(s.StepId);
+                }
+                if (!q.ConditionalRules.IsDefaultOrEmpty)
+                {
+                    foreach (var rule in q.ConditionalRules)
+                        ObserveId(rule.RuleId);
+                }
+                ObserveId(q.ActiveDiversionStep?.StepId);
             }
         }
 
@@ -146,7 +167,7 @@ public sealed partial class SeededCampaign
                 if (r is null || string.IsNullOrWhiteSpace(r.RequestId))
                     continue;
                 manualServiceRequests[r.RequestId] = r;
-                nextOperationsSeq++;
+                ObserveId(r.RequestId);
             }
         }
 
@@ -157,7 +178,7 @@ public sealed partial class SeededCampaign
                 if (p is null || string.IsNullOrWhiteSpace(p.ProposalId))
                     continue;
                 commandProposals[p.ProposalId] = p;
-                nextOperationsSeq++;
+                ObserveId(p.ProposalId);
             }
         }
 
@@ -168,15 +189,20 @@ public sealed partial class SeededCampaign
                 if (t is null || string.IsNullOrWhiteSpace(t.TemplateId))
                     continue;
                 customTemplates[t.TemplateId] = t;
-                nextOperationsSeq++;
+                ObserveId(t.TemplateId);
             }
         }
 
         if (!delta.History.IsDefaultOrEmpty)
         {
             operationHistory.AddRange(delta.History.TakeLast(MaxOperationHistoryEntries));
-            nextOperationsSeq += operationHistory.Count;
+            foreach (var h in operationHistory)
+                ObserveId(h.EntryId);
         }
+
+        var countFloor = operations.Count + operationMissions.Count + assetOrderQueues.Count
+            + manualServiceRequests.Count + commandProposals.Count + customTemplates.Count + operationHistory.Count;
+        nextOperationsSeq = Math.Max(maxSeq, countFloor) + 1;
     }
 
     private OperationsStateDelta? ExportOperationsLocked()
@@ -1981,6 +2007,7 @@ public sealed partial class SeededCampaign
             }
             catch (Exception ex)
             {
+                boundRef = "retry:transport";
                 completesAt = checked(now + TimeSpan.TicksPerHour);
                 statusMsg = $"Waiting to dispatch haul: {ex.Message}";
             }
@@ -1997,6 +2024,7 @@ public sealed partial class SeededCampaign
             }
             catch (Exception ex)
             {
+                boundRef = "retry:survey";
                 completesAt = checked(now + TimeSpan.TicksPerHour);
                 statusMsg = $"Survey deferred: {ex.Message}";
             }
@@ -2011,12 +2039,13 @@ public sealed partial class SeededCampaign
                 var batches = Math.Max(1.0, step.QuantityKg > 0 ? step.QuantityKg : 4.0);
                 var updatedFac = UpsertProductionOrder(targetFac, step.RecipeId, 4, ProductionOrderMode.FixedBatches, batches, true);
                 var createdOrder = updatedFac.Orders.LastOrDefault(o => string.Equals(o.RecipeId, step.RecipeId, StringComparison.Ordinal));
-                boundRef = createdOrder is not null ? $"prod:{targetFac}:{createdOrder.OrderId}" : null;
+                boundRef = createdOrder is not null ? $"prod:{targetFac}:{createdOrder.OrderId}" : "retry:prod";
                 completesAt = checked(now + (long)(batches * TimeSpan.TicksPerHour));
                 statusMsg = $"Queued {batches:F0} batch(es) of {step.RecipeId} on {updatedFac.Name}.";
             }
             catch (Exception ex)
             {
+                boundRef = "retry:prod";
                 completesAt = checked(now + TimeSpan.TicksPerHour);
                 statusMsg = $"Production deferred: {ex.Message}";
             }
@@ -2069,9 +2098,10 @@ public sealed partial class SeededCampaign
         {
             if (!assetOrderQueues.TryGetValue(queueId, out var latest) || latest.ActiveStepIndex >= latest.Steps.Length)
                 return;
+            var isDeferredRetry = boundRef is not null && boundRef.StartsWith("retry:", StringComparison.Ordinal);
             var updatedStep = latest.Steps[latest.ActiveStepIndex] with
             {
-                State = OrderStepState.InProgress,
+                State = isDeferredRetry ? OrderStepState.Blocked : OrderStepState.InProgress,
                 BoundDomainRef = boundRef ?? latest.Steps[latest.ActiveStepIndex].BoundDomainRef,
                 StartedAtTicks = now,
                 CompletesAtTicks = completesAt,
@@ -2147,6 +2177,8 @@ public sealed partial class SeededCampaign
                 if (updated.ActiveInterrupt is null && !updated.ConditionalRules.IsDefaultOrEmpty)
                 {
                     var triggeredRule = EvaluateConditionalRulesLocked(updated, atTicks);
+                    if (assetOrderQueues.TryGetValue(q.QueueId, out var postRuleQueue))
+                        updated = updated with { ConditionalRules = postRuleQueue.ConditionalRules };
                     if (triggeredRule is not null)
                     {
                         var anchor = new InterruptReturnAnchor(updated.ActiveStepIndex, $"Rule '{triggeredRule.Name}' triggered.", InterruptSlotKind.ActiveDiversion, atTicks);
@@ -2186,10 +2218,34 @@ public sealed partial class SeededCampaign
                     }
                 }
 
-                // Evaluate active step completion.
+                // Evaluate active step completion (or deferred-action retry).
                 if (updated.ActiveStepIndex >= 0 && updated.ActiveStepIndex < updated.Steps.Length)
                 {
                     var step = updated.Steps[updated.ActiveStepIndex];
+                    if (step.State == OrderStepState.Blocked
+                        || (step.BoundDomainRef is { } retryRef && retryRef.StartsWith("retry:", StringComparison.Ordinal)))
+                    {
+                        if (step.CompletesAtTicks is null || atTicks >= step.CompletesAtTicks.Value)
+                        {
+                            var retrySteps = updated.Steps.SetItem(updated.ActiveStepIndex, step with
+                            {
+                                State = OrderStepState.Pending,
+                                BoundDomainRef = null,
+                                CompletesAtTicks = null,
+                                StatusMessage = "Retrying deferred action.",
+                            });
+                            updated = updated with
+                            {
+                                Steps = retrySteps,
+                                LastUpdatedTicks = atTicks,
+                                StatusMessage = $"Retrying step #{updated.ActiveStepIndex + 1}: {step.Label}.",
+                            };
+                            assetOrderQueues[q.QueueId] = updated;
+                            queuesToStart.Add(q.QueueId);
+                            ScheduleOrderQueueBoundaryLocked(updated);
+                        }
+                        continue;
+                    }
                     var stepDone = false;
                     if (step.BoundDomainRef is { } bref && bref.StartsWith("transport:", StringComparison.Ordinal))
                     {

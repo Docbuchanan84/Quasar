@@ -419,5 +419,47 @@ public sealed class OperationsAndOrdersTests
         var restoredWs = restored.GetOperationsWorkspace("civ-sol", isOmniscient: false);
         Assert.Contains(restoredWs.Missions, m => m.MissionId == sweep.MissionId && m.Kind == OperationMissionKind.SystemSurveySweep);
         Assert.Contains(restoredWs.OrderQueues, q => q.QueueId == facQueue.QueueId && q.ConditionalRules.Any(r => r.Metric == ConditionalRuleMetric.PropellantLowPercent));
+
+        // 4. High-water-mark sequence restore: creating new queues after reload never overwrites existing persisted queues.
+        var priorIds = restoredWs.OrderQueues.Select(q => q.QueueId).ToHashSet(StringComparer.Ordinal);
+        var postRestoreQueue = restored.CreateOrderQueue(
+            ownerId: "civ-sol",
+            assetId: alpha.FacilityId,
+            systemId: sol.Id.Value,
+            bodyId: "moon-moon",
+            parentMissionId: null,
+            organizationName: "Lunar R&D",
+            repeatQueue: false,
+            notificationPolicy: OperationNotificationPolicy.Notify,
+            steps: [new("", OrderStepActionKind.WaitDuration, "Standby", sol.Id.Value, WaitDurationSeconds: 600)]);
+        Assert.DoesNotContain(postRestoreQueue.QueueId, priorIds);
+        var afterCreateWs = restored.GetOperationsWorkspace("civ-sol", isOmniscient: false);
+        Assert.Equal(priorIds.Count + 1, afterCreateWs.OrderQueues.Length);
+
+        // 5. Planetary LoadCargo enforces proximity and keeps failed actions Blocked (retryable) instead of silently completing.
+        var rover = restored.GetPlanetaryEntities(sol.Id, "moon-moon").First(e => e.Kind == PlanetaryEntityKind.CargoRover);
+        var distantLoadQueue = restored.CreateOrderQueue(
+            ownerId: "civ-sol",
+            assetId: rover.Id,
+            systemId: sol.Id.Value,
+            bodyId: "moon-moon",
+            parentMissionId: null,
+            organizationName: "Surface Ops",
+            repeatQueue: false,
+            notificationPolicy: OperationNotificationPolicy.Notify,
+            steps:
+            [
+                new("", OrderStepActionKind.LoadCargo, "Load at Distant Base", sol.Id.Value,
+                    BodyId: "moon-moon", OriginFacilityId: alpha.FacilityId, CommodityId: "titanium-ilmenite", QuantityKg: 1000),
+            ]);
+        Assert.Equal(OrderStepState.Blocked, distantLoadQueue.Steps[0].State);
+        Assert.StartsWith("retry:", distantLoadQueue.Steps[0].BoundDomainRef);
+
+        // Advancing past the 1-hour retry window re-attempts and remains Blocked (never falsely completes!).
+        restored.AdvanceTo(checked(restored.AtTicks + 2 * TimeSpan.TicksPerHour));
+        var afterAdvanceQ = restored.GetOperationsWorkspace("civ-sol", isOmniscient: false)
+            .OrderQueues.Single(q => q.QueueId == distantLoadQueue.QueueId);
+        Assert.Equal(OperationLifecycleState.Active, afterAdvanceQ.State);
+        Assert.Equal(OrderStepState.Blocked, afterAdvanceQ.Steps[0].State);
     }
 }

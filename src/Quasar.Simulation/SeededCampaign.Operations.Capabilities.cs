@@ -518,7 +518,7 @@ public sealed partial class SeededCampaign
     {
         var destBodyId = step.BodyId ?? step.DestinationFacilityId;
         if (string.IsNullOrWhiteSpace(destBodyId))
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), "No orbital destination selected.");
+            return ("retry:course", checked(simulation.AtTicks + TimeSpan.TicksPerHour), "No orbital destination selected.");
 
         if (destBodyId.Contains('/', StringComparison.Ordinal))
             destBodyId = destBodyId[(destBodyId.LastIndexOf('/') + 1)..];
@@ -548,7 +548,7 @@ public sealed partial class SeededCampaign
             if (chosen is null)
             {
                 var reason = routes.Reasons.Length > 0 ? routes.Reasons[0] : "No feasible trajectory found.";
-                return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Course infeasible: {reason}");
+                return ("retry:course", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Course infeasible: {reason}");
             }
 
             chosen.Commit();
@@ -562,7 +562,7 @@ public sealed partial class SeededCampaign
         }
         catch (Exception ex)
         {
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Course plotting deferred: {ex.Message}");
+            return ("retry:course", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Course plotting deferred: {ex.Message}");
         }
     }
 
@@ -572,7 +572,7 @@ public sealed partial class SeededCampaign
     {
         var facId = step.DestinationFacilityId;
         if (string.IsNullOrWhiteSpace(facId))
-            return (null, checked(simulation.AtTicks + 600L * TimeSpan.TicksPerSecond), "Select an Orbital Dock facility to dock at.");
+            return ("retry:dock", checked(simulation.AtTicks + 600L * TimeSpan.TicksPerSecond), "Select an Orbital Dock facility to dock at.");
 
         try
         {
@@ -583,7 +583,7 @@ public sealed partial class SeededCampaign
         }
         catch (Exception ex)
         {
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Docking waiting: {ex.Message}");
+            return ("retry:dock", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Docking waiting: {ex.Message}");
         }
     }
 
@@ -614,7 +614,7 @@ public sealed partial class SeededCampaign
         }
         catch (Exception ex)
         {
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Refuel waiting: {ex.Message}");
+            return ("retry:refuel", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Refuel waiting: {ex.Message}");
         }
     }
 
@@ -624,7 +624,7 @@ public sealed partial class SeededCampaign
     {
         var labId = !string.IsNullOrWhiteSpace(step.DestinationFacilityId) ? step.DestinationFacilityId : queue.AssetId;
         if (string.IsNullOrWhiteSpace(step.TechId))
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Select a technology to research.");
+            return ("retry:research", checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Select a technology to research.");
 
         try
         {
@@ -634,7 +634,7 @@ public sealed partial class SeededCampaign
         }
         catch (Exception ex)
         {
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Research deferred: {ex.Message}");
+            return ("retry:research", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Research deferred: {ex.Message}");
         }
     }
 
@@ -645,7 +645,7 @@ public sealed partial class SeededCampaign
     {
         var bodyId = step.BodyId ?? queue.BodyId;
         if (string.IsNullOrWhiteSpace(bodyId))
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Body ID required for planetary transit.");
+            return ("retry:move", checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Body ID required for planetary transit.");
 
         GeodeticPosition? destPos = null;
         string destLabel = "coordinates";
@@ -668,7 +668,7 @@ public sealed partial class SeededCampaign
         }
 
         if (destPos is null)
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Specify a destination facility or lat/lon coordinates.");
+            return ("retry:move", checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Specify a destination facility or lat/lon coordinates.");
 
         try
         {
@@ -687,7 +687,7 @@ public sealed partial class SeededCampaign
         }
         catch (Exception ex)
         {
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Planetary routing failed: {ex.Message}");
+            return ("retry:move", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Planetary routing failed: {ex.Message}");
         }
     }
 
@@ -699,7 +699,7 @@ public sealed partial class SeededCampaign
         var originId = step.OriginFacilityId ?? queue.AssetId;
         var destId = step.DestinationFacilityId;
         if (string.IsNullOrWhiteSpace(originId) || string.IsNullOrWhiteSpace(destId) || string.IsNullOrWhiteSpace(step.CommodityId))
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Surface-to-orbit transfer requires origin, destination, and commodity.");
+            return ("retry:sto", checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Surface-to-orbit transfer requires origin, destination, and commodity.");
 
         EconomicFacility? originFac;
         EconomicFacility? destFac;
@@ -710,7 +710,7 @@ public sealed partial class SeededCampaign
         }
 
         if (originFac is null || destFac is null)
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Both surface pad and orbital dock facilities must exist.");
+            return ("retry:sto", checked(simulation.AtTicks + TimeSpan.TicksPerHour), "Both surface pad and orbital dock facilities must exist.");
 
         var isAscent = originFac.EnvironmentKind != FacilityEnvironmentKind.Orbital;
         var surfFac = isAscent ? originFac : destFac;
@@ -735,7 +735,7 @@ public sealed partial class SeededCampaign
         }
         catch (Exception ex)
         {
-            return (null, checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Spaceport launch deferred: {ex.Message}");
+            return ("retry:sto", checked(simulation.AtTicks + TimeSpan.TicksPerHour), $"Spaceport launch deferred: {ex.Message}");
         }
     }
 
@@ -745,7 +745,7 @@ public sealed partial class SeededCampaign
         bool isLoad)
     {
         if (string.IsNullOrWhiteSpace(step.CommodityId))
-            return (null, checked(simulation.AtTicks + 300L * TimeSpan.TicksPerSecond), "Commodity required for cargo transfer.");
+            return ("retry:cargo", checked(simulation.AtTicks + 300L * TimeSpan.TicksPerSecond), "Commodity required for cargo transfer.");
 
         var mass = Math.Max(100.0, step.QuantityKg);
         var now = simulation.AtTicks;
@@ -768,11 +768,11 @@ public sealed partial class SeededCampaign
             }
             catch (Exception ex)
             {
-                return (null, checked(now + TimeSpan.TicksPerHour), $"Orbital cargo transfer waiting: {ex.Message}");
+                return ("retry:cargo", checked(now + TimeSpan.TicksPerHour), $"Orbital cargo transfer waiting: {ex.Message}");
             }
         }
 
-        // 2. Planetary carrier direct load/unload at target facility
+        // 2. Planetary carrier direct load/unload at target facility (requires same system, same body, and docking proximity)
         lock (gate)
         {
             var facId = isLoad ? step.OriginFacilityId : step.DestinationFacilityId;
@@ -781,12 +781,40 @@ public sealed partial class SeededCampaign
                 && carrier.CargoHold is not null
                 && economicFacilities.TryGetValue(facId, out var fac))
             {
+                if (!string.Equals(carrier.SystemId, fac.SystemId, StringComparison.Ordinal)
+                    || !string.Equals(carrier.BodyId, fac.BodyId, StringComparison.Ordinal))
+                {
+                    return ("retry:cargo", checked(now + TimeSpan.TicksPerHour),
+                        $"Carrier {carrier.Label} is not on the same world as {fac.Name}.");
+                }
+
+                if (planetaryEntities.TryGetValue(fac.FacilityId, out var facEnt))
+                {
+                    var radiusKm = 1_737.4;
+                    if (simulation.TryGetDefinition(SystemId.Parse(carrier.SystemId), out var def)
+                        && def is not null
+                        && def.Catalogue.Bodies.TryGetValue(carrier.BodyId, out var body)
+                        && body.RadiusKm > 1.0)
+                    {
+                        radiusKm = body.RadiusKm;
+                    }
+
+                    var domain = CargoHoldSpec.DomainForPlanetaryEntity(carrier.Kind);
+                    var dockingKm = DockingProximityFor(domain);
+                    var distKm = PlanetaryGeodesics.GreatCircleDistanceKm(carrier.Location, facEnt.Location, radiusKm);
+                    if (distKm > dockingKm)
+                    {
+                        return ("retry:cargo", checked(now + TimeSpan.TicksPerHour),
+                            $"Carrier {carrier.Label} is {distKm:F1} km from {fac.Name} (must be within {dockingKm:F1} km); move to facility first.");
+                    }
+                }
+
                 if (isLoad)
                 {
                     var (nextFacInv, nextHold, movedKg) = LocationInventory.Transfer(
                         fac.Inventory, carrier.CargoHold, step.CommodityId, mass, allowPartial: true);
                     if (movedKg <= 1e-3)
-                        return (null, checked(now + TimeSpan.TicksPerHour), $"No transferable {step.CommodityId} at '{fac.Name}'.");
+                        return ("retry:cargo", checked(now + TimeSpan.TicksPerHour), $"No transferable {step.CommodityId} at '{fac.Name}'.");
                     economicFacilities[fac.FacilityId] = fac with { Inventory = nextFacInv };
                     planetaryEntities[carrier.Id] = carrier with { CargoHold = nextHold };
                     IndexBodyEntityLocked(planetaryEntities[carrier.Id]);
@@ -798,7 +826,7 @@ public sealed partial class SeededCampaign
                     var (nextHold, nextFacInv, movedKg) = LocationInventory.Transfer(
                         carrier.CargoHold, fac.Inventory, step.CommodityId, mass, allowPartial: true);
                     if (movedKg <= 1e-3)
-                        return (null, checked(now + 300L * TimeSpan.TicksPerSecond), $"No {step.CommodityId} aboard {carrier.Label} (or destination full).");
+                        return ("retry:cargo", checked(now + TimeSpan.TicksPerHour), $"No {step.CommodityId} aboard {carrier.Label} (or destination full).");
                     planetaryEntities[carrier.Id] = carrier with { CargoHold = nextHold };
                     IndexBodyEntityLocked(planetaryEntities[carrier.Id]);
                     economicFacilities[fac.FacilityId] = fac with { Inventory = nextFacInv };
@@ -808,7 +836,7 @@ public sealed partial class SeededCampaign
             }
         }
 
-        return (null, checked(now + 600L * TimeSpan.TicksPerSecond), "Direct cargo transfer requires a valid carrier and facility.");
+        return ("retry:cargo", checked(now + 600L * TimeSpan.TicksPerSecond), "Direct cargo transfer requires a valid carrier and facility.");
     }
 
     // =========================================================================
