@@ -19,13 +19,15 @@ import {
   computeOrthoHalfHeightForBounds,
   computeWorldBoundsForBoards,
   detectCoplanarBoardOverlaps,
+  getBoardDepth,
+  getBoardDescendantIds,
   getBoardWorldRect,
   getDefaultBoardPresentation,
   getDefaultLayerPresentation,
   pointInBoardWorldRect,
   worldToBoardLocal,
 } from './graphCoordinates.ts'
-import { isBoardEffectivelyLocked } from './graphModelUtils.ts'
+import { isBoardEffectivelyLocked, isBoardEffectivelyVisible } from './graphModelUtils.ts'
 import type {
   EdgeVisibilityFilter,
   GraphBoard,
@@ -112,10 +114,18 @@ type BoardTitleBadge = {
   overlapping: boolean
 }
 
+type PlaneDirectionMarker = {
+  x: number
+  y: number
+  z: number
+  text: string
+}
+
 type VisibleBoardEntry = {
   board: GraphBoard
   boardPres: GraphBoardPresentation
   layerPres: GraphLayerPresentation
+  depth: number
 }
 
 type EdgePickSegment = {
@@ -402,6 +412,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
       let dynamicDisposables: Array<Mesh | LinesMesh | StandardMaterial> = []
       let pickTargets: PickTarget[] = []
       let boardTitleBadges: BoardTitleBadge[] = []
+      let planeDirMarkers: PlaneDirectionMarker[] = []
       let visibleBoardEntries: VisibleBoardEntry[] = []
       let edgePickSegments: EdgePickSegment[] = []
       let activeDrag: {
@@ -473,11 +484,25 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
       const getIsolatedTargetBoards = (p: GraphViewportProps): GraphBoard[] => {
         if (p.isolatedBoardId) {
           const b = p.graph.boards.find((x) => x.id === p.isolatedBoardId)
-          return b ? [b] : []
+          if (!b) return []
+          const descIds = new Set(getBoardDescendantIds(b.id, p.graph.boards))
+          const descendants = p.graph.boards.filter(
+            (x) => descIds.has(x.id) && p.document.presentation.boards[x.id]?.visible !== false,
+          )
+          return [b, ...descendants]
         }
         if (p.isolatedLayerId) {
           const onLayer = p.graph.boards.filter((x) => x.layerId === p.isolatedLayerId)
-          const visOnLayer = onLayer.filter((b) => p.document.presentation.boards[b.id]?.visible !== false)
+          const visOnLayer = onLayer.filter((b) => {
+            const visited = new Set<string>()
+            let cur: string | null | undefined = b.id
+            while (cur && !visited.has(cur)) {
+              visited.add(cur)
+              if (p.document.presentation.boards[cur]?.visible === false) return false
+              cur = onLayer.find((x) => x.id === cur)?.parentBoardId
+            }
+            return true
+          })
           return visOnLayer.length > 0 ? visOnLayer : onLayer
         }
         if (p.activeBoardId) {
@@ -581,6 +606,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
         dynamicDisposables = []
         pickTargets = []
         boardTitleBadges = []
+        planeDirMarkers = []
         visibleBoardEntries = []
         edgePickSegments = []
 
@@ -617,38 +643,45 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           }
         } else {
           for (const b of graph.boards) {
-            const lp = layerPresMap.get(b.layerId)
-            const bp = boardPresMap.get(b.id)
-            if ((lp?.visible ?? true) && (bp?.visible ?? true)) {
+            if (isBoardEffectivelyVisible(doc, graph, b.id)) {
               visibleBoardSet.add(b.id)
             }
           }
         }
 
-        // 1. Coplanar Board planes & frames (positioned via centralized graphCoordinates)
+        // 1. Coplanar Board planes & frames (sorted outer -> inner depth to prevent z-fighting)
         const frameLines: Vector3[][] = []
         const frameColors: Color4[][] = []
         const showLayerPrefix = p.mode === '3d' && graph.layers.length > 1
+        const depthByBoardId = new Map<string, number>()
+        for (const b of graph.boards) {
+          depthByBoardId.set(b.id, getBoardDepth(b.id, boardById))
+        }
+        const sortedBoards = [...graph.boards].sort(
+          (a, b) => (depthByBoardId.get(a.id) ?? 0) - (depthByBoardId.get(b.id) ?? 0) || a.id.localeCompare(b.id),
+        )
 
-        for (const board of graph.boards) {
+        for (const board of sortedBoards) {
           if (!visibleBoardSet.has(board.id)) continue
           const bp = boardPresMap.get(board.id)!
           const lp = layerPresMap.get(board.layerId) ?? getDefaultLayerPresentation(0)
+          const depth = depthByBoardId.get(board.id) ?? 0
+          const depthZ = depth * 0.04
           const rect = getBoardWorldRect(bp, lp, scale)
-          visibleBoardEntries.push({ board, boardPres: bp, layerPres: lp })
+          visibleBoardEntries.push({ board, boardPres: bp, layerPres: lp, depth })
 
           const isBoardActive = board.id === selectedBoardId || board.id === p.activeBoardId
           const isParentLayerSelected = selectedLayerId === board.layerId
           const isOverlapping = overlapIds.has(board.id)
-          const isLocked = Boolean(lp.locked || bp.locked)
+          const isLocked = isBoardEffectivelyLocked(doc, graph, board.id)
 
           const planeMesh = MeshBuilder.CreatePlane(`board-${board.id}`, { width: rect.width, height: rect.height }, scene)
-          planeMesh.position.set(rect.centerX, rect.centerY, rect.z - 0.08)
+          planeMesh.position.set(rect.centerX, rect.centerY, rect.z - 0.08 + depthZ)
           const mat = new StandardMaterial(`board-mat-${board.id}`, scene)
           const col = parseHexColor(bp.color, '#1e3a5f')
           mat.diffuseColor = col
-          mat.emissiveColor = col.scale(isBoardActive ? 0.42 : isParentLayerSelected ? 0.32 : 0.22)
-          mat.alpha = Math.max(0.06, Math.min(0.85, bp.opacity))
+          mat.emissiveColor = col.scale(isBoardActive ? 0.44 : isParentLayerSelected ? 0.32 : 0.22 + Math.min(0.16, depth * 0.05))
+          mat.alpha = Math.max(0.06, Math.min(0.88, bp.opacity + Math.min(0.24, depth * 0.06)))
           mat.backFaceCulling = false
           mat.needDepthPrePass = false
           planeMesh.material = mat
@@ -661,9 +694,11 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
               ? new Color4(0.98, 0.75, 0.14, 0.95)
               : isParentLayerSelected
                 ? new Color4(0.38, 0.74, 0.98, 0.88)
-                : new Color4(col.r, col.g, col.b, 0.74)
+                : depth > 0
+                  ? new Color4(Math.min(1, col.r + 0.2), Math.min(1, col.g + 0.2), Math.min(1, col.b + 0.2), 0.9)
+                  : new Color4(col.r, col.g, col.b, 0.74)
 
-          const zFrame = rect.z - 0.05
+          const zFrame = rect.z - 0.05 + depthZ
           const c0 = new Vector3(rect.minX, rect.minY, zFrame)
           const c1 = new Vector3(rect.maxX, rect.minY, zFrame)
           const c2 = new Vector3(rect.maxX, rect.maxY, zFrame)
@@ -684,14 +719,14 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           }
 
           const layerName = layerById.get(board.layerId)?.name
-          const titleBase = showLayerPrefix && layerName ? `${layerName} · ${board.name}` : board.name
+          const titleBase = showLayerPrefix && depth === 0 && layerName ? `${layerName} · ${board.name}` : board.name
           const titleText = `${titleBase}${isLocked ? ' [Locked]' : ''}${isOverlapping ? ' [!]' : ''}`
           boardTitleBadges.push({
             boardId: board.id,
             layerId: board.layerId,
             x: rect.minX + Math.min(rect.width * 0.12, 1.5),
             y: rect.maxY - Math.min(rect.height * 0.06, 0.45),
-            z: rect.z + 0.15,
+            z: rect.z + 0.15 + depthZ,
             text: titleText,
             active: isBoardActive || isParentLayerSelected,
             locked: isLocked,
@@ -703,6 +738,22 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           const borderMesh = MeshBuilder.CreateLineSystem('board-frames', { lines: frameLines, colors: frameColors }, scene)
           borderMesh.isPickable = false
           dynamicDisposables.push(borderMesh)
+        }
+
+        // Compute on-plane directional reference indicators (↑ UP, ↓ DOWN, ← LEFT, RIGHT →) for the active board/plane
+        const refEntry =
+          visibleBoardEntries.find((e) => e.board.id === (selectedBoardId ?? p.activeBoardId)) ??
+          visibleBoardEntries[0]
+        if (refEntry) {
+          const refRect = getBoardWorldRect(refEntry.boardPres, refEntry.layerPres, scale)
+          const refZ = refRect.z + refEntry.depth * 0.04 + 0.16
+          const pad = Math.min(1.6, Math.max(0.65, Math.min(refRect.width, refRect.height) * 0.08))
+          planeDirMarkers.push(
+            { x: refRect.centerX, y: refRect.maxY + pad, z: refZ, text: '↑ UP' },
+            { x: refRect.centerX, y: refRect.minY - pad, z: refZ, text: '↓ DOWN' },
+            { x: refRect.minX - pad, y: refRect.centerY, z: refZ, text: '← LEFT' },
+            { x: refRect.maxX + pad, y: refRect.centerY, z: refZ, text: 'RIGHT →' },
+          )
         }
 
         // 2. Canonical nodes & shortcut references -> GPU ThinInstance batches
@@ -724,7 +775,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           const bp = boardPresMap.get(node.homeBoardId) ?? getDefaultBoardPresentation(0)
           const lp = (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0)
           const np = doc.presentation.nodes[node.id] ?? { x: 0, y: 0 }
-          const world = boardLocalToWorld(np.x, np.y, bp, lp, scale, 0.25)
+          const world = boardLocalToWorld(np.x, np.y, bp, lp, scale, 0.25 + (depthByBoardId.get(node.homeBoardId) ?? 0) * 0.04)
           nodePos3d.set(node.id, new Vector3(world.x, world.y, world.z))
 
           if (!visibleBoardSet.has(node.homeBoardId)) continue
@@ -775,7 +826,7 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           const bp = boardPresMap.get(reference.hostBoardId)
           if (!bp) continue
           const lp = (board ? layerPresMap.get(board.layerId) : undefined) ?? getDefaultLayerPresentation(0)
-          const world = boardLocalToWorld(reference.x, reference.y, bp, lp, scale, 0.25)
+          const world = boardLocalToWorld(reference.x, reference.y, bp, lp, scale, 0.25 + (depthByBoardId.get(reference.hostBoardId) ?? 0) * 0.04)
           refPos3d.set(reference.id, new Vector3(world.x, world.y, world.z))
 
           if (!visibleBoardSet.has(reference.hostBoardId)) continue
@@ -981,19 +1032,30 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
 
       const pickBoardAtClient = (clientX: number, clientY: number): { entry: VisibleBoardEntry; worldX: number; worldY: number } | null => {
         const p = propsRef.current
-        let best: { entry: VisibleBoardEntry; worldX: number; worldY: number; dist: number; priority: number } | null = null
+        let best: { entry: VisibleBoardEntry; worldX: number; worldY: number; dist: number; area: number; activeRank: number } | null = null
         for (const entry of visibleBoardEntries) {
-          const hit = projectRayToWorldPlane(clientX, clientY, entry.layerPres.stackZ)
+          const hit = projectRayToWorldPlane(clientX, clientY, entry.layerPres.stackZ + entry.depth * 0.04)
           if (!hit) continue
           if (!pointInBoardWorldRect(hit.x, hit.y, entry.boardPres, entry.layerPres, p.spacingScale)) continue
-          const priority = entry.board.id === p.activeBoardId ? 0 : 1
-          if (
-            !best ||
-            Math.abs(hit.dist - best.dist) < 0.05
-              ? priority < (best?.priority ?? 9)
-              : hit.dist < best.dist
-          ) {
-            best = { entry, worldX: hit.x, worldY: hit.y, dist: hit.dist, priority }
+          const area = entry.boardPres.width * entry.boardPres.height
+          const activeRank = entry.board.id === p.activeBoardId ? 0 : 1
+          let isBetter = false
+          if (!best) {
+            isBetter = true
+          } else if (Math.abs(hit.dist - best.dist) < 0.25) {
+            // Same elevation plane: prefer innermost (deepest) nested board, then smaller area, then active board
+            if (entry.depth !== best.entry.depth) {
+              isBetter = entry.depth > best.entry.depth
+            } else if (Math.abs(area - best.area) > 0.05) {
+              isBetter = area < best.area
+            } else {
+              isBetter = activeRank < best.activeRank
+            }
+          } else {
+            isBetter = hit.dist < best.dist
+          }
+          if (isBetter) {
+            best = { entry, worldX: hit.x, worldY: hit.y, dist: hit.dist, area, activeRank }
           }
         }
         return best ? { entry: best.entry, worldX: best.worldX, worldY: best.worldY } : null
@@ -1288,6 +1350,19 @@ const GraphViewport = forwardRef<GraphViewportHandle, GraphViewportProps>(functi
           el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0)`
           frag.appendChild(el)
           renderedBoardTitles++
+        }
+
+        // 1b. Project on-plane directional indicators (↑ UP, ↓ DOWN, ← LEFT, RIGHT →)
+        for (const marker of planeDirMarkers) {
+          const screen = Vector3.Project(new Vector3(marker.x, marker.y, marker.z), Matrix.Identity(), transform, viewport)
+          if (screen.z < 0 || screen.z > 1 || screen.x < 18 || screen.x > w - 18 || screen.y < 14 || screen.y > h - 14) {
+            continue
+          }
+          const el = document.createElement('span')
+          el.className = 'gs-plane-dir-marker'
+          el.textContent = marker.text
+          el.style.transform = `translate3d(${Math.round(screen.x)}px, ${Math.round(screen.y)}px, 0) translate(-50%, -50%)`
+          frag.appendChild(el)
         }
 
         // 2. Project canonical node & reference labels (capped at MAX_RENDERED_LABELS = 72)

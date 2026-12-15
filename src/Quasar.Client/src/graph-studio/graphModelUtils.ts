@@ -1,5 +1,6 @@
 import {
   detectCoplanarBoardOverlaps,
+  detectOutOfBoundsChildBoards,
   getDefaultBoardPresentation,
   getDefaultLayerPresentation,
 } from './graphCoordinates.ts'
@@ -52,7 +53,11 @@ export function normalizeDocument(doc: GraphProjectDocument): GraphProjectDocume
       ...g,
       tags: g.tags ?? [],
       layers: (g.layers ?? []).map((l) => ({ ...l, tags: l.tags ?? [] })),
-      boards: (g.boards ?? []).map((b) => ({ ...b, tags: b.tags ?? [] })),
+      boards: (g.boards ?? []).map((b) => ({
+        ...b,
+        parentBoardId: b.parentBoardId ?? null,
+        tags: b.tags ?? [],
+      })),
       nodes: (g.nodes ?? []).map((n) => ({ ...n, tags: n.tags ?? [], sources: n.sources ?? [] })),
       edges: g.edges ?? [],
     })),
@@ -107,11 +112,37 @@ export function isBoardEffectivelyLocked(
   graph: GraphDefinition,
   boardId: string,
 ): boolean {
-  const board = graph.boards.find((b) => b.id === boardId)
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+  const board = boardById.get(boardId)
   if (!board) return false
-  const lp = doc.presentation.layers[board.layerId]
-  const bp = doc.presentation.boards[board.id]
-  return Boolean(lp?.locked || bp?.locked)
+  if (doc.presentation.layers[board.layerId]?.locked) return true
+  const visited = new Set<string>()
+  let cursor: string | null | undefined = boardId
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor)
+    if (doc.presentation.boards[cursor]?.locked) return true
+    cursor = boardById.get(cursor)?.parentBoardId
+  }
+  return false
+}
+
+export function isBoardEffectivelyVisible(
+  doc: GraphProjectDocument,
+  graph: GraphDefinition,
+  boardId: string,
+): boolean {
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+  const board = boardById.get(boardId)
+  if (!board) return false
+  if (!(doc.presentation.layers[board.layerId]?.visible ?? true)) return false
+  const visited = new Set<string>()
+  let cursor: string | null | undefined = boardId
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor)
+    if (!(doc.presentation.boards[cursor]?.visible ?? true)) return false
+    cursor = boardById.get(cursor)?.parentBoardId
+  }
+  return true
 }
 
 export function isLayerEffectivelyLocked(
@@ -274,6 +305,40 @@ export function validateGraphDocument(
     }
     allBoardMaps.set(graph.id, boardMap)
 
+    const childBoardsPerBoard = new Map<string, number>()
+    for (const b of graph.boards) {
+      if (!b.parentBoardId) continue
+      if (b.parentBoardId === b.id) {
+        err('self-parent-board', `Board '${b.name}' (${b.id}) cannot be nested inside itself.`, graph.id, b.id)
+        continue
+      }
+      const parent = boardMap.get(b.parentBoardId)
+      if (!parent) {
+        err('dangling-parent-board', `Board '${b.name}' (${b.id}) references missing parent board '${b.parentBoardId}'.`, graph.id, b.id)
+        continue
+      }
+      if (parent.layerId !== b.layerId) {
+        err('cross-layer-parent-board', `Board '${b.name}' (${b.id}) cannot nest inside board '${parent.name}' on another layer.`, graph.id, b.id)
+        continue
+      }
+      const visited = new Set<string>([b.id])
+      let cur: string | null | undefined = b.parentBoardId
+      let cyclic = false
+      while (cur && boardMap.has(cur)) {
+        if (visited.has(cur)) {
+          cyclic = true
+          break
+        }
+        visited.add(cur)
+        cur = boardMap.get(cur)?.parentBoardId
+      }
+      if (cyclic) {
+        err('parent-board-cycle', `Board '${b.name}' (${b.id}) participates in a circular parent-board nesting cycle.`, graph.id, b.id)
+        continue
+      }
+      childBoardsPerBoard.set(parent.id, (childBoardsPerBoard.get(parent.id) ?? 0) + 1)
+    }
+
     const nodeMap = new Map<string, GraphNode>()
     const nodesPerBoard = new Map<string, number>()
     for (const n of graph.nodes) {
@@ -306,8 +371,8 @@ export function validateGraphDocument(
     }
     for (const b of graph.boards) {
       validateEntityMetadata(b.metadata ?? undefined, 'board', null, propDefs, nodeMap, graph.id, b.id, err, warn)
-      if ((nodesPerBoard.get(b.id) ?? 0) === 0) {
-        warn('empty-board', `Board '${b.name}' (${b.id}) has no canonical nodes.`, graph.id, b.id)
+      if ((nodesPerBoard.get(b.id) ?? 0) === 0 && (childBoardsPerBoard.get(b.id) ?? 0) === 0) {
+        warn('empty-board', `Board '${b.name}' (${b.id}) has no canonical nodes or child boards.`, graph.id, b.id)
       }
     }
     for (const n of graph.nodes) {
@@ -376,7 +441,7 @@ export function validateGraphDocument(
     })
     findDirectedCycles(graph.id, nodeMap, strictNonProg, 'disallowed-edge-cycle', 'Disallowed directed cycle detected', err)
 
-    // Coplanar board overlaps (warning only)
+    // Coplanar board overlaps (warning only; ancestor/descendant pairs are valid nesting)
     for (const pair of detectCoplanarBoardOverlaps(graph, doc.presentation)) {
       const a = boardMap.get(pair.boardAId)
       const b = boardMap.get(pair.boardBId)
@@ -385,6 +450,16 @@ export function validateGraphDocument(
         `Board '${a?.name ?? pair.boardAId}' overlaps coplanar sibling '${b?.name ?? pair.boardBId}'.`,
         graph.id,
         pair.boardAId,
+      )
+    }
+    for (const oob of detectOutOfBoundsChildBoards(graph, doc.presentation)) {
+      const child = boardMap.get(oob.boardId)
+      const parent = boardMap.get(oob.parentBoardId)
+      warn(
+        'child-board-out-of-bounds',
+        `Nested board '${child?.name ?? oob.boardId}' extends outside parent board '${parent?.name ?? oob.parentBoardId}'.`,
+        graph.id,
+        oob.boardId,
       )
     }
   }

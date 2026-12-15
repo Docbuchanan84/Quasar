@@ -67,6 +67,7 @@ export type TerrestrialOpsPanelProps = {
   readonly onDraftWaypointsChange: (waypoints: PlanetaryWaypoint[]) => void
   readonly onDraftPreviewChange: (preview: PlanetaryRoutePlan | null) => void
   readonly onEntitiesUpdated: (entities: readonly ScopedPlanetaryEntityView[], nextRevision: number, editedId?: string | null) => void
+  readonly onOpenOrders?: (entityId?: string, label?: string) => void
 }
 
 export default function TerrestrialOpsPanel({
@@ -96,6 +97,7 @@ export default function TerrestrialOpsPanel({
   onDraftWaypointsChange,
   onDraftPreviewChange,
   onEntitiesUpdated,
+  onOpenOrders,
 }: TerrestrialOpsPanelProps) {
   const selectedEntity = useMemo(
     () => entities.find((e) => e.id === selectedEntityId) ?? null,
@@ -611,9 +613,21 @@ export default function TerrestrialOpsPanel({
                 {selectedProfile?.profileName ?? selectedEntity.kind} · {formatCoordinate(selectedEntity)}
               </span>
             </div>
-            <span className={`terrestrial-state-pill ${stateClass}`}>
-              {operationalStateLabel(selectedEntity.operationalState)}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+              {onOpenOrders && (
+                <button
+                  type="button"
+                  className="shell-btn primary"
+                  style={{ padding: '0.24rem 0.55rem', fontSize: '0.74rem' }}
+                  onClick={() => onOpenOrders(selectedEntity.id, selectedEntity.label)}
+                >
+                  Orders in Ops →
+                </button>
+              )}
+              <span className={`terrestrial-state-pill ${stateClass}`}>
+                {operationalStateLabel(selectedEntity.operationalState)}
+              </span>
+            </div>
           </div>
 
           {selectedEntity.statusReason && (

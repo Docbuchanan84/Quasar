@@ -111,8 +111,16 @@ issue orders, and advance time in a disposable campaign or connect to your
 live Tailscale game. See the [MCP guide](docs/QUASAR_MCP.md) for setup,
 examples, and the copyable skill.
 
-## Project records
+## Project records & design handoff
 
+- [Gameplay inventory & design handoff](docs/GAMEPLAY_INVENTORY.md) — code-audited
+  map of what gameplay exists today, what is partial, and what is not built yet.
+- [Operations & Orders](docs/OPERATIONS_AND_ORDERS.md) — Aurora + CMO command
+  hierarchy, Future Shadow-State multi-leg queues, standing missions, and mobile UI.
+- [Project plan](docs/PROJECT_PLAN.md) & [Decision record](docs/DECISIONS.md) —
+  current milestone status and Approved vs. Proposed/Deferred architectural choices.
+- [Graph Studio architecture](docs/GRAPH_STUDIO_ARCHITECTURE.md) — standalone
+  3D/2D multi-board & nested-board tech/design graph authoring tool (`/graph-studio/`).
 - [Parametric engineering designers](docs/PARAMETRIC_ENGINEERING_DESIGN.md)
   documents the approved engineering and teaching direction behind the
   Fusion Torch Designer.

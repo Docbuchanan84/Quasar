@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  boardContainsPlanar,
   boardLocalToWorld,
+  computeChildBoardLayout,
   computeNonOverlappingBoardOrigin,
   computeOrthoHalfHeightForBounds,
   detectCoplanarBoardOverlaps,
+  detectOutOfBoundsChildBoards,
+  findSmallestContainingBoard,
   packLayerBoardsWithoutOverlap,
   pointInBoardWorldRect,
   worldToBoardLocal,
@@ -200,4 +204,58 @@ test('canonicalizeUndirectedEdge orders endpoints lexicographically and assisted
     .map((n) => `${laidOut.presentation.nodes[n.id].x},${laidOut.presentation.nodes[n.id].y}`)
   assert.equal(new Set(positions).size, positions.length, 'Assisted board layout should place every node at a distinct board-local coordinate.')
   assert.deepEqual(laidOut.presentation.boards[siblingBoardId], siblingBefore, 'Resizing/layouting one board must not move sibling boards.')
+})
+
+test('recursive nested boards exempt ancestor overlap, detect smallest container, warn out-of-bounds, and keep subtrees together when packing', () => {
+  const doc = generateScaleFixture(6, 1, 2)
+  const g = doc.graphs[0]
+  const layerId = g.layers[0].id
+  const rootA = g.boards[0]
+  const rootB = g.boards[1]
+  const pA = doc.presentation.boards[rootA.id]
+
+  const childLayout = computeChildBoardLayout(rootA.id, g, doc.presentation)
+  const child = { id: 'b-sub', layerId, parentBoardId: rootA.id, name: 'Sub', description: '', tags: [] }
+  const grand = { id: 'b-grand', layerId, parentBoardId: 'b-sub', name: 'Grand', description: '', tags: [] }
+  const grandPres = {
+    originX: childLayout.originX,
+    originY: childLayout.originY,
+    width: childLayout.width * 0.5,
+    height: childLayout.height * 0.5,
+    color: '#7c3aed',
+    opacity: 0.35,
+    visible: true,
+    locked: false,
+  }
+  const nestedDoc = {
+    ...doc,
+    graphs: [{ ...g, boards: [...g.boards, child, grand] }],
+    presentation: {
+      ...doc.presentation,
+      boards: {
+        ...doc.presentation.boards,
+        'b-sub': { ...childLayout, color: '#0284c7', opacity: 0.34, visible: true, locked: false },
+        'b-grand': grandPres,
+      },
+    },
+  }
+
+  assert.equal(boardContainsPlanar(pA, nestedDoc.presentation.boards['b-sub']), true)
+  assert.equal(boardContainsPlanar(pA, pA), false, 'Equal rectangles must not qualify as containment.')
+  assert.equal(detectCoplanarBoardOverlaps(nestedDoc.graphs[0], nestedDoc.presentation).length, 0)
+  assert.equal(detectOutOfBoundsChildBoards(nestedDoc.graphs[0], nestedDoc.presentation).length, 0)
+  assert.equal(findSmallestContainingBoard('b-grand', nestedDoc.graphs[0], nestedDoc.presentation)?.id, 'b-sub')
+  assert.equal(validateGraphDocument(nestedDoc).hasErrors, false)
+
+  // Force rootB to overlap rootA, pack layer, and confirm grandchild stays contained inside child & rootA
+  const overlapping = {
+    ...nestedDoc,
+    presentation: {
+      ...nestedDoc.presentation,
+      boards: { ...nestedDoc.presentation.boards, [rootB.id]: { ...doc.presentation.boards[rootB.id], originX: pA.originX, originY: pA.originY } },
+    },
+  }
+  const packedBoards = packLayerBoardsWithoutOverlap(layerId, overlapping.graphs[0], overlapping.presentation)
+  assert.equal(detectCoplanarBoardOverlaps(overlapping.graphs[0], { boards: packedBoards }).length, 0)
+  assert.equal(detectOutOfBoundsChildBoards(overlapping.graphs[0], { boards: packedBoards }).length, 0)
 })

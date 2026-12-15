@@ -44,6 +44,217 @@ export type BoardOverlapPair = {
 
 const LAYER_PALETTE = ['#0369a1', '#b45309', '#047857', '#6d28d9', '#be185d', '#0f766e']
 const OVERLAP_EPSILON = 1e-6
+const CONTAINMENT_EPSILON = 0.05
+
+export function isBoardAncestorOf(
+  ancestorId: string,
+  descendantId: string,
+  boardById: ReadonlyMap<string, GraphBoard>,
+): boolean {
+  if (ancestorId === descendantId) return false
+  const visited = new Set<string>([descendantId])
+  let cursor = boardById.get(descendantId)?.parentBoardId ?? null
+  while (cursor && boardById.has(cursor)) {
+    if (cursor === ancestorId) return true
+    if (visited.has(cursor)) break
+    visited.add(cursor)
+    cursor = boardById.get(cursor)?.parentBoardId ?? null
+  }
+  return false
+}
+
+export function getBoardDepth(boardId: string, boardById: ReadonlyMap<string, GraphBoard>): number {
+  const visited = new Set<string>([boardId])
+  let depth = 0
+  let cursor = boardById.get(boardId)?.parentBoardId ?? null
+  while (cursor && boardById.has(cursor) && !visited.has(cursor)) {
+    visited.add(cursor)
+    depth += 1
+    cursor = boardById.get(cursor)?.parentBoardId ?? null
+  }
+  return depth
+}
+
+export function getBoardDescendantIds(rootBoardId: string, boards: readonly GraphBoard[]): string[] {
+  const result = new Set<string>()
+  const queue = [rootBoardId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    for (const b of boards) {
+      if (b.parentBoardId === cur && b.id !== rootBoardId && !result.has(b.id)) {
+        result.add(b.id)
+        queue.push(b.id)
+      }
+    }
+  }
+  return [...result]
+}
+
+export function getBoardBreadcrumbNames(boardId: string, graph: GraphDefinition): string[] {
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+  const visited = new Set<string>()
+  const names: string[] = []
+  let cursor: string | null | undefined = boardId
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor)
+    const b: GraphBoard | undefined = boardById.get(cursor)
+    if (!b) break
+    names.unshift(b.name)
+    cursor = b.parentBoardId
+  }
+  return names
+}
+
+export function boardContainsPlanar(
+  outer: Pick<GraphBoardPresentation, 'originX' | 'originY' | 'width' | 'height'>,
+  inner: Pick<GraphBoardPresentation, 'originX' | 'originY' | 'width' | 'height'>,
+  epsilon = CONTAINMENT_EPSILON,
+): boolean {
+  const outerArea = outer.width * outer.height
+  const innerArea = inner.width * inner.height
+  if (outerArea <= innerArea + epsilon) return false
+
+  const outerMinX = outer.originX - outer.width / 2
+  const outerMaxX = outer.originX + outer.width / 2
+  const outerMinY = outer.originY - outer.height / 2
+  const outerMaxY = outer.originY + outer.height / 2
+
+  const innerMinX = inner.originX - inner.width / 2
+  const innerMaxX = inner.originX + inner.width / 2
+  const innerMinY = inner.originY - inner.height / 2
+  const innerMaxY = inner.originY + inner.height / 2
+
+  return (
+    innerMinX >= outerMinX - epsilon &&
+    innerMaxX <= outerMaxX + epsilon &&
+    innerMinY >= outerMinY - epsilon &&
+    innerMaxY <= outerMaxY + epsilon
+  )
+}
+
+export function findContainingBoards(
+  boardId: string,
+  graph: GraphDefinition,
+  presentation: Pick<GraphPresentation, 'boards'>,
+): GraphBoard[] {
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+  const target = boardById.get(boardId)
+  const targetPres = presentation.boards[boardId]
+  if (!target || !targetPres) return []
+
+  const candidates: Array<{ board: GraphBoard; area: number }> = []
+  for (const candidate of graph.boards) {
+    if (candidate.id === boardId || candidate.layerId !== target.layerId) continue
+    if (isBoardAncestorOf(boardId, candidate.id, boardById)) continue
+    const pres = presentation.boards[candidate.id]
+    if (!pres || pres.width <= 0 || pres.height <= 0) continue
+    if (boardContainsPlanar(pres, targetPres)) {
+      candidates.push({ board: candidate, area: pres.width * pres.height })
+    }
+  }
+  candidates.sort((a, b) => a.area - b.area || a.board.id.localeCompare(b.board.id))
+  return candidates.map((c) => c.board)
+}
+
+export function findSmallestContainingBoard(
+  boardId: string,
+  graph: GraphDefinition,
+  presentation: Pick<GraphPresentation, 'boards'>,
+): GraphBoard | null {
+  return findContainingBoards(boardId, graph, presentation)[0] ?? null
+}
+
+export function detectOutOfBoundsChildBoards(
+  graph: GraphDefinition,
+  presentation: Pick<GraphPresentation, 'boards'>,
+): Array<{ boardId: string; parentBoardId: string }> {
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
+  const out: Array<{ boardId: string; parentBoardId: string }> = []
+  for (const b of graph.boards) {
+    if (!b.parentBoardId) continue
+    const parent = boardById.get(b.parentBoardId)
+    if (!parent || parent.layerId !== b.layerId) continue
+    const bp = presentation.boards[b.id]
+    const pp = presentation.boards[parent.id]
+    if (!bp || !pp) continue
+    if (!boardContainsPlanar(pp, bp)) {
+      out.push({ boardId: b.id, parentBoardId: parent.id })
+    }
+  }
+  return out
+}
+
+export function computeChildBoardLayout(
+  parentBoardId: string,
+  graph: GraphDefinition,
+  presentation: Pick<GraphPresentation, 'boards'>,
+): { originX: number; originY: number; width: number; height: number } {
+  const parentPres = presentation.boards[parentBoardId] ?? getDefaultBoardPresentation(0)
+  const existingChildren = graph.boards
+    .filter((b) => b.parentBoardId === parentBoardId)
+    .map((b, i) => presentation.boards[b.id] ?? getDefaultBoardPresentation(i))
+
+  const margin = Math.min(1.4, Math.min(parentPres.width, parentPres.height) * 0.08)
+  const innerW = Math.max(4, parentPres.width - margin * 2)
+  const innerH = Math.max(3, parentPres.height - margin * 2 - 0.8)
+  const width = Math.round(Math.max(4, Math.min(innerW * 0.46, Math.max(6, innerW * 0.44))) * 10) / 10
+  const height = Math.round(Math.max(3, Math.min(innerH * 0.46, Math.max(4, innerH * 0.44))) * 10) / 10
+
+  const idx = existingChildren.length
+  const cols = Math.max(1, Math.floor((innerW + 0.8) / (width + 0.8)))
+  const col = idx % cols
+  const row = Math.floor(idx / cols)
+  const startX = parentPres.originX - innerW / 2 + width / 2
+  const startY = parentPres.originY + innerH / 2 - height / 2 - 0.4
+  const ox = Math.min(
+    parentPres.originX + innerW / 2 - width / 2,
+    Math.max(parentPres.originX - innerW / 2 + width / 2, startX + col * (width + 0.8)),
+  )
+  const oy = Math.max(
+    parentPres.originY - innerH / 2 + height / 2,
+    Math.min(parentPres.originY + innerH / 2 - height / 2, startY - row * (height + 0.8)),
+  )
+
+  return {
+    originX: Math.round(ox * 100) / 100,
+    originY: Math.round(oy * 100) / 100,
+    width,
+    height,
+  }
+}
+
+export function computeExpandedParentToFitChildren(
+  parentBoardId: string,
+  graph: GraphDefinition,
+  presentation: Pick<GraphPresentation, 'boards'>,
+  padding = 1.5,
+): { originX: number; originY: number; width: number; height: number } | null {
+  const parentPres = presentation.boards[parentBoardId]
+  if (!parentPres) return null
+  const descendants = getBoardDescendantIds(parentBoardId, graph.boards)
+  if (descendants.length === 0) return null
+
+  let minX = parentPres.originX - parentPres.width / 2
+  let maxX = parentPres.originX + parentPres.width / 2
+  let minY = parentPres.originY - parentPres.height / 2
+  let maxY = parentPres.originY + parentPres.height / 2
+
+  for (const did of descendants) {
+    const dp = presentation.boards[did]
+    if (!dp) continue
+    minX = Math.min(minX, dp.originX - dp.width / 2 - padding)
+    maxX = Math.max(maxX, dp.originX + dp.width / 2 + padding)
+    minY = Math.min(minY, dp.originY - dp.height / 2 - padding)
+    maxY = Math.max(maxY, dp.originY + dp.height / 2 + padding)
+  }
+
+  return {
+    originX: Math.round(((minX + maxX) / 2) * 100) / 100,
+    originY: Math.round(((minY + maxY) / 2) * 100) / 100,
+    width: Math.round((maxX - minX) * 100) / 100,
+    height: Math.round((maxY - minY) * 100) / 100,
+  }
+}
 
 export function getDefaultLayerPresentation(index: number): GraphLayerPresentation {
   return {
@@ -222,6 +433,7 @@ export function detectCoplanarBoardOverlaps(
   presentation: Pick<GraphPresentation, 'boards'>,
 ): BoardOverlapPair[] {
   const pairs: BoardOverlapPair[] = []
+  const boardById = new Map(graph.boards.map((b) => [b.id, b]))
   const byLayer = new Map<string, GraphBoard[]>()
   for (const b of graph.boards) {
     let list = byLayer.get(b.layerId)
@@ -238,6 +450,12 @@ export function detectCoplanarBoardOverlaps(
       const pa = presentation.boards[sorted[i].id]
       if (!pa || !Number.isFinite(pa.originX) || !Number.isFinite(pa.originY) || pa.width <= 0 || pa.height <= 0) continue
       for (let j = i + 1; j < sorted.length; j++) {
+        if (
+          isBoardAncestorOf(sorted[i].id, sorted[j].id, boardById) ||
+          isBoardAncestorOf(sorted[j].id, sorted[i].id, boardById)
+        ) {
+          continue
+        }
         const pb = presentation.boards[sorted[j].id]
         if (!pb || !Number.isFinite(pb.originX) || !Number.isFinite(pb.originY) || pb.width <= 0 || pb.height <= 0) continue
         if (boardsOverlapPlanar(pa, pb)) {
@@ -270,7 +488,7 @@ export function computeNonOverlappingBoardOrigin(
 ): { originX: number; originY: number } {
   const gap = options?.gap ?? 4
   const siblings = graph.boards
-    .filter((b) => b.layerId === layerId && b.id !== options?.excludeBoardId)
+    .filter((b) => b.layerId === layerId && !b.parentBoardId && b.id !== options?.excludeBoardId)
     .map((b, i) => ({ board: b, pres: presentation.boards[b.id] ?? getDefaultBoardPresentation(i) }))
 
   if (siblings.length === 0) return { originX: 0, originY: 0 }
@@ -321,10 +539,12 @@ export function packLayerBoardsWithoutOverlap(
   presentation: Pick<GraphPresentation, 'boards'>,
   gap = 4,
 ): Record<string, GraphBoardPresentation> {
-  const boards = graph.boards.filter((b) => b.layerId === layerId)
-  if (boards.length <= 1) return { ...presentation.boards }
+  const layerBoards = graph.boards.filter((b) => b.layerId === layerId)
+  const layerBoardIds = new Set(layerBoards.map((b) => b.id))
+  const rootBoards = layerBoards.filter((b) => !b.parentBoardId || !layerBoardIds.has(b.parentBoardId))
+  if (rootBoards.length <= 1) return { ...presentation.boards }
 
-  const entries = boards
+  const entries = rootBoards
     .map((b, idx) => ({
       board: b,
       pres: presentation.boards[b.id] ?? getDefaultBoardPresentation(idx),
@@ -334,7 +554,7 @@ export function packLayerBoardsWithoutOverlap(
   const colsPerRow = Math.max(2, Math.ceil(Math.sqrt(entries.length)))
   const nextBoards: Record<string, GraphBoardPresentation> = { ...presentation.boards }
 
-  // Group into rows and compute centered non-overlapping positions
+  // Group into rows and compute centered non-overlapping positions, translating descendant subtrees together
   const rows: Array<typeof entries> = []
   for (let i = 0; i < entries.length; i += colsPerRow) {
     rows.push(entries.slice(i, i + colsPerRow))
@@ -349,10 +569,24 @@ export function packLayerBoardsWithoutOverlap(
     for (const item of row) {
       const ox = Math.round((cursorX + item.pres.width / 2) * 100) / 100
       const oy = Math.round(cursorY * 100) / 100
+      const dx = ox - item.pres.originX
+      const dy = oy - item.pres.originY
       nextBoards[item.board.id] = {
         ...item.pres,
         originX: ox,
         originY: oy,
+      }
+      if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+        for (const descId of getBoardDescendantIds(item.board.id, layerBoards)) {
+          const dp = nextBoards[descId]
+          if (dp) {
+            nextBoards[descId] = {
+              ...dp,
+              originX: Math.round((dp.originX + dx) * 100) / 100,
+              originY: Math.round((dp.originY + dy) * 100) / 100,
+            }
+          }
+        }
       }
       cursorX += item.pres.width + gap
     }

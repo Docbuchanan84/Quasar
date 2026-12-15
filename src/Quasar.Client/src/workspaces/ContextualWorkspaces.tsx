@@ -47,6 +47,7 @@ import {
 import type { LegacyControlsBundle } from '../shell/UniversalInspector.tsx'
 import SpacecraftInspector from '../SpacecraftInspector.tsx'
 import CoursePanel from '../CoursePanel.tsx'
+import type { OperationsScopeFilter } from '../operations/OperationsWorkspace.tsx'
 import '../planets/planets.css'
 
 const LegacyPlanetWorkspace = lazy(() => import('../planets/PlanetWorkspace.tsx'))
@@ -103,6 +104,7 @@ function SeededBodyGeographyPanel({
   observerId,
   initialSelectedEntityId,
   onRevisionBump,
+  onOpenOrdersScope,
   navigation,
 }: {
   readonly system: Pick<MapStarSystemItem, 'systemId' | 'displayName' | 'sectorHint'>
@@ -115,6 +117,7 @@ function SeededBodyGeographyPanel({
   readonly observerId: string
   readonly initialSelectedEntityId?: string
   readonly onRevisionBump?: (nextRevision: number) => void
+  readonly onOpenOrdersScope?: (scope?: OperationsScopeFilter) => void
   readonly navigation: ReactNode
 }) {
   const [view, setView] = useState<'2d' | '3d'>('2d')
@@ -460,6 +463,11 @@ function SeededBodyGeographyPanel({
             setPlacedEntities(nextEntities)
             onRevisionBump?.(nextRev)
           }}
+          onOpenOrders={
+            onOpenOrdersScope
+              ? (entityId, label) => onOpenOrdersScope({ systemId: system.systemId, bodyId: body.localId, entityId, label })
+              : undefined
+          }
         />
       )}
 
@@ -503,6 +511,11 @@ function SeededBodyGeographyPanel({
           entities={placedEntities}
           selectedEntityId={selectedEntityId}
           onRevisionBump={onRevisionBump}
+          onOpenOrders={
+            onOpenOrdersScope
+              ? (facilityId, label) => onOpenOrdersScope({ systemId: system.systemId, bodyId: body.localId, entityId: facilityId, label })
+              : undefined
+          }
         />
       )}
 
@@ -521,6 +534,11 @@ function SeededBodyGeographyPanel({
           materials={economyMaterials}
           selectedEntityId={selectedEntityId}
           onRevisionBump={onRevisionBump}
+          onOpenOrders={
+            onOpenOrdersScope
+              ? (entityId, label) => onOpenOrdersScope({ systemId: system.systemId, bodyId: body.localId, entityId, label })
+              : undefined
+          }
         />
       )}
 
@@ -565,6 +583,7 @@ export type ContextualWorkspacesProps = {
   readonly onBackToMap: () => void
   readonly onFocusOnMap: (ref: GlobalObjectRef) => void
   readonly onOpenTarget: (ref: GlobalObjectRef) => void
+  readonly onOpenOrdersScope?: (scope?: OperationsScopeFilter) => void
 }
 
 export default function ContextualWorkspaces({
@@ -585,12 +604,30 @@ export default function ContextualWorkspaces({
   onBackToMap,
   onFocusOnMap,
   onOpenTarget,
+  onOpenOrdersScope,
 }: ContextualWorkspacesProps) {
+  const openCurrentTargetOrders = () => {
+    if (!onOpenOrdersScope) return
+    if (target.kind === 'spacecraft') {
+      onOpenOrdersScope({ systemId: target.systemId ?? undefined, entityId: target.spacecraftId, label: target.spacecraftId })
+    } else if (target.kind === 'installation') {
+      onOpenOrdersScope({ systemId: target.systemId, bodyId: target.bodyId ?? undefined, entityId: target.installationId, label: target.installationId })
+    } else if (target.kind === 'body') {
+      onOpenOrdersScope({ systemId: target.systemId, bodyId: target.bodyId, label: target.bodyId })
+    } else if (target.kind === 'system') {
+      onOpenOrdersScope({ systemId: target.systemId, label: target.systemId })
+    }
+  }
   const workspaceActions = (
     <>
       <button type="button" className="shell-btn" onClick={onBackToMap}>
         ← Back to Map
       </button>
+      {onOpenOrdersScope && family === 'seeded' && (
+        <button type="button" className="shell-btn primary" onClick={openCurrentTargetOrders}>
+          Orders &amp; Ops →
+        </button>
+      )}
       <button type="button" className="shell-btn" onClick={() => onFocusOnMap(target)}>
         Focus on Map
       </button>
@@ -774,6 +811,7 @@ export default function ContextualWorkspaces({
                 observerId={observerId}
                 initialSelectedEntityId={terrestrialBodyTarget.entityId}
                 onRevisionBump={onSeededRevisionBump}
+                onOpenOrdersScope={onOpenOrdersScope}
                 navigation={workspaceActions}
               />
             )}
@@ -979,6 +1017,11 @@ export default function ContextualWorkspaces({
               mode={observerMode}
               observerId={observerId}
               onRevisionBump={onSeededRevisionBump}
+              onOpenOrders={
+                onOpenOrdersScope
+                  ? (facilityId, label) => onOpenOrdersScope({ systemId: target.systemId, bodyId: target.installationId, entityId: facilityId, label })
+                  : undefined
+              }
             />
             <LogisticsPanel
               systemId={target.systemId}
@@ -995,6 +1038,11 @@ export default function ContextualWorkspaces({
               materials={[]}
               selectedEntityId=""
               onRevisionBump={onSeededRevisionBump}
+              onOpenOrders={
+                onOpenOrdersScope
+                  ? (entityId, label) => onOpenOrdersScope({ systemId: target.systemId, bodyId: target.installationId, entityId, label })
+                  : undefined
+              }
             />
             <SettlementPopulationPanel
               systemId={target.systemId}

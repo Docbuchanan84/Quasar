@@ -29,6 +29,15 @@ export type AppRoute =
       readonly campaignId: string
     }
   | {
+      readonly view: 'campaign-operations'
+      readonly family: CampaignFamily
+      readonly campaignId: string
+      readonly filterSystemId?: string
+      readonly filterBodyId?: string
+      readonly filterEntityId?: string
+      readonly filterLabel?: string
+    }
+  | {
       readonly view: 'campaign-events'
       readonly family: CampaignFamily
       readonly campaignId: string
@@ -222,6 +231,23 @@ export function parseRouteUrl(pathname: string, search: string): AppRoute {
     return { view: 'menu' }
   }
 
+  if (cleanPath === '/campaign/operations') {
+    const family = parseFamily(params.get('family'))
+    const campaignId = params.get('campaign')
+    if (family && campaignId) {
+      return {
+        view: 'campaign-operations',
+        family,
+        campaignId,
+        filterSystemId: params.get('system') ?? undefined,
+        filterBodyId: params.get('body') ?? undefined,
+        filterEntityId: params.get('entity') ?? undefined,
+        filterLabel: params.get('label') ?? undefined,
+      }
+    }
+    return { view: 'menu' }
+  }
+
   if (cleanPath === '/campaign/events') {
     const family = parseFamily(params.get('family'))
     const campaignId = params.get('campaign')
@@ -269,6 +295,14 @@ export function buildRouteUrl(route: AppRoute): string {
     case 'campaign-economy': {
       const params = new URLSearchParams({ family: route.family, campaign: route.campaignId })
       return `/campaign/economy?${params.toString()}`
+    }
+    case 'campaign-operations': {
+      const params = new URLSearchParams({ family: route.family, campaign: route.campaignId })
+      if (route.filterSystemId) params.set('system', route.filterSystemId)
+      if (route.filterBodyId) params.set('body', route.filterBodyId)
+      if (route.filterEntityId) params.set('entity', route.filterEntityId)
+      if (route.filterLabel) params.set('label', route.filterLabel)
+      return `/campaign/operations?${params.toString()}`
     }
     case 'campaign-events': {
       const params = new URLSearchParams({ family: route.family, campaign: route.campaignId })

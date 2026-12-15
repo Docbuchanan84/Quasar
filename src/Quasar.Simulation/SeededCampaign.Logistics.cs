@@ -437,11 +437,8 @@ public sealed partial class SeededCampaign
             if (!economicFacilities.ContainsKey(destinationFacilityId) || !planetaryEntities.ContainsKey(destinationFacilityId))
                 throw new KeyNotFoundException($"Destination economic facility '{destinationFacilityId}' was not found.");
 
-            var busy = transportOrders.Values.Any(o =>
-                string.Equals(o.CarrierEntityId, carrierEntityId, StringComparison.Ordinal)
-                && o.State is not (TransportOrderState.Delivered or TransportOrderState.Cancelled));
-            if (busy)
-                throw new InvalidOperationException($"Carrier '{carrierEntityId}' already has an active haul order. Cancel it first.");
+            if (FindActiveHaulLocked(carrierEntityId) is not null)
+                throw new InvalidOperationException($"{carrier.Label} already has a haul. Cancel it under Logistics → Active & Recent Transport Orders.");
 
             if (carrier.CargoHold is null)
             {
@@ -482,6 +479,11 @@ public sealed partial class SeededCampaign
         order = AdvanceTransportOrderState(order, world, now, pending);
         return order;
     }
+
+    private TransportOrder? FindActiveHaulLocked(string carrierEntityId) =>
+        transportOrders.Values.FirstOrDefault(order =>
+            string.Equals(order.CarrierEntityId, carrierEntityId, StringComparison.Ordinal)
+            && order.State is not (TransportOrderState.Delivered or TransportOrderState.Cancelled));
 
     /// <summary>Safely cancels an active haul order, releasing origin reservations while preserving any onboard cargo inside the rover.</summary>
     public TransportOrder CancelTransportOrder(string orderId)

@@ -187,7 +187,8 @@ public sealed record GraphLayer(
     ImmutableDictionary<string, JsonElement>? Metadata = null);
 
 /// <summary>
-/// Independently positioned rectangular board belonging to exactly one parent GraphLayer.
+/// Independently positioned rectangular board belonging to exactly one parent GraphLayer,
+/// optionally nested inside another coplanar GraphBoard on the same layer via ParentBoardId.
 /// Holds canonical nodes and shortcut references in board-local XY coordinates.
 /// </summary>
 public sealed record GraphBoard(
@@ -196,7 +197,8 @@ public sealed record GraphBoard(
     string Name,
     string Description = "",
     ImmutableArray<string> Tags = default,
-    ImmutableDictionary<string, JsonElement>? Metadata = null);
+    ImmutableDictionary<string, JsonElement>? Metadata = null,
+    string? ParentBoardId = null);
 
 public sealed record GraphNode(
     string Id,

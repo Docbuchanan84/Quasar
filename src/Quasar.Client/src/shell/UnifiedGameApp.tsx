@@ -50,6 +50,7 @@ import {
 import UnifiedSpaceMap from '../map-multiscale/UnifiedSpaceMap.tsx'
 import ContextualWorkspaces from '../workspaces/ContextualWorkspaces.tsx'
 import EconomyOverviewPanel from '../workspaces/EconomyOverviewPanel.tsx'
+import OperationsWorkspace from '../operations/OperationsWorkspace.tsx'
 import EngineeringWorkspace from '../engineering/EngineeringWorkspace.tsx'
 import DeveloperToolsView from './DeveloperToolsView.tsx'
 import MainMenu from './MainMenu.tsx'
@@ -1520,6 +1521,58 @@ export default function UnifiedGameApp() {
     }
   }
 
+  const goOperations = (filter?: {
+    systemId?: string
+    bodyId?: string
+    entityId?: string
+    label?: string
+  }) => {
+    if (activeFamily && activeCampaignId) {
+      navigate({
+        view: 'campaign-operations',
+        family: activeFamily,
+        campaignId: activeCampaignId,
+        filterSystemId: filter?.systemId,
+        filterBodyId: filter?.bodyId,
+        filterEntityId: filter?.entityId,
+        filterLabel: filter?.label,
+      })
+    }
+  }
+
+  const openOrdersForRef = (ref: GlobalObjectRef, label?: string) => {
+    switch (ref.kind) {
+      case 'system':
+        goOperations({ systemId: ref.systemId, label })
+        break
+      case 'body':
+        goOperations({ systemId: ref.systemId, bodyId: ref.bodyId, label })
+        break
+      case 'spacecraft':
+        goOperations({ systemId: ref.systemId ?? undefined, entityId: ref.spacecraftId, label })
+        break
+      case 'installation':
+        goOperations({
+          systemId: ref.systemId,
+          bodyId: ref.bodyId ?? undefined,
+          entityId: ref.installationId,
+          label,
+        })
+        break
+      case 'surface-vehicle':
+        goOperations({
+          systemId: ref.systemId,
+          bodyId: ref.bodyId,
+          entityId: ref.vehicleId,
+          label,
+        })
+        break
+      default:
+        goOperations()
+        break
+    }
+  }
+
   const goEvents = () => {
     if (activeFamily && activeCampaignId) {
       navigate({ view: 'campaign-events', family: activeFamily, campaignId: activeCampaignId })
@@ -1568,6 +1621,14 @@ export default function UnifiedGameApp() {
             onClick={goMap}
           >
             Map
+          </button>
+          <button
+            type="button"
+            className={route.view === 'campaign-operations' ? 'active' : ''}
+            disabled={!activeFamily || !activeCampaignId}
+            onClick={() => goOperations()}
+          >
+            Operations
           </button>
           <button
             type="button"
@@ -1654,6 +1715,7 @@ export default function UnifiedGameApp() {
         (route.view === 'campaign-map' ||
           route.view === 'campaign-details' ||
           route.view === 'campaign-economy' ||
+          route.view === 'campaign-operations' ||
           route.view === 'campaign-events') && (
           <div className="shell-clock-wrap" style={{ padding: '0.3rem 0.55rem 0' }}>
             <SimulationClock
@@ -1782,6 +1844,7 @@ export default function UnifiedGameApp() {
               onFocus={handleFocusObject}
               onToggleTrack={handleToggleTrack}
               onOpenDetails={openDetails}
+              onOpenOrders={activeFamily === 'seeded' ? openOrdersForRef : undefined}
               onCloseMobile={
                 typeof window !== 'undefined' && window.innerWidth <= 960
                   ? () => setMobileInspectorHidden(true)
@@ -1817,6 +1880,21 @@ export default function UnifiedGameApp() {
             goMap()
           }}
           onOpenTarget={openDetails}
+          onOpenOrdersScope={
+            activeFamily === 'seeded'
+              ? (scope) =>
+                  goOperations(
+                    scope
+                      ? {
+                          systemId: scope.systemId ?? undefined,
+                          bodyId: scope.bodyId ?? undefined,
+                          entityId: scope.entityId ?? undefined,
+                          label: scope.label ?? undefined,
+                        }
+                      : undefined,
+                  )
+              : undefined
+          }
         />
       )}
 
@@ -1850,6 +1928,36 @@ export default function UnifiedGameApp() {
           observerId={observerId}
           onOpenTarget={openDetails}
           onOpenEngineering={() => goEngineering('components')}
+          onBackToMap={goMap}
+        />
+      )}
+
+      {route.view === 'campaign-operations' && activeFamily && (
+        <OperationsWorkspace
+          family={activeFamily}
+          seededInstanceId={seededInstanceId}
+          seededRevision={seededStatus?.revision ?? 0}
+          seededAtTicks={seededStatus?.atTicks}
+          seededRunning={Boolean(seededStatus?.running)}
+          observerMode={observerMode}
+          observerId={observerId}
+          initialScope={
+            route.filterSystemId || route.filterBodyId || route.filterEntityId
+              ? {
+                  systemId: route.filterSystemId ?? null,
+                  bodyId: route.filterBodyId ?? null,
+                  entityId: route.filterEntityId ?? null,
+                  label: route.filterLabel ?? null,
+                }
+              : null
+          }
+          onRevisionAdvance={() => {
+            void universeApi
+              .getStatus()
+              .then((st) => setSeededStatus(st))
+              .catch(() => {})
+          }}
+          onOpenTarget={openDetails}
           onBackToMap={goMap}
         />
       )}
@@ -1903,6 +2011,13 @@ export default function UnifiedGameApp() {
         </button>
         <button
           type="button"
+          className={route.view === 'campaign-operations' ? 'active' : ''}
+          onClick={() => goOperations()}
+        >
+          Ops
+        </button>
+        <button
+          type="button"
           className={route.view === 'campaign-economy' ? 'active' : ''}
           onClick={goEconomy}
         >
@@ -1913,7 +2028,7 @@ export default function UnifiedGameApp() {
           className={route.view === 'campaign-engineering' ? 'active' : ''}
           onClick={() => goEngineering('components')}
         >
-          Engineering
+          Eng
         </button>
         <button
           type="button"

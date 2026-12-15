@@ -931,8 +931,18 @@ public sealed class GraphStudioStore
         var reparentedBoards = ImmutableArray.CreateBuilder<string>();
         foreach (var id in fromBoards.Keys.Intersect(toBoards.Keys).OrderBy(k => k, StringComparer.Ordinal))
         {
-            if (!string.Equals(fromBoards[id].LayerId, toBoards[id].LayerId, StringComparison.Ordinal))
-                reparentedBoards.Add($"{id}: {fromBoards[id].LayerId} -> {toBoards[id].LayerId}");
+            var layerChanged = !string.Equals(fromBoards[id].LayerId, toBoards[id].LayerId, StringComparison.Ordinal);
+            var parentChanged = !string.Equals(fromBoards[id].ParentBoardId, toBoards[id].ParentBoardId, StringComparison.Ordinal);
+            if (layerChanged || parentChanged)
+            {
+                var fromLoc = string.IsNullOrWhiteSpace(fromBoards[id].ParentBoardId)
+                    ? fromBoards[id].LayerId
+                    : $"{fromBoards[id].LayerId}/{fromBoards[id].ParentBoardId}";
+                var toLoc = string.IsNullOrWhiteSpace(toBoards[id].ParentBoardId)
+                    ? toBoards[id].LayerId
+                    : $"{toBoards[id].LayerId}/{toBoards[id].ParentBoardId}";
+                reparentedBoards.Add($"{id}: {fromLoc} -> {toLoc}");
+            }
         }
 
         var fromNodes = fromGraphs.SelectMany(g => g.Nodes.IsDefault ? [] : g.Nodes).ToDictionary(n => n.Id, n => n, StringComparer.Ordinal);

@@ -1,6 +1,30 @@
 # Quasar implementation plan
 
-## Current milestone
+For a code-audited overview of what gameplay exists today, what is partial, and
+what is not built yet (intended for design sessions), see the
+[Gameplay Inventory & Design Handoff](GAMEPLAY_INVENTORY.md).
+
+## Current status (2026-12-14)
+
+Quasar's seeded campaign (`Sol Industrialization`) now combines the 3D galaxy
+and Solar System simulation, real-data planetary geography/contours, civilian
+industrial economy and multi-domain logistics, engineering & Graph Studio V2,
+Quasar MCP agent tooling, and the Aurora + CMO **Operations & Orders** command
+center. The [development log](DEVLOG.md) records when features landed.
+
+| Milestone / Track | Status (2026-12-14) | Key Reference |
+| --- | --- | --- |
+| **System Lab & Propulsion** | Implemented & deployed (torch, fission-electric, solar sail, finite-burn courses, SQLite saves, iPhone arrival alerts) | [SYSTEM_LAB.md](SYSTEM_LAB.md), [COURSE_PLOTTING.md](COURSE_PLOTTING.md) |
+| **Universe Generation 0.1 (#69)** | Implemented & verified (Phases A–K; physical iPhone 17 Pro Safari check pending) | [UNIVERSE_GENERATION_0_1_VERIFICATION.md](UNIVERSE_GENERATION_0_1_VERIFICATION.md) |
+| **Unified Game Interface 0.1 (#105)** | Implemented & verified (multiscale 2D/3D map, shell, inspector, contextual workspaces; mobile zoom guard added 2026-12-14; physical iPhone check pending) | [UNIFIED_GAME_INTERFACE_CONTRACT.md](UNIFIED_GAME_INTERFACE_CONTRACT.md) |
+| **Economy Gameplay V1 (#128)** | Implemented & verified (Phases A–G: Sol surface parity, surveys, extraction, facilities, recipes, 57× corridors, spaceports, population, 14-tech tree, lab picker, haul cancellation) | [ECONOMY_GAMEPLAY_V1_VERIFICATION.md](ECONOMY_GAMEPLAY_V1_VERIFICATION.md) |
+| **Real-Data Inner-Planet Contours** | Implemented & merged (`.bin.delta.gz` decoding, $C^1$ PCHIP interpolation, curved B-spline 2D/3D contours) | [PLANETS.md](PLANETS.md), [PLANETARY_DATA.md](PLANETARY_DATA.md) |
+| **Quasar MCP (`v1.1.0`)** | Implemented & merged (token-efficient disposable & live campaign playtesting and contract discovery) | [QUASAR_MCP.md](QUASAR_MCP.md) |
+| **Graph Studio V1, V2 & Nested Boards (#153, #161, #163)** | Implemented & verified (standalone `/graph-studio/`, 3-level Layer → recursive Board → Node hierarchy, 3D/2D Babylon viewport, catalog parity) | [GRAPH_STUDIO_ARCHITECTURE.md](GRAPH_STUDIO_ARCHITECTURE.md), [GRAPH_STUDIO_VERIFICATION.md](GRAPH_STUDIO_VERIFICATION.md) |
+| **Operations & Orders (V1–V2)** | Implemented & verified (5-tier Aurora+CMO engine, Future Shadow-State unlocking, multi-leg starship queues, standing `SystemSurveySweep`/`OrbitalFreight`/`IntermodalRelay` missions, iPhone 4-tab + bottom-sheet UI; physical iPhone acceptance pending) | [OPERATIONS_AND_ORDERS.md](OPERATIONS_AND_ORDERS.md) |
+| **Next Design Horizon (Open)** | Unapproved candidates: Exploration & Discovery loop, Shipyard hull/colony-kit construction, Interstellar transit, Living Civilization vs. Rivals/Sensors/Combat | [GAMEPLAY_INVENTORY.md](GAMEPLAY_INVENTORY.md) |
+
+## Historical System Lab baseline
 
 The playable System Lab brings together the Solar System starter campaign,
 automatic course planning, interactive maps, and persistent campaigns. The

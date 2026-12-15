@@ -120,6 +120,58 @@ public static class GraphStudioValidator
             }
             allBoardMapsByGraph[graph.Id] = boardMap;
 
+            // Validate recursive coplanar board ancestry (same graph, same layer, no self-parent or cycles).
+            var childBoardsPerBoard = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var board in boardMap.Values.OrderBy(b => b.Id, StringComparer.Ordinal))
+            {
+                if (string.IsNullOrWhiteSpace(board.ParentBoardId))
+                    continue;
+                if (string.Equals(board.ParentBoardId, board.Id, StringComparison.Ordinal))
+                {
+                    issues.Add(Error("self-parent-board",
+                        $"Board '{board.Name}' ({board.Id}) cannot be nested inside itself.",
+                        graph.Id, board.Id));
+                    continue;
+                }
+                if (!boardMap.TryGetValue(board.ParentBoardId, out var parentBoard))
+                {
+                    issues.Add(Error("dangling-parent-board",
+                        $"Board '{board.Name}' ({board.Id}) references missing parent board '{board.ParentBoardId}'.",
+                        graph.Id, board.Id));
+                    continue;
+                }
+                if (!string.Equals(parentBoard.LayerId, board.LayerId, StringComparison.Ordinal))
+                {
+                    issues.Add(Error("cross-layer-parent-board",
+                        $"Board '{board.Name}' ({board.Id}) on layer '{board.LayerId}' cannot nest inside board '{parentBoard.Name}' ({parentBoard.Id}) on layer '{parentBoard.LayerId}'.",
+                        graph.Id, board.Id));
+                    continue;
+                }
+
+                // Cycle check walking up ancestry
+                var visited = new HashSet<string>(StringComparer.Ordinal) { board.Id };
+                var cursor = board.ParentBoardId;
+                var cyclic = false;
+                while (!string.IsNullOrWhiteSpace(cursor) && boardMap.TryGetValue(cursor, out var anc))
+                {
+                    if (!visited.Add(anc.Id))
+                    {
+                        cyclic = true;
+                        break;
+                    }
+                    cursor = anc.ParentBoardId;
+                }
+                if (cyclic)
+                {
+                    issues.Add(Error("parent-board-cycle",
+                        $"Board '{board.Name}' ({board.Id}) participates in a circular parent-board nesting cycle.",
+                        graph.Id, board.Id));
+                    continue;
+                }
+
+                childBoardsPerBoard[parentBoard.Id] = childBoardsPerBoard.GetValueOrDefault(parentBoard.Id) + 1;
+            }
+
             var nodeMap = new Dictionary<string, GraphNode>(StringComparer.Ordinal);
             var nodesPerBoard = new Dictionary<string, int>(StringComparer.Ordinal);
             foreach (var node in SafeArray(graph.Nodes))
@@ -190,8 +242,8 @@ public static class GraphStudioValidator
             foreach (var board in boardMap.Values)
             {
                 ValidateMetadata(board.Metadata, GraphEntityTargetKind.Board, default, propDefs, nodeMap, graph.Id, board.Id, issues);
-                if (nodesPerBoard.GetValueOrDefault(board.Id) == 0)
-                    issues.Add(Warning("empty-board", $"Board '{board.Name}' ({board.Id}) has no canonical nodes.", graph.Id, board.Id));
+                if (nodesPerBoard.GetValueOrDefault(board.Id) == 0 && childBoardsPerBoard.GetValueOrDefault(board.Id) == 0)
+                    issues.Add(Warning("empty-board", $"Board '{board.Name}' ({board.Id}) has no canonical nodes or child boards.", graph.Id, board.Id));
             }
 
             foreach (var node in nodeMap.Values)
@@ -417,7 +469,7 @@ public static class GraphStudioValidator
             ImmutableArray<string>.Empty);
     }
 
-    /// <summary>Computes all canonical nodes, incident edges, references, metadata pointers, and saved views affected by deleting a board.</summary>
+    /// <summary>Computes all descendant boards, canonical nodes, incident edges, references, metadata pointers, and saved views affected by deleting a board.</summary>
     public static GraphDeletionImpact AnalyzeBoardDeletion(GraphProjectDocument document, string graphId, string boardId)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -425,8 +477,14 @@ public static class GraphStudioValidator
         if (graph is null)
             return new GraphDeletionImpact("board", boardId, [], [], [], [], [], []);
 
+        var boardMap = SafeArray(graph.Boards)
+            .GroupBy(b => b.Id, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var descendantBoards = GetDescendantBoardIds(boardMap, boardId);
+        var affectedBoardSet = new HashSet<string>(descendantBoards, StringComparer.Ordinal) { boardId };
+
         var affectedNodes = SafeArray(graph.Nodes)
-            .Where(n => string.Equals(n.HomeBoardId, boardId, StringComparison.Ordinal))
+            .Where(n => affectedBoardSet.Contains(n.HomeBoardId))
             .Select(n => n.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToImmutableArray();
@@ -440,7 +498,7 @@ public static class GraphStudioValidator
 
         var affectedRefs = SafeArray(document.Presentation.References)
             .Where(r => string.Equals(r.GraphId, graphId, StringComparison.Ordinal)
-                && (string.Equals(r.HostBoardId, boardId, StringComparison.Ordinal)
+                && (affectedBoardSet.Contains(r.HostBoardId)
                     || affectedNodeSet.Contains(r.CanonicalNodeId)))
             .Select(r => r.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
@@ -450,8 +508,8 @@ public static class GraphStudioValidator
 
         var affectedViews = SafeArray(document.Presentation.SavedViews)
             .Where(v => string.Equals(v.GraphId, graphId, StringComparison.Ordinal)
-                && (string.Equals(v.IsolatedBoardId, boardId, StringComparison.Ordinal)
-                    || SafeArray(v.HiddenBoardIds).Contains(boardId)))
+                && ((v.IsolatedBoardId is not null && affectedBoardSet.Contains(v.IsolatedBoardId))
+                    || SafeArray(v.HiddenBoardIds).Any(affectedBoardSet.Contains)))
             .Select(v => v.Id)
             .OrderBy(id => id, StringComparer.Ordinal)
             .ToImmutableArray();
@@ -459,12 +517,73 @@ public static class GraphStudioValidator
         return new GraphDeletionImpact(
             "board",
             boardId,
-            ImmutableArray<string>.Empty,
+            descendantBoards,
             affectedNodes,
             affectedEdges,
             affectedRefs,
             affectedMetaOwners,
             affectedViews);
+    }
+
+    public static bool IsBoardAncestorOf(IReadOnlyDictionary<string, GraphBoard> boardMap, string ancestorId, string descendantId)
+    {
+        if (string.Equals(ancestorId, descendantId, StringComparison.Ordinal))
+            return false;
+        var visited = new HashSet<string>(StringComparer.Ordinal) { descendantId };
+        var cursor = boardMap.TryGetValue(descendantId, out var current) ? current.ParentBoardId : null;
+        while (!string.IsNullOrWhiteSpace(cursor) && boardMap.TryGetValue(cursor, out var parent))
+        {
+            if (string.Equals(parent.Id, ancestorId, StringComparison.Ordinal))
+                return true;
+            if (!visited.Add(parent.Id))
+                break;
+            cursor = parent.ParentBoardId;
+        }
+        return false;
+    }
+
+    public static ImmutableArray<string> GetDescendantBoardIds(IReadOnlyDictionary<string, GraphBoard> boardMap, string rootBoardId)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>();
+        queue.Enqueue(rootBoardId);
+        while (queue.Count > 0)
+        {
+            var currentId = queue.Dequeue();
+            foreach (var candidate in boardMap.Values)
+            {
+                if (string.Equals(candidate.ParentBoardId, currentId, StringComparison.Ordinal)
+                    && !string.Equals(candidate.Id, rootBoardId, StringComparison.Ordinal)
+                    && result.Add(candidate.Id))
+                {
+                    queue.Enqueue(candidate.Id);
+                }
+            }
+        }
+        return result.OrderBy(id => id, StringComparer.Ordinal).ToImmutableArray();
+    }
+
+    public static bool BoardContainsPlanar(GraphBoardPresentation outer, GraphBoardPresentation inner, double epsilon = 0.05)
+    {
+        var outerArea = outer.Width * outer.Height;
+        var innerArea = inner.Width * inner.Height;
+        if (outerArea <= innerArea + epsilon)
+            return false;
+
+        var outerMinX = outer.OriginX - outer.Width * 0.5;
+        var outerMaxX = outer.OriginX + outer.Width * 0.5;
+        var outerMinY = outer.OriginY - outer.Height * 0.5;
+        var outerMaxY = outer.OriginY + outer.Height * 0.5;
+
+        var innerMinX = inner.OriginX - inner.Width * 0.5;
+        var innerMaxX = inner.OriginX + inner.Width * 0.5;
+        var innerMinY = inner.OriginY - inner.Height * 0.5;
+        var innerMaxY = inner.OriginY + inner.Height * 0.5;
+
+        return innerMinX >= outerMinX - epsilon
+            && innerMaxX <= outerMaxX + epsilon
+            && innerMinY >= outerMinY - epsilon
+            && innerMaxY <= outerMaxY + epsilon;
     }
 
     /// <summary>Computes all child boards, canonical nodes, edges, references, metadata pointers, and saved views affected by deleting a layer.</summary>
@@ -1066,6 +1185,11 @@ public static class GraphStudioValidator
                         for (var j = i + 1; j < positioned.Length; j++)
                         {
                             var b = positioned[j];
+                            if (IsBoardAncestorOf(boardMap, a.Board.Id, b.Board.Id)
+                                || IsBoardAncestorOf(boardMap, b.Board.Id, a.Board.Id))
+                            {
+                                continue;
+                            }
                             var pb = b.Pres!;
                             var overlapX = Math.Abs(pa.OriginX - pb.OriginX) < (pa.Width + pb.Width) * 0.5 - OverlapEpsilon;
                             var overlapY = Math.Abs(pa.OriginY - pb.OriginY) < (pa.Height + pb.Height) * 0.5 - OverlapEpsilon;
@@ -1075,6 +1199,17 @@ public static class GraphStudioValidator
                                     $"Board '{a.Board.Name}' ({a.Board.Id}) overlaps coplanar sibling '{b.Board.Name}' ({b.Board.Id}) on layer '{group.Key}'.",
                                     graphId, a.Board.Id));
                             }
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(a.Board.ParentBoardId)
+                            && boardMap.TryGetValue(a.Board.ParentBoardId, out var parentBoard)
+                            && string.Equals(parentBoard.LayerId, a.Board.LayerId, StringComparison.Ordinal)
+                            && presentation.Boards.TryGetValue(parentBoard.Id, out var parentPres)
+                            && !BoardContainsPlanar(parentPres, pa))
+                        {
+                            issues.Add(Warning("child-board-out-of-bounds",
+                                $"Nested board '{a.Board.Name}' ({a.Board.Id}) extends outside parent board '{parentBoard.Name}' ({parentBoard.Id}).",
+                                graphId, a.Board.Id));
                         }
                     }
                 }

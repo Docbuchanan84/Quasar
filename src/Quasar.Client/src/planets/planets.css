@@ -634,6 +634,8 @@
   scroll-margin-bottom: 64px;
   position: relative;
   height: 420px;
+  touch-action: none;
+  overscroll-behavior: contain;
   overflow: hidden;
   border: 1px solid #1e3548;
   border-radius: 6px;
